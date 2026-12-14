@@ -1,0 +1,10 @@
+# Runtime dependencies for CharNet Studio.
+# Tkinter is part of the Python standard library on macOS/Homebrew Python.
+torch>=2.0
+torchvision>=0.15
+Pillow>=9.1
+numpy>=1.21
+
+# Needed by torch.onnx.export for the "Export ONNX" action and the
+# --export-onnx command-line flag.
+onnx>=1.14
