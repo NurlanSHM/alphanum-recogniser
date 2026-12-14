@@ -97,8 +97,8 @@ They do not need a display or the EMNIST dataset.
 | `export.py` | Legacy ONNX wrapper. |
 | `LICENSE` | Project licensing terms. |
 
-All new code uses paths relative to the project directory, so the app can be
-started from any working directory.
+All entry points resolve their files relative to the project directory, so
+the app and legacy wrappers can be started from any working directory.
 
 ## Notes
 

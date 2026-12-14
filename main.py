@@ -32,11 +32,15 @@ ssl._create_default_https_context = ssl._create_unverified_context
 # CONFIGURATION
 # ==========================================
 
-MODEL_PATH = "charnet32.pth"
-OLD_MODEL_PATH = "digitnet32.pth"
-CORRECTION_PATH = "charnet32_corrections.pt"
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
-DATA_DIR = "./data"
+# Resolve assets from the project directory, not the shell's working
+# directory, so shortcuts can launch this file from anywhere.
+MODEL_PATH = os.path.join(APP_DIR, "charnet32.pth")
+OLD_MODEL_PATH = os.path.join(APP_DIR, "digitnet32.pth")
+CORRECTION_PATH = os.path.join(APP_DIR, "charnet32_corrections.pt")
+
+DATA_DIR = os.path.join(APP_DIR, "data")
 EMNIST_SPLIT = "balanced"
 
 # NIST's download server is frequently slow/flaky.  This mirror hosts the
