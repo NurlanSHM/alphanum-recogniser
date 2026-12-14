@@ -1,3 +1,9 @@
+"""Legacy standalone live-network window.
+
+The unified `charnet_studio.py` includes a better, zoomable version of this
+view together with drawing and training. Kept for reference/compatibility.
+"""
+
 import tkinter as tk
 import torch
 import torch.nn.functional as F

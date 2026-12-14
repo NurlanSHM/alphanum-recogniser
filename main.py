@@ -1,3 +1,12 @@
+"""Legacy drawing application.
+
+For the combined drawing + live-network + training experience, run:
+
+    python charnet_studio.py
+
+This file is kept so existing shortcuts keep working.
+"""
+
 import tkinter as tk
 from tkinter import ttk
 import os

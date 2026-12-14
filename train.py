@@ -1,7 +1,10 @@
-"""Train CharNet32 on EMNIST (digits + letters).
+"""Legacy training entry point.
 
-The model, dataset pipeline and training loop live in main.py so the
-desktop app and this script always use exactly the same preprocessing.
+Prefer the unified app, which has a live training panel and the same loop:
+
+    python charnet_studio.py --train --epochs 30
+
+This wrapper stays for compatibility with older workflows.
 """
 
 import argparse
