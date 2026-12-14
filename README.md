@@ -1,11 +1,23 @@
 # CharNet Studio
 
-A single-file studio for drawing, inspecting and training a 47-class
-handwritten character recogniser (EMNIST-balanced: digits, uppercase letters
+A unified studio for drawing, inspecting and training **CharNet32**, a 47-class
+handwritten character recogniser (EMNIST Balanced: digits, uppercase letters
 and the distinguishable lowercase letters).
 
-`charnet_studio.py` replaces the separate `main.py`, `live_web.py`,
-`train.py`, `draw_web.py` and `export.py` workflows in one window.
+`charnet_studio.py` combines the separate `main.py`, `live_web.py`,
+`train.py`, `draw_web.py` and `export.py` workflows in one window. The old
+entry points remain available as compatibility wrappers.
+
+## Model
+
+- **Model:** `CharNet32` — 3-block CNN + classifier head
+  (feature dim 1024 → hidden 128 → 47 character classes)
+- **Training data:** EMNIST Balanced (digits + letters)
+- **Input:** 32×32 grayscale glyph, cropped/scaled/centred from a 280×280
+  drawing canvas
+- **Output:** top-5 predictions with confidence bars
+- **Corrections:** optional feature prototypes stored separately from the
+  network weights
 
 ## Quick start
 
@@ -23,9 +35,9 @@ downloaded on first use.
 - **Draw** with an adjustable brush, live predictions while drawing, auto-predict,
   undo/redo (`Cmd/Ctrl+Z`, `Shift+Cmd/Ctrl+Z`), clear (`Esc`), predict
   (`Enter`).
-- **See what the model sees**: the 32x32 preprocessed input preview.
+- **See what the model sees**: the 32×32 preprocessed input preview.
 - **Read the top-5 confidence bars** and the predicted character.
-- **Inspect the live network**: sampled 1024 -> 128 -> 47 view with
+- **Inspect the live network**: sampled 1024 → 128 → 47 view with
   activations, hover tooltips, click-to-trace connections, scroll zoom,
   right-drag pan and SVG export.
 - **Teach corrections**: `Correct` reinforces the current class; `Wrong`
@@ -83,17 +95,26 @@ They do not need a display or the EMNIST dataset.
 | `train.py` | Legacy training wrapper. |
 | `draw_web.py` | Legacy static SVG generator. |
 | `export.py` | Legacy ONNX wrapper. |
+| `LICENSE` | Project licensing terms. |
 
 All new code uses paths relative to the project directory, so the app can be
 started from any working directory.
 
 ## Notes
 
-- Requires Python 3.10+, PyTorch, torchvision and Pillow. Tkinter ships with
-  the standard macOS Python build.
+- Requires Python 3.10+, PyTorch, torchvision, Pillow and NumPy. `onnx` is
+  needed for ONNX export. Tkinter ships with the standard macOS Python build.
 - On Apple Silicon the best available device is selected automatically
   (MPS, then CUDA, then CPU).
 - EMNIST-balanced is downloaded from a mirror first, with torchvision's
-  downloader as fallback.
+  downloader as fallback. SSL verification is relaxed only for that fallback.
 - Retraining changes the feature space, so the app offers to clear stale
   correction prototypes after a successful run.
+- Trained checkpoints (`.pth` / `.pt`), ONNX files, datasets and correction
+  files are intentionally excluded from the repository.
+
+## License
+
+See [`LICENSE`](LICENSE). The project is source-available for non-commercial
+use; commercial use requires prior written permission from the copyright
+holder.
