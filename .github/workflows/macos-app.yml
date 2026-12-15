@@ -46,6 +46,9 @@ jobs:
       - name: Verify Tk and PyTorch
         run: python -c "import tkinter, torch; print('Tk', tkinter.TkVersion, 'torch', torch.__version__)"
 
+      - name: Generate app icon
+        run: python macos/make_icon.py "$RUNNER_TEMP/AppIcon.icns"
+
       - name: Build app bundle
         run: ./macos/build_app.sh
 
