@@ -1,0 +1,87 @@
+#!/bin/bash
+# Launcher used inside the generated CharNet Studio.app bundle.
+
+set -u
+
+APP_NAME="CharNet Studio"
+BUNDLE_MACOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RESOURCES_DIR="$(cd "$BUNDLE_MACOS_DIR/../Resources" && pwd)"
+
+LOG_DIR="$HOME/Library/Logs/$APP_NAME"
+LOG_FILE="$LOG_DIR/$APP_NAME.log"
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+
+project_root=""
+if [ -n "${CHARNET_HOME:-}" ]; then
+    project_root="$CHARNET_HOME"
+elif [ -f "$RESOURCES_DIR/project-root" ]; then
+    project_root="$(cat "$RESOURCES_DIR/project-root")"
+fi
+
+# Fallback for an app built inside <repo>/macos/build.
+if [ -z "$project_root" ] || [ ! -f "$project_root/charnet_studio.py" ]; then
+    candidate="$(cd "$BUNDLE_MACOS_DIR/../../../../.." 2>/dev/null && pwd || true)"
+    if [ -n "$candidate" ] && [ -f "$candidate/charnet_studio.py" ]; then
+        project_root="$candidate"
+    fi
+fi
+
+if [ -z "$project_root" ] || [ ! -f "$project_root/charnet_studio.py" ]; then
+    message="Could not find charnet_studio.py. Keep the app inside the project folder or set CHARNET_HOME."
+    printf '%s\n' "$message" >&2
+    osascript -e "display alert \"$APP_NAME\" message \"$message\"" >/dev/null 2>&1 || true
+    exit 1
+fi
+
+python_bin=""
+candidates=()
+if [ -n "${CHARNET_PYTHON:-}" ]; then
+    candidates+=("$CHARNET_PYTHON")
+fi
+candidates+=("$project_root/.venv/bin/python")
+if [ -f "$RESOURCES_DIR/python-path" ]; then
+    resource_python="$(cat "$RESOURCES_DIR/python-path")"
+    if [ -n "$resource_python" ]; then
+        candidates+=("$resource_python")
+    fi
+fi
+candidates+=(
+    "/usr/local/bin/python3"
+    "/opt/homebrew/bin/python3"
+    "python3"
+)
+
+for candidate in "${candidates[@]}"; do
+    if [ -n "$candidate" ] && [ -x "$candidate" ] && \
+        "$candidate" -c 'import tkinter, torch' >/dev/null 2>&1; then
+        python_bin="$candidate"
+        break
+    fi
+done
+
+if [ -z "$python_bin" ]; then
+    message="No Python with Tkinter and PyTorch was found. Install the requirements or set CHARNET_PYTHON."
+    printf '%s\n' "$message" >&2
+    osascript -e "display alert \"$APP_NAME\" message \"$message\"" >/dev/null 2>&1 || true
+    exit 1
+fi
+
+cd "$project_root" || exit 1
+export PYTHONUNBUFFERED=1
+
+if [ -t 1 ]; then
+    "$python_bin" "$project_root/charnet_studio.py" "$@"
+    status=$?
+else
+    {
+        printf '\n[%s] Launching with %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$python_bin"
+        "$python_bin" "$project_root/charnet_studio.py" "$@"
+    } >>"$LOG_FILE" 2>&1
+    status=$?
+fi
+
+if [ "$status" -ne 0 ] && [ ! -t 1 ]; then
+    osascript -e "display alert \"$APP_NAME\" message \"The app exited with status $status. See $LOG_FILE.\"" >/dev/null 2>&1 || true
+fi
+
+exit "$status"
