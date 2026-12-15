@@ -7,8 +7,6 @@ The unified app can save the current (and interactive) diagram directly:
 This script remains for generating a standalone 1200x800 diagram.
 """
 
-from pathlib import Path
-
 import torch
 
 from charnet_studio import APP_DIR, CHAR_CLASSES, MODEL_PATH
