@@ -8,6 +8,8 @@
     <string>CharNet Studio</string>
     <key>CFBundleExecutable</key>
     <string>CharNetStudio</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.nurlanshm.charnetstudio</string>
     <key>CFBundleInfoDictionaryVersion</key>

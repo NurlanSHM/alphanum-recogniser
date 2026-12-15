@@ -51,6 +51,15 @@ chmod +x "$MACOS_DIR/CharNetStudio"
 printf '%s\n' "$PROJECT_ROOT" > "$RESOURCES_DIR/project-root"
 printf '%s\n' "$python_bin" > "$RESOURCES_DIR/python-path"
 
+ICON_SOURCE="${CHARNET_ICON:-$SCRIPT_DIR/AppIcon.icns}"
+if [ -f "$ICON_SOURCE" ]; then
+    cp "$ICON_SOURCE" "$RESOURCES_DIR/AppIcon.icns"
+elif "$python_bin" "$SCRIPT_DIR/make_icon.py" "$RESOURCES_DIR/AppIcon.icns"; then
+    :
+else
+    printf 'warning: no app icon was generated; the bundle will use the default icon\n' >&2
+fi
+
 plutil -lint "$CONTENTS_DIR/Info.plist" >/dev/null
 
 # Ad-hoc signing keeps local Gatekeeper checks quiet. Failures are non-fatal.

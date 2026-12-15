@@ -8,8 +8,10 @@ BUNDLE_MACOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RESOURCES_DIR="$(cd "$BUNDLE_MACOS_DIR/../Resources" && pwd)"
 
 LOG_DIR="$HOME/Library/Logs/$APP_NAME"
-LOG_FILE="$LOG_DIR/$APP_NAME.log"
-mkdir -p "$LOG_DIR" 2>/dev/null || true
+LOG_FILE="${CHARNET_LOG:-$LOG_DIR/$APP_NAME.log}"
+if [ -z "${CHARNET_LOG:-}" ]; then
+    mkdir -p "$LOG_DIR" 2>/dev/null || true
+fi
 
 project_root=""
 if [ -n "${CHARNET_HOME:-}" ]; then
@@ -73,6 +75,10 @@ if [ -t 1 ]; then
     "$python_bin" "$project_root/charnet_studio.py" "$@"
     status=$?
 else
+    if [ -f "$LOG_FILE" ] && \
+        [ "$(wc -c < "$LOG_FILE" | tr -d '[:space:]')" -gt 5242880 ]; then
+        mv -f "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null || true
+    fi
     {
         printf '\n[%s] Launching with %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$python_bin"
         "$python_bin" "$project_root/charnet_studio.py" "$@"
