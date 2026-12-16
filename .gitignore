@@ -29,6 +29,11 @@ dist/
 
 # Generated web assets
 network_web.svg
+*.report.json
 
-data/
+# Swift package build products
+apps/Ink2Text/.build/
+apps/Ink2Text/.swiftpm/
+
+/data/
 *.bak

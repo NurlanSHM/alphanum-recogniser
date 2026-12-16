@@ -1,0 +1,335 @@
+import AppKit
+import Ink2TextCore
+import Ink2TextStudio
+import SwiftUI
+
+struct InspectorPanel: View {
+    @Environment(StudioModel.self) private var studio
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    TextPanel()
+                    CharacterStrip()
+                    ModelCard()
+                    if !studio.warnings.isEmpty {
+                        WarningsCard(messages: studio.warnings)
+                    }
+                }
+                .padding(16)
+            }
+            Divider()
+            FooterBar()
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+private struct TextPanel: View {
+    @Environment(StudioModel.self) private var studio
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Text")
+                    .font(.headline)
+                Spacer()
+                if !studio.text.isEmpty {
+                    Text("\(studio.text.count) character\(studio.text.count == 1 ? "" : "s")")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            ScrollView {
+                Text(studio.text.isEmpty ? "Nothing recognised yet." : studio.text)
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(studio.text.isEmpty ? .secondary : .primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
+            .frame(minHeight: 112, maxHeight: 210)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color(nsColor: .separatorColor))
+            }
+        }
+    }
+}
+
+private struct CharacterStrip: View {
+    @Environment(StudioModel.self) private var studio
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Characters")
+                    .font(.headline)
+                Spacer()
+                if studio.recognition != nil {
+                    Text("\(studio.characters.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if studio.characters.isEmpty {
+                Text("Recognised characters appear here with their confidence.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(Array(studio.lines.enumerated()), id: \.offset) { index, line in
+                            ForEach(line.characters) { character in
+                                CharacterChip(character: character)
+                            }
+                            if index < studio.lines.count - 1 {
+                                Divider().frame(height: 22)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+}
+
+private struct CharacterChip: View {
+    @Environment(StudioModel.self) private var studio
+    let character: InkCharacter
+
+    private var isSelected: Bool {
+        studio.selectedCharacter?.id == character.id
+    }
+
+    var body: some View {
+        Button {
+            studio.selectCharacter(id: character.id)
+        } label: {
+            Text(display)
+                .font(.system(.body, design: .monospaced).weight(.medium))
+                .frame(minWidth: 22, minHeight: 26)
+                .padding(.horizontal, 4)
+                .background(backgroundColor, in: RoundedRectangle(cornerRadius: 6))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(borderColor, lineWidth: isSelected ? 2 : 1)
+                }
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+    }
+
+    private var display: String {
+        character.char == " " ? "␣" : character.char
+    }
+
+    private var backgroundColor: Color {
+        if isSelected { return Color.accentColor.opacity(0.18) }
+        if character.stale { return Color.orange.opacity(0.16) }
+        return Color(nsColor: .controlBackgroundColor)
+    }
+
+    private var borderColor: Color {
+        if isSelected { return .accentColor }
+        if character.stale { return .orange }
+        if character.locked { return .green.opacity(0.6) }
+        return Color(nsColor: .separatorColor)
+    }
+
+    private var helpText: String {
+        var parts = ["'\(display)'", "\(Int((character.confidence * 100).rounded()))% confidence"]
+        if character.locked { parts.append("locked") }
+        if character.stale { parts.append("model disagrees") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct ModelCard: View {
+    @Environment(StudioModel.self) private var studio
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Model view")
+                    .font(.headline)
+                Spacer()
+                if let view = studio.modelView {
+                    StatusBadge(status: view.status)
+                }
+            }
+
+            if let view = studio.modelView {
+                HStack(alignment: .top, spacing: 14) {
+                    CharacterCrop(strokes: studio.strokes, bbox: view.character.bbox)
+                        .frame(width: 76, height: 76)
+                        .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(Color(nsColor: .separatorColor))
+                        }
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        ForEach(view.character.candidates.prefix(3)) { candidate in
+                            CandidateRow(candidate: candidate)
+                        }
+                        if view.character.candidates.isEmpty {
+                            Text("No candidates for this crop.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                HStack(spacing: 10) {
+                    Text(view.character.id)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    if view.character.locked {
+                        Label("Locked", systemImage: "lock.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.green)
+                    }
+                    if view.character.stale {
+                        Label("Stale", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
+                }
+
+                Text("Crop sent to the model · \(Int(view.character.bbox.width))×\(Int(view.character.bbox.height)) canvas units")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            } else {
+                Text("Draw a character to inspect the crop, top guesses, and confidence.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color(nsColor: .separatorColor))
+        }
+    }
+}
+
+private struct CandidateRow: View {
+    let candidate: InkCandidate
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(candidate.char == " " ? "␣" : candidate.char)
+                .font(.system(.body, design: .monospaced).weight(.semibold))
+                .frame(width: 20, alignment: .leading)
+
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color(nsColor: .quaternaryLabelColor))
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .frame(width: max(2, proxy.size.width * candidate.confidence))
+                }
+            }
+            .frame(height: 6)
+
+            Text(candidate.confidence, format: .percent.precision(.fractionLength(0)))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 38, alignment: .trailing)
+        }
+    }
+}
+
+private struct StatusBadge: View {
+    let status: StudioModel.ModelStatus
+
+    var body: some View {
+        Text(status.label)
+            .font(.caption2.weight(.medium))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.18), in: Capsule())
+            .foregroundStyle(color)
+    }
+
+    private var color: Color {
+        switch status {
+        case .confident: return .green
+        case .unsure: return .orange
+        case .blank: return .secondary
+        }
+    }
+}
+
+private struct WarningsCard: View {
+    let messages: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Notes", systemImage: "info.circle")
+                .font(.subheadline.weight(.medium))
+            ForEach(Array(messages.enumerated()), id: \.offset) { _, message in
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+private struct FooterBar: View {
+    @Environment(StudioModel.self) private var studio
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 7, height: 7)
+            Text(studio.connection.summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Spacer()
+
+            if studio.phase != .idle {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.7)
+                Text(studio.phase == .waiting ? "Waiting" : "Reading")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let latency = studio.recognition?.latencyMS {
+                Text(String(format: "%.1f ms", latency))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private var statusColor: Color {
+        switch studio.connection {
+        case .ready(let health): return health.modelLoaded ? .green : .yellow
+        case .connecting: return .orange
+        case .failed: return .red
+        case .offline: return .secondary
+        }
+    }
+}

@@ -41,6 +41,9 @@ EMNIST or pretrained weights.
 
 ## Pull requests
 
+Medium and major code changes must go through a pull request; do not commit
+them directly to `main`.
+
 1. Open an issue first for larger changes or behaviour changes.
 2. Create a focused branch from `main`.
 3. Keep the change scoped to one concern.
