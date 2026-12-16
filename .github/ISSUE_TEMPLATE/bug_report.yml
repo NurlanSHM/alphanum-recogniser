@@ -25,8 +25,8 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Run `python charnet_studio.py`
-        2. Click ...
+        1. Train or load a checkpoint
+        2. Run `python -m ink2text.bridge --serve` or open the macOS app
         3. See ...
     validations:
       required: true

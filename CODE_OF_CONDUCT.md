@@ -2,7 +2,7 @@
 
 ## Our pledge
 
-We want participation in CharNet Studio to be a harassment-free experience for
+We want participation in Ink2Text to be a harassment-free experience for
 everyone, regardless of experience level, identity, background, or ability.
 
 ## Expected behaviour

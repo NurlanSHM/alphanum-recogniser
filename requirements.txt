@@ -1,10 +1,13 @@
-# Runtime dependencies for CharNet Studio.
-# Tkinter ships with python.org builds; some Homebrew builds omit it.
+# Runtime dependencies for Ink2Text (Python core, bridge, and training).
+# Tkinter is not required.
 torch>=2.15.0
 torchvision>=0.15
 Pillow>=13.0.0
 numpy>=2.5.5
 
-# Needed by torch.onnx.export for the "Export ONNX" action and the
-# --export-onnx command-line flag.
+# Needed by torch.onnx.export for InkNet ONNX export.
 onnx>=1.23.2
+
+# Used by the trainer when the interpreter has no system CA bundle for the
+# EMNIST download.
+certifi>=2024.2.2

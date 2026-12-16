@@ -8,9 +8,9 @@ License: MIT for code; model and dataset assets documented separately.
 ## 1. What Ink2Text is
 
 Ink2Text turns handwriting drawn on a large canvas into editable, copyable
-text. It runs locally, has no accounts, and never uploads a drawing. The
-macOS Tkinter build is the reference implementation; a SwiftUI/iPad build is
-the eventual product.
+text. It runs locally, has no accounts, and never uploads a drawing. The Python
+`ink2text` core is the executable specification. The native macOS SwiftUI shell
+lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.14`, `0.15`, `0.16`, with patch
 releases such as `0.14.1` for fixes. The product stays in beta until a signed,
@@ -65,6 +65,7 @@ apps/Ink2Text/
   Tests/                   contract and state tests
 tests/
   test_ink2text_core.py
+  test_ink2text_training.py
 ```
 
 Rules:
@@ -236,8 +237,10 @@ build. The Support button is for the macOS build; the iPad build uses an
 - 95-character set, stroke document, segmentation, rendering.
 - JSON bridge over stdio and loopback HTTP.
 - MIT licence cleanup.
-- Tests for charset, segmentation, rendering, decoding, locking, and bridge.
-- Legacy Tkinter app remains the reference UI for this release.
+- Tests for charset, segmentation, rendering, decoding, locking, bridge, and
+  the EMNIST ByClass training pipeline.
+- Legacy Tkinter CharNet Studio app and bundle tooling removed; the SwiftUI
+  shell in `apps/Ink2Text` is the macOS UI foundation for this release.
 
 ### 0.15 — Full ASCII and context
 

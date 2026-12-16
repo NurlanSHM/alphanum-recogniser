@@ -5,8 +5,8 @@ AppKit for the drawing surface, and the Python core behind the existing JSON
 bridge.
 
 It is a development shell, not a packaged release. There is no `.app`, no Core
-ML model, and no App Store build yet. Beta 0.14 still ships the Tkinter
-reference UI.
+ML model, and no App Store build yet. Beta 0.14 ships the Python core and this
+SwiftUI macOS foundation.
 
 ## What works
 
@@ -27,8 +27,10 @@ reference UI.
 
 ## What is deliberately missing
 
-- A trained 95-class InkNet checkpoint. Without one, the bridge answers with a
-  "model is not loaded" warning and characters come back as `?`.
+- A published 95-class InkNet checkpoint. Train the EMNIST ByClass baseline
+  locally with `python -m ink2text.train` from the repository root and the app
+  will pick up `inknet_byclass.pth`; punctuation and symbols are not supervised
+  yet.
 - Editable text and manual character alternatives. Choosing an alternative
   needs a protocol addition for user overrides; the chips and candidate bars
   are inspection-only for now.
@@ -119,8 +121,8 @@ make test-all
 
 ## Next steps
 
-1. Train and ship a 62-class EMNIST ByClass InkNet baseline so the pipeline
-   shows real characters.
+1. Publish a trained EMNIST ByClass InkNet baseline with evaluation metrics;
+   train locally meanwhile with `python -m ink2text.train`.
 2. Add the 95-class symbol data and tune context decoding.
 3. Add user overrides to the protocol, then make chips editable.
 4. Move segmentation and inference to Core ML for the iPad build; the JSON

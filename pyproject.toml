@@ -1,7 +1,17 @@
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-exclude = [".git", ".venv", "venv", "data", "__pycache__"]
+exclude = [
+  ".git",
+  ".venv",
+  "venv",
+  "data",
+  "build",
+  "dist",
+  "__pycache__",
+  "apps/Ink2Text/.build",
+  "apps/Ink2Text/.swiftpm",
+]
 
 [tool.ruff.lint]
 select = ["E9", "F63", "F7", "F82", "F401", "F841"]

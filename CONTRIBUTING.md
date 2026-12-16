@@ -1,8 +1,8 @@
 # Contributing
 
-Thanks for your interest in CharNet Studio. This project is a small desktop
-machine-learning application, so focused bug reports and well-scoped pull
-requests are especially useful.
+Thanks for your interest in Ink2Text. The project is a free, local-only
+handwriting-to-text app with a Python recognition core and a native macOS Swift
+shell. Focused issues and well-scoped pull requests are welcome.
 
 ## Code of conduct
 
@@ -12,9 +12,10 @@ By participating, you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 - Search existing issues before opening a new one.
 - Use the issue templates for bug reports and feature requests.
-- For a bug, include the Python version, operating system, exact command, and
-  the full traceback if one is available.
-- Do not attach private data, credentials, or large model files.
+- For a bug, include the Python version, macOS version, exact command, and the
+  full traceback if one is available.
+- Do not attach private data, credentials, personal drawings, or large model
+  files.
 
 ## Development setup
 
@@ -36,8 +37,13 @@ ruff check .
 python -m unittest discover -s tests -v
 ```
 
-The tests are display-free and use synthetic tensors, so they do not require
-EMNIST or pretrained weights.
+The Python test suite is display-free and uses synthetic tensors, so it does not
+require EMNIST or pretrained weights. The macOS shell has its own tests:
+
+```bash
+make -C apps/Ink2Text test       # contract and state tests, no Python needed
+make -C apps/Ink2Text test-all   # also runs the live bridge test
+```
 
 ## Pull requests
 
@@ -48,21 +54,26 @@ them directly to `main`.
 2. Create a focused branch from `main`.
 3. Keep the change scoped to one concern.
 4. Add or update tests when behaviour changes.
-5. Update the README or model card when user-facing behaviour changes.
+5. Update the README, model card, or specification when user-facing behaviour
+   changes.
 6. Open the pull request using the repository template.
 
-Small fixes, documentation improvements, and test additions can go straight
-to a pull request.
+Small fixes, documentation improvements, and test additions can go straight to
+a pull request.
 
 ## Style
 
-- Follow the existing Python style and keep the single-file application
-  structure unless a refactor is the explicit purpose of the change.
-- Keep paths relative to the project directory so every entry point works from
-  any working directory.
-- Prefer standard-library `unittest` for tests; the suite must run without a
-  display.
-- Keep UI text concise and consistent with the existing dark theme.
+- Follow the existing Python package structure under `ink2text/`. The core
+  modules (`charset`, `strokes`, `segment`, `render`, `decode`, `engine`) stay
+  free of UI imports and torch; only `model.py` and `train.py` import torch.
+- Keep `Ink2TextCore` free of SwiftUI and AppKit imports so it ports to iPad.
+  The Swift wire format mirrors the Python JSON contract and must not invent
+  fields.
+- Keep paths relative to the project directory so entry points work from any
+  working directory.
+- Prefer standard-library `unittest` for Python tests; the suite must run
+  without a display.
+- Use clear, concise UI text and match the existing SwiftUI style.
 
 ## Data and model files
 
@@ -70,7 +81,8 @@ Do not commit:
 
 - `*.pth`, `*.pt`, or `*.onnx` files
 - EMNIST data under `data/`
-- correction prototypes such as `charnet32_corrections.pt`
+- generated training reports (`*.report.json`)
+- Swift build products under `apps/Ink2Text/.build/`
 - local environment files or virtual environments
 
 These are ignored by `.gitignore` and are not part of the source distribution.
