@@ -1,7 +1,7 @@
 # CharNet Studio
 
 [![CI](https://github.com/NurlanSHM/alphanum-recogniser/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NurlanSHM/alphanum-recogniser/actions/workflows/ci.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: Non-Commercial](https://img.shields.io/badge/license-Non--Commercial-lightgrey)](LICENSE)
 
@@ -46,7 +46,7 @@ prototypes, training, and ONNX export in one place.
 
 ### Requirements
 
-- Python **3.10+**
+- Python **3.12+**
 - A Python build with **Tkinter** support
 - PyTorch, torchvision, Pillow, NumPy, and ONNX (installed below)
 
