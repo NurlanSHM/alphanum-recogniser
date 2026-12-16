@@ -1,5 +1,13 @@
 # Model Card: CharNet32
 
+> **Beta 0.14 note:** the `ink2text` package introduces InkNet, a 95-class
+> (printable ASCII) 64x64 model and a local JSON bridge. No InkNet checkpoint
+> is published yet. `python -m ink2text.train` trains a baseline from EMNIST
+> ByClass (62 of the 95 classes); space, punctuation, and symbols have output
+> slots but no training data yet. This card still describes the shipped
+> CharNet32 weights used by the current reference desktop UI; InkNet baseline
+> evaluation is recorded here once a checkpoint is kept.
+
 ## Model details
 
 - **Name:** CharNet32
@@ -13,8 +21,8 @@
 
 ## Intended use
 
-CharNet Studio is intended as a local desktop demonstration and learning tool
-for handwriting recognition. It is useful for:
+Ink2Text is intended as a local desktop and iPad tool for handwriting
+recognition. The current reference build is useful for:
 
 - exploring how a small CNN classifies handwritten characters
 - inspecting activations and learned connections

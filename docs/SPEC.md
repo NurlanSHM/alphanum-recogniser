@@ -1,0 +1,267 @@
+# Ink2Text — Beta 0.14 specification
+
+Status: draft for review
+Product name: **Ink2Text**
+Version display: **Ink2Text - Beta 0.14**
+License: MIT for code; model and dataset assets documented separately.
+
+## 1. What Ink2Text is
+
+Ink2Text turns handwriting drawn on a large canvas into editable, copyable
+text. It runs locally, has no accounts, and never uploads a drawing. The
+macOS Tkinter build is the reference implementation; a SwiftUI/iPad build is
+the eventual product.
+
+The beta line is deliberately versioned as `0.14`, `0.15`, `0.16`, with patch
+releases such as `0.14.1` for fixes. The product stays in beta until a signed,
+packaged app exists.
+
+## 2. Locked decisions
+
+- **Characters:** all 95 printable ASCII characters (`0x20`–`0x7E`),
+  case-sensitive. Space is inferred from a wide gap; line breaks are inferred
+  from separate lines.
+- **Canvas:** a large, pannable drawing surface with an adjustable black
+  brush. The user can move the canvas around while drawing.
+- **Whole-canvas contract:** the recogniser receives the entire canvas and
+  returns positioned characters. Internally the first implementation segments
+  strokes and classifies crops; the public contract does not depend on that
+  choice, so a detection model can replace it later.
+- **Locking:** once a character is decoded with at least 95% confidence and is
+  stable across frames, it is locked and no longer changes. A locked character
+  that later conflicts with the model is flagged, not silently rewritten.
+- **Context:** look-alike characters (`O/0`, `l/1/I`, `S/5`, `Z/2`, `B/8`,
+  `G/6`, `q/9`, punctuation) are disambiguated with a candidate lattice,
+  a word list, a character n-gram, and digit/letter priors.
+- **Privacy:** fully local. No telemetry, no accounts, no image uploads.
+- **UI:** simple mode by default; an **Advanced** mode keeps the network view,
+  training, corrections, and export.
+- **Support:** one small button beside Settings, no prompts, no nagging.
+  One-time and monthly options are added once a donation account exists.
+- **Platforms:** macOS foundation now; Windows later; iPad is the eventual
+  target. No `.app` or `.exe` is produced in 0.14.
+- **Versioning:** feature pull request → minor bump; bug fix → patch bump.
+
+## 3. Architecture
+
+```
+ink2text/
+  charset.py     95 printable ASCII, index maps, confusion sets
+  strokes.py     Point, Stroke, BBox, InkDocument, JSON validation
+  segment.py     stroke geometry -> lines -> characters -> spaces
+  render.py      stroke clusters -> normalised 64x64 crops
+  decode.py      candidate lattice, context scoring, lock store
+  engine.py      whole-canvas recognition contract
+  model.py       InkNet definition, checkpoint loader, ONNX export
+  train.py       EMNIST ByClass training pipeline
+  bridge.py      JSON over stdio and loopback HTTP
+  paths.py       platform-aware data directories
+  support.py     donation link foundation
+  version.py     version and display string
+apps/Ink2Text/
+  Sources/Ink2TextCore/    JSON models, options, bridge client, process
+  Sources/Ink2TextStudio/  observable drawing, history, scheduling state
+  Sources/Ink2Text/        SwiftUI views, AppKit canvas, PNG export
+  Tests/                   contract and state tests
+tests/
+  test_ink2text_core.py
+```
+
+Rules:
+
+- `charset`, `strokes`, `segment`, `render`, `decode`, and `engine` do not
+  import Tkinter, torch, or platform-specific modules.
+- `model.py` and `train.py` are the only modules that import torch.
+- The bridge and the future SwiftUI app use the same JSON contract.
+- The model uses only ONNX- and Core ML-friendly operations.
+- `Ink2TextCore` has no UI imports, so it ports to iPad; `Ink2TextStudio`
+  holds app state; `Ink2Text` holds SwiftUI and AppKit views.
+
+## 4. JSON contract, version 1
+
+Request:
+
+```json
+{
+  "protocol": 1,
+  "document_id": "session-1",
+  "canvas": {"width": 1600, "height": 1000},
+  "brush": {"size": 6},
+  "strokes": [
+    {"id": "s1", "points": [[10, 20], [11, 21.5]], "width": 6}
+  ],
+  "options": {
+    "top_k": 5,
+    "lock_threshold": 0.95,
+    "stable_frames": 2,
+    "context": true
+  }
+}
+```
+
+Response:
+
+```json
+{
+  "protocol": 1,
+  "version": "0.14.0",
+  "text": "Hi",
+  "lines": [
+    {
+      "bbox": [10, 12, 80, 90],
+      "characters": [
+        {
+          "id": "c:s1",
+          "bbox": [10, 12, 30, 90],
+          "candidates": [{"char": "H", "confidence": 0.99}],
+          "confidence": 0.99,
+          "locked": true,
+          "stale": false
+        }
+      ]
+    }
+  ],
+  "latency_ms": 12.4,
+  "warnings": []
+}
+```
+
+Transport:
+
+- `POST /v1/recognize`, `GET /v1/health`, `GET /v1/version` on `127.0.0.1`.
+- Random port, bearer token, token written to the app data directory.
+- A stdio mode reads and writes one JSON object per line.
+- Request size limit and input validation are enforced before recognition.
+
+`document_id` is optional. Reuse it while one drawing is being edited so
+locked characters persist; change it when a new canvas starts so locks do not
+leak between drawings.
+
+## 5. Recognition pipeline
+
+1. Validate the document and normalise coordinates.
+2. Merge stroke y-intervals into line bands, then assign strokes to lines.
+3. Merge strokes within a line by x-overlap and gap into character clusters.
+4. Inflate gaps into spaces when the gap exceeds the line-height ratio.
+5. Render each cluster to a centred 64×64 grayscale crop.
+6. Classify all crops, returning top-k candidates per character.
+7. Decode each line with beam search over candidates, context data, and locks.
+8. Observe confidence; lock stable characters at or above the threshold.
+9. Assemble text with spaces and newlines.
+
+Isolated characters remain ambiguous by nature. The UI shows alternatives
+instead of pretending certainty.
+
+## 6. Model and data
+
+- Working model name: **InkNet**.
+- Input: `1×64×64` grayscale, values in `[0, 1]`.
+- Output: 95 logits; softmax is applied before export.
+- Compact CNN with batch norm and dropout, under roughly 3 million parameters.
+- Checkpoints are plain state dictionaries with optional metadata.
+- Export: ONNX with input `image_0_1` and output `probabilities`; Core ML later.
+
+Data plan:
+
+- EMNIST ByClass for letters and digits.
+- Public handwritten-symbol datasets where the licence allows.
+- Synthetic rendering of all 95 glyphs from multiple fonts, with affine
+  jitter, elastic distortion, stroke-width variation, blur, and noise.
+- Local corrections stay on the device. No sample upload in 0.14.
+- Licences and provenance are recorded in `MODEL_CARD.md`.
+
+EMNIST ByClass is the first supervised source: 62 classes (digits, upper-case,
+lower-case) mapped into the 95 output slots; the remaining 33 slots have no
+labels yet. `python -m ink2text.train` downloads the IDX files, augments with
+affine jitter and stroke-weight changes, matches the renderer's crop framing,
+and writes the best checkpoint atomically with metadata, charset, and metrics.
+
+Metrics: overall top-1 and top-5 over the 62 labelled classes, per-class top-1
+accuracy, and per-epoch history in the JSON report. The best top-1 checkpoint
+is saved atomically. Confusion matrices, sequence character error rate, and
+symbol-class metrics are deferred until more classes have labels; the 33
+unlabelled output slots stay untrained.
+
+## 7. UI
+
+Simple mode:
+
+- Large pannable canvas, adjustable black brush, undo/redo, clear.
+- Save canvas as PNG; copy text; clear text.
+- Live text panel; character chips show confidence and lock state.
+- Clicking a chip offers alternatives; choosing one locks it.
+- A compact model card shows the top three guesses, confidence bars, the
+  64×64 crop, and a confident/unsure/blank status.
+- Support button beside Settings.
+
+Advanced mode:
+
+- Network view, training panel, correction manager, checkpoint loading,
+  ONNX export, metrics, and logs.
+
+Ergonomics: space-drag or middle-drag to pan, scroll to zoom, visible focus on
+custom controls, high-DPI scaling, and platform keyboard shortcuts.
+
+## 8. Privacy
+
+Local-only. Settings, corrections, and the bridge token live in the platform
+data directory. The only network action is opening the Support link in the
+system browser.
+
+## 9. Packaging path
+
+- `paths.py` resolves `~/Library/Application Support/Ink2Text` on macOS,
+  `%APPDATA%\Ink2Text` on Windows, and the XDG data directory on Linux.
+- The core has no shell scripts, AppleScript, or POSIX-only calls.
+- macOS `.app`: later, either a PyInstaller bundle or a SwiftUI shell that
+  talks to the JSON bridge.
+- Windows `.exe`: the same PyInstaller pipeline.
+- iPad: SwiftUI + PencilKit for strokes, Core ML for inference; the stroke and
+  JSON schemas are the compatibility layer.
+
+The SwiftUI shell now lives in `apps/Ink2Text` as an unshipped development
+target. It launches the bridge itself, draws on an AppKit canvas, and shows
+text, character confidence, and a model-view crop. It does not change the
+protocol, and no `.app` is produced in 0.14.
+
+App Store note: external donation links are not allowed in the iPad App Store
+build. The Support button is for the macOS build; the iPad build uses an
+"about" note or an approved in-app purchase route.
+
+## 10. Milestones
+
+### 0.14 — Foundation
+
+- New `ink2text` core package and version string.
+- 95-character set, stroke document, segmentation, rendering.
+- JSON bridge over stdio and loopback HTTP.
+- MIT licence cleanup.
+- Tests for charset, segmentation, rendering, decoding, locking, and bridge.
+- Legacy Tkinter app remains the reference UI for this release.
+
+### 0.15 — Full ASCII and context
+
+- 95-class model trained on mixed data.
+- Symbol classes and per-class metrics.
+- Context decoder with dictionary, n-gram, and confusion priors.
+- Locking and stale-character reporting in the UI.
+- Multi-line and space thresholds tuned on real drawings.
+
+### 0.16 — Product polish
+
+- Ink2Text canvas and text UI; rename the entry point.
+- Save canvas as PNG, copy text, character alternatives.
+- Local personalisation from corrections.
+- Performance work: debounce, incremental recognition, batch inference.
+- Core ML export and a Swift bridge smoke test.
+- Accessibility pass, screenshots, and documentation.
+
+## 11. Risks
+
+- Case-sensitive handwriting is inherently ambiguous; context only reduces it.
+- Public symbol data is scarce, so synthetic-to-real accuracy is the main risk.
+- Locking can conflict with later context revisions; the contract flags stale
+  characters rather than rewriting them.
+- App Store rules block external donation links on iPad.
+- EMNIST is CC BY-SA 4.0; model-asset licensing needs review.
+- Large-canvas recognition needs debouncing and batch inference.

@@ -1,0 +1,212 @@
+import XCTest
+import Ink2TextCore
+@testable import Ink2TextStudio
+
+private actor StubEngine: InkRecognitionEngine {
+    private(set) var calls = 0
+    var result: InkRecognition
+    var delay: Duration
+
+    init(result: InkRecognition = StubEngine.sample, delay: Duration = .zero) {
+        self.result = result
+        self.delay = delay
+    }
+
+    func health() async throws -> BridgeHealth {
+        BridgeHealth(status: "ok", version: "0.14.0", protocolVersion: 1, modelLoaded: true)
+    }
+
+    func version() async throws -> BridgeVersionInfo {
+        BridgeVersionInfo(display: "Ink2Text - Beta 0.14", version: "0.14.0", protocolVersion: 1)
+    }
+
+    func recognize(
+        _ document: InkCanvasDocument,
+        options: InkRecognitionOptions
+    ) async throws -> InkRecognition {
+        calls += 1
+        if delay > .zero {
+            try await Task.sleep(for: delay)
+        }
+        return result
+    }
+
+    static let sample = InkRecognition(
+        text: "A",
+        lines: [
+            InkLine(
+                bbox: InkBBox(x: 8, y: 10, width: 20, height: 40),
+                characters: [
+                    InkCharacter(
+                        char: "A",
+                        id: "c:1",
+                        bbox: InkBBox(x: 8, y: 10, width: 20, height: 40),
+                        candidates: [
+                            InkCandidate(char: "A", confidence: 0.98),
+                            InkCandidate(char: "4", confidence: 0.01),
+                        ],
+                        confidence: 0.98
+                    )
+                ]
+            )
+        ],
+        latencyMS: 3.2
+    )
+}
+
+@MainActor
+final class StudioModelTests: XCTestCase {
+    private func stroke(_ x: Double = 10) -> [InkPoint] {
+        [InkPoint(x: x, y: 10), InkPoint(x: x + 20, y: 50)]
+    }
+
+    func testStrokesProduceUndoAndRedo() {
+        let model = StudioModel()
+        model.addStroke(points: stroke())
+        model.addStroke(points: stroke(40))
+        XCTAssertEqual(model.strokes.count, 2)
+
+        model.undo()
+        XCTAssertEqual(model.strokes.count, 1)
+        XCTAssertTrue(model.canRedo)
+
+        model.redo()
+        XCTAssertEqual(model.strokes.count, 2)
+    }
+
+    func testClearCanvasKeepsHistory() {
+        let model = StudioModel()
+        model.addStroke(points: stroke())
+        model.clearCanvas()
+        XCTAssertTrue(model.strokes.isEmpty)
+        XCTAssertTrue(model.canUndo)
+
+        model.undo()
+        XCTAssertEqual(model.strokes.count, 1)
+    }
+
+    func testNewDocumentChangesIdentityAndClearsHistory() {
+        let model = StudioModel()
+        let originalID = model.documentID
+        model.addStroke(points: stroke())
+
+        model.newDocument()
+
+        XCTAssertNotEqual(model.documentID, originalID)
+        XCTAssertTrue(model.strokes.isEmpty)
+        XCTAssertFalse(model.canUndo)
+        XCTAssertNil(model.recognition)
+    }
+
+    func testDebounceCoalescesBursts() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(40)
+
+        model.addStroke(points: stroke())
+        model.addStroke(points: stroke(40))
+        model.addStroke(points: stroke(80))
+
+        try await Task.sleep(for: .milliseconds(300))
+
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1, "three quick strokes should trigger one recognition")
+        XCTAssertEqual(model.recognition?.text, "A")
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertEqual(model.selectedCharacter?.char, "A")
+    }
+
+    func testResultFromAnOldDocumentIsIgnored() async throws {
+        let engine = StubEngine(delay: .milliseconds(250))
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+        model.addStroke(points: stroke())
+
+        try await Task.sleep(for: .milliseconds(80))
+        model.newDocument()
+        try await Task.sleep(for: .milliseconds(400))
+
+        XCTAssertNil(model.recognition)
+    }
+
+    func testModelStatusFollowsConfidence() {
+        let model = StudioModel()
+        let confident = InkCharacter(
+            char: "A",
+            id: "a",
+            bbox: InkBBox(x: 0, y: 0, width: 10, height: 10),
+            candidates: [InkCandidate(char: "A", confidence: 0.97)],
+            confidence: 0.97
+        )
+        let unsure = InkCharacter(
+            char: "A",
+            id: "b",
+            bbox: InkBBox(x: 0, y: 0, width: 10, height: 10),
+            candidates: [InkCandidate(char: "A", confidence: 0.6)],
+            confidence: 0.6
+        )
+        let blank = InkCharacter(
+            char: "?",
+            id: "c",
+            bbox: InkBBox(x: 0, y: 0, width: 10, height: 10)
+        )
+
+        XCTAssertEqual(model.status(for: confident), .confident)
+        XCTAssertEqual(model.status(for: unsure), .unsure)
+        XCTAssertEqual(model.status(for: blank), .blank)
+    }
+
+    func testDebounceMillisecondsRoundTrips() {
+        let model = StudioModel()
+        model.debounceMilliseconds = 420
+        XCTAssertEqual(model.debounceMilliseconds, 420)
+        XCTAssertEqual(model.debounce, .milliseconds(420))
+    }
+
+    func testBrushWidthIsClampedForDocuments() {
+        let model = StudioModel()
+        model.brushWidth = 500
+        XCTAssertEqual(model.clampedBrushWidth, 40)
+        model.brushWidth = 0
+        XCTAssertEqual(model.clampedBrushWidth, 1)
+    }
+
+    func testRecognizesThroughTheRealBridgeWhenEnabled() async throws {
+        guard ProcessInfo.processInfo.environment["INK2TEXT_INTEGRATION"] == "1" else {
+            throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the Python bridge test.")
+        }
+
+        let model = StudioModel()
+        await model.connectIfNeeded()
+        guard model.connection.isReady else {
+            return XCTFail("expected a ready connection, got \(model.connection)")
+        }
+
+        model.debounce = .milliseconds(10)
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(1_500))
+
+        XCTAssertEqual(model.text, "?", "without weights the decoder falls back to ?")
+        XCTAssertTrue(model.warnings.contains { $0.contains("model is not loaded") })
+        XCTAssertEqual(model.characters.count, 1)
+        model.shutdown()
+    }
+
+    func testConnectsToTheRealBridgeWhenEnabled() async throws {
+        guard ProcessInfo.processInfo.environment["INK2TEXT_INTEGRATION"] == "1" else {
+            throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the Python bridge test.")
+        }
+
+        let model = StudioModel()
+        await model.connectIfNeeded()
+
+        guard case let .ready(health) = model.connection else {
+            return XCTFail("expected a ready connection, got \(model.connection)")
+        }
+        XCTAssertEqual(health.status, "ok")
+        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.14")
+
+        model.disconnect()
+        XCTAssertEqual(model.connection, .offline)
+    }
+}

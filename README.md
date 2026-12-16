@@ -1,14 +1,19 @@
-# CharNet Studio
+# Ink2Text
 
 [![CI](https://github.com/NurlanSHM/alphanum-recogniser/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NurlanSHM/alphanum-recogniser/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
-[![License: Non-Commercial](https://img.shields.io/badge/license-Non--Commercial-lightgrey)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+**Ink2Text - Beta 0.14.** The project is moving from the CharNet Studio name to
+Ink2Text. This release adds the new UI-independent recognition core and JSON
+bridge. The current Tkinter window remains the reference UI until the new
+Ink2Text canvas lands.
 
 **A desktop studio for drawing, inspecting, and training a 47-class handwritten
 character recogniser.**
 
-CharNet Studio is a single-window Tkinter application built around
+The current reference build is a single-window Tkinter application built around
 **CharNet32**, a compact convolutional network trained on EMNIST Balanced.
 It combines drawing, live inference, network visualisation, correction
 prototypes, training, and ONNX export in one place.
@@ -24,6 +29,7 @@ prototypes, training, and ONNX export in one place.
 - [Project structure](#project-structure)
 - [Model and limitations](#model-and-limitations)
 - [Contributing](#contributing)
+- [Support](#support)
 - [License](#license)
 
 ## Features
@@ -140,6 +146,66 @@ also written to `<output>_best.pth`, a resumable checkpoint (weights,
 optimizer and epoch) to `<output>_resume.pth`, and replacing `--output`
 first copies the previous file to `<output>_backup.pth`.
 
+### Ink2Text core and bridge (beta 0.14)
+
+The `ink2text` package is the UI-independent recognition core. It takes vector
+strokes, segments lines and characters, renders 64x64 crops, decodes a
+candidate lattice with context, and locks stable characters at or above 95%
+confidence. The same core is exposed as a local JSON bridge:
+
+```bash
+# Recognise one document and print the JSON result.
+python -m ink2text.bridge --recognize request.json
+
+# Run a loopback HTTP bridge for a native front end.
+python -m ink2text.bridge --serve
+
+# Or one JSON object per line on stdin/stdout.
+python -m ink2text.bridge --stdio
+```
+
+The bridge binds to `127.0.0.1`, prints the chosen port and bearer token as one
+JSON line, and refuses a non-loopback host. See
+[`docs/SPEC.md`](docs/SPEC.md) for the request and response schema.
+
+The 95-class InkNet checkpoint is not shipped yet, so `--serve` without
+`--checkpoint` returns a clear "model not loaded" warning rather than failing.
+Segmentation, decoding, locking, and the contract are covered by tests without
+trained weights.
+
+Train an InkNet baseline on EMNIST ByClass (62 classes mapped into the
+95-character output space):
+
+```bash
+# Downloads EMNIST ByClass to data/EMNIST/raw on first use.
+python -m ink2text.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
+
+# Serve the trained checkpoint to the Swift app or any HTTP client.
+python -m ink2text.bridge --serve --checkpoint inknet_byclass.pth
+```
+
+Training writes the best checkpoint atomically and a metrics report next to
+it. On Apple silicon it uses MPS automatically. Space, punctuation, and symbols
+have output slots but no training labels yet; the 0.15 milestone adds symbol
+data and context tuning.
+
+### macOS SwiftUI shell (in development)
+
+[`apps/Ink2Text`](apps/Ink2Text) is the beginning of the native macOS app:
+SwiftUI for the window, AppKit for the canvas, and the Python bridge for
+recognition. It draws on a pannable canvas, shows live text, character
+confidence, a 64×64 model-view crop, and saves the canvas as PNG.
+
+```bash
+cd apps/Ink2Text
+make run
+```
+
+It requires Xcode and runs from source; there is no `.app` yet, and the
+recognition pipeline still lives in Python. See
+[`apps/Ink2Text/README.md`](apps/Ink2Text/README.md) for the architecture,
+environment variables, and test commands.
+
 ## How it works
 
 ```mermaid
@@ -187,19 +253,44 @@ python -m unittest discover -s tests -v
 
 The test suite is display-free and does not require EMNIST or pretrained
 weights. It covers preprocessing, model shapes, training validation,
-correction memory, checkpoint loading, cancellation behaviour, and GUI
-edge cases. GUI-dependent tests skip automatically when no display is
-available. The stress and edge-case checks in
+correction memory, checkpoint loading, cancellation behaviour, GUI edge cases,
+and the Ink2Text core, decoding, locking, and bridge. GUI-dependent tests skip
+automatically when no display is available. The stress and edge-case checks in
 `tests/test_stress_edge_cases.py` run as part of the same discovery command.
 
 GitHub Actions runs linting and tests on every push and pull request. See
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
+The macOS shell has its own Swift test suite:
+
+```bash
+cd apps/Ink2Text
+make test       # contract and state tests, no Python needed
+make test-all   # also launches the Python bridge
+```
+
 ## Project structure
 
 ```text
 .
-├── charnet_studio.py          # Unified GUI and CLI
+├── charnet_studio.py          # Current reference GUI and CLI
+├── ink2text/                  # UI-independent recognition core
+│   ├── charset.py             # 95 printable ASCII classes
+│   ├── strokes.py             # Vector strokes and JSON validation
+│   ├── segment.py             # Lines, characters, and inferred spaces
+│   ├── render.py              # 64x64 crops and PNG export
+│   ├── decode.py              # Candidate lattice, context, locking
+│   ├── engine.py              # Whole-canvas recognition contract
+│   ├── model.py               # InkNet definition and ONNX export
+│   ├── train.py               # EMNIST ByClass training pipeline
+│   └── bridge.py              # Loopback HTTP and stdio JSON bridge
+├── apps/Ink2Text/             # SwiftUI macOS shell (in development)
+│   ├── Sources/Ink2TextCore/  # JSON contract, bridge client and process
+│   ├── Sources/Ink2TextStudio/# Observable drawing and recognition state
+│   ├── Sources/Ink2Text/      # SwiftUI views, AppKit canvas, PNG export
+│   └── Tests/                 # Contract and state tests
+├── docs/
+│   └── SPEC.md                # Beta 0.14 specification
 ├── main.py                    # Legacy standalone drawing app
 ├── train.py                   # Legacy training wrapper
 ├── export.py                  # Legacy ONNX wrapper
@@ -207,6 +298,8 @@ GitHub Actions runs linting and tests on every push and pull request. See
 ├── live_web.py                # Legacy live-network window
 ├── tests/
 │   ├── test_charnet_studio.py
+│   ├── test_ink2text_core.py
+│   ├── test_ink2text_training.py
 │   └── test_stress_edge_cases.py
 ├── macos/
 │   ├── build_app.sh
@@ -253,11 +346,17 @@ For larger changes, open an issue first so the approach can be discussed.
 Please do not report security vulnerabilities in public issues. See
 [`SECURITY.md`](SECURITY.md) for the private reporting process.
 
+## Support
+
+Ink2Text is free, open source, and local-only. If it saves you time, a
+one-time or monthly donation toward maintenance is appreciated. The in-app
+Support link is intentionally quiet and never prompts. A donation page will be
+linked here once the account is ready.
+
 ## License
 
-This project is source-available for non-commercial use. Commercial use
-requires prior written permission from the copyright holder. See
-[`LICENSE`](LICENSE) for the full terms.
+MIT. See [`LICENSE`](LICENSE) for the full terms. Model weights and dataset
+assets may carry their own terms; see [`MODEL_CARD.md`](MODEL_CARD.md).
 
 ## Acknowledgements
 
