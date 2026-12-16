@@ -172,7 +172,7 @@ Data plan:
 - Synthetic rendering of all 95 glyphs from multiple fonts, with affine
   jitter, elastic distortion, stroke-width variation, blur, and noise.
 - Local corrections stay on the device. No sample upload in 0.14.
-- Licences and provenance are recorded in `MODEL_CARD.md`.
+- Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass is the first supervised source: 62 classes (digits, upper-case,
 lower-case) mapped into the 95 output slots; the remaining 33 slots have no

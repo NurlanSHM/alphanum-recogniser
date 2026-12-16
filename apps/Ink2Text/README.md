@@ -86,8 +86,8 @@ to `127.0.0.1` only. Override discovery when needed:
 ## Architecture
 
 ```text
-Ink2TextCore      Foundation only: JSON models (Document, Options,
-                  Recognition), bridge client/process and locator (Version).
+Ink2TextCore      Foundation only: Models/ (JSON models, options, response
+                  shapes, version) and Bridge/ (client, process, locator).
 Ink2TextStudio    StudioModel.swift: @Observable drawing, undo/redo, debounce,
                   selection, model-view state, connection lifecycle.
 Ink2Text          App/ entry point + support link; Canvas/ AppKit drawing +
@@ -127,7 +127,7 @@ make test-all
 ## Next steps
 
 1. Decide how to distribute the trained EMNIST ByClass baseline; reference
-   metrics are in [`MODEL_CARD.md`](../../MODEL_CARD.md), and you can train
+   metrics are in [`MODEL_CARD.md`](../../docs/MODEL_CARD.md), and you can train
    locally meanwhile with `python -m ink2text.inknet.train`.
 2. Add the 95-class symbol data and tune context decoding.
 3. Add user overrides to the protocol, then make chips editable.

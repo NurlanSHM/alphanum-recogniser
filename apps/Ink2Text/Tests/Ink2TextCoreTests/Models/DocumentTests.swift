@@ -1,0 +1,125 @@
+import XCTest
+@testable import Ink2TextCore
+
+final class DocumentTests: XCTestCase {
+    func testDocumentEncodesTheBridgeShape() throws {
+        let document = InkCanvasDocument(
+            documentID: "doc-1",
+            width: 1600,
+            height: 1000,
+            brushSize: 6,
+            strokes: [
+                InkStroke(
+                    id: "s1",
+                    width: 6,
+                    points: [
+                        InkPoint(x: 10, y: 20),
+                        InkPoint(x: 11, y: 21.5, t: 0.25),
+                    ]
+                )
+            ]
+        )
+
+        let options = InkRecognitionOptions(topK: 3, context: false)
+        let data = try document.encodedJSON(options: options)
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+
+        XCTAssertEqual(object["protocol"] as? Int, 1)
+        XCTAssertEqual(object["document_id"] as? String, "doc-1")
+        let canvas = try XCTUnwrap(object["canvas"] as? [String: Any])
+        XCTAssertEqual(canvas["width"] as? Double, 1600)
+        XCTAssertEqual(canvas["height"] as? Double, 1000)
+        let brush = try XCTUnwrap(object["brush"] as? [String: Any])
+        XCTAssertEqual(brush["size"] as? Double, 6)
+
+        let strokes = try XCTUnwrap(object["strokes"] as? [[String: Any]])
+        XCTAssertEqual(strokes.count, 1)
+        XCTAssertEqual(strokes[0]["id"] as? String, "s1")
+        XCTAssertEqual(strokes[0]["width"] as? Double, 6)
+        let points = try XCTUnwrap(strokes[0]["points"] as? [[Double]])
+        XCTAssertEqual(points[0], [10, 20])
+        XCTAssertEqual(points[1], [11, 21.5, 0.25])
+
+        let encodedOptions = try XCTUnwrap(object["options"] as? [String: Any])
+        XCTAssertEqual(encodedOptions["top_k"] as? Int, 3)
+        XCTAssertEqual(encodedOptions["context"] as? Bool, false)
+        XCTAssertNil(encodedOptions["lock_threshold"])
+    }
+
+    func testDocumentRoundTrips() throws {
+        let document = InkCanvasDocument(
+            documentID: "round-trip",
+            width: 900,
+            height: 700,
+            brushSize: 4,
+            strokes: [InkStroke(id: "a", width: 4, points: [InkPoint(x: 1, y: 2)])]
+        )
+        let data = try JSONEncoder().encode(document)
+        let decoded = try JSONDecoder().decode(InkCanvasDocument.self, from: data)
+
+        XCTAssertEqual(decoded.documentID, "round-trip")
+        XCTAssertEqual(decoded.width, 900)
+        XCTAssertEqual(decoded.height, 700)
+        XCTAssertEqual(decoded.brushSize, 4)
+        XCTAssertEqual(decoded.strokes, document.strokes)
+    }
+
+    func testEmptyDocumentOmitsDocumentID() throws {
+        let data = try InkCanvasDocument().encodedJSON()
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(object["document_id"])
+        XCTAssertNil(object["options"])
+    }
+
+    func testValidationRejectsBadCanvases() {
+        XCTAssertThrowsError(try InkCanvasDocument(width: 0, height: 100).validate())
+        XCTAssertThrowsError(try InkCanvasDocument(width: 100, height: -1).validate())
+        XCTAssertThrowsError(try InkCanvasDocument(width: 100_001, height: 100).validate())
+        XCTAssertThrowsError(try InkCanvasDocument(brushSize: 0).validate())
+        XCTAssertThrowsError(try InkCanvasDocument(brushSize: 5_000).validate())
+    }
+
+    func testValidationRejectsBadStrokes() {
+        let emptyPoints = InkCanvasDocument(strokes: [InkStroke(id: "a", width: 4, points: [])])
+        XCTAssertThrowsError(try emptyPoints.validate())
+
+        let duplicate = InkCanvasDocument(strokes: [
+            InkStroke(id: "a", width: 4, points: [InkPoint(x: 0, y: 0)]),
+            InkStroke(id: "a", width: 4, points: [InkPoint(x: 1, y: 1)]),
+        ])
+        XCTAssertThrowsError(try duplicate.validate())
+
+        let blankID = InkCanvasDocument(strokes: [InkStroke(id: "", width: 4, points: [InkPoint(x: 0, y: 0)])])
+        XCTAssertThrowsError(try blankID.validate())
+
+        let badWidth = InkCanvasDocument(strokes: [InkStroke(id: "a", width: 0, points: [InkPoint(x: 0, y: 0)])])
+        XCTAssertThrowsError(try badWidth.validate())
+
+        let infinite = InkCanvasDocument(strokes: [
+            InkStroke(id: "a", width: 4, points: [InkPoint(x: .infinity, y: 0)])
+        ])
+        XCTAssertThrowsError(try infinite.validate())
+    }
+
+    func testValidationRejectsTooManyStrokes() {
+        let strokes = (0...InkLimits.maxStrokes).map {
+            InkStroke(id: "s\($0)", width: 1, points: [InkPoint(x: 0, y: 0)])
+        }
+        XCTAssertThrowsError(try InkCanvasDocument(strokes: strokes).validate())
+    }
+
+    func testStrokeBoundsIncludeBrushWidth() throws {
+        let stroke = InkStroke(
+            id: "a",
+            width: 10,
+            points: [InkPoint(x: 20, y: 30), InkPoint(x: 60, y: 50)]
+        )
+        let bounds = try XCTUnwrap(stroke.bounds)
+        XCTAssertEqual(bounds.x, 15)
+        XCTAssertEqual(bounds.y, 25)
+        XCTAssertEqual(bounds.width, 50)
+        XCTAssertEqual(bounds.height, 30)
+    }
+}

@@ -2,7 +2,7 @@
 
 This is the fastest way to find which file owns a behaviour. For product
 decisions and the JSON wire schema see [`SPEC.md`](SPEC.md); for the model
-setup and evaluation see [`MODEL_CARD.md`](../MODEL_CARD.md).
+setup and evaluation see [`MODEL_CARD.md`](MODEL_CARD.md).
 
 ## At a glance
 
@@ -30,8 +30,9 @@ from the classifier. Character locks are keyed by `document_id` + cluster id.
 ```text
 .
 ├── README.md                     Project overview and quick start
-├── MODEL_CARD.md                 InkNet data, training, metrics, limitations
 ├── CONTRIBUTING.md               Setup, checks, and PR rules
+├── CODE_OF_CONDUCT.md            Community guidelines
+├── SECURITY.md                   Vulnerability reporting
 ├── LICENSE                       MIT
 ├── Makefile                      Root shortcuts: test, lint, train, bridge, app
 ├── pyproject.toml                Ruff configuration
@@ -44,6 +45,7 @@ from the classifier. Character locks are keyed by `document_id` + cluster id.
 │   └── pull_request_template.md
 ├── docs/
 │   ├── ARCHITECTURE.md           This file: flow and file ownership
+│   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
 │   └── SPEC.md                   Beta 0.14 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
@@ -58,13 +60,19 @@ from the classifier. Character locks are keyed by `document_id` + cluster id.
     ├── Makefile                  Xcode-aware build/test/run shortcuts
     ├── README.md                 App features, env vars, limitations
     ├── Sources/
-    │   ├── Ink2TextCore/         Foundation-only contract + bridge client
+    │   ├── Ink2TextCore/
+    │   │   ├── Models/           JSON contract, options, version constants
+    │   │   └── Bridge/           Loopback client + bridge process
     │   ├── Ink2TextStudio/       Observable app state + recognition schedule
     │   └── Ink2Text/
     │       ├── App/              Entry point + support link
     │       ├── Canvas/           AppKit drawing canvas + PNG export
     │       └── Views/            SwiftUI window, inspector, settings, crop
-    └── Tests/                    Core contract + studio state tests
+    └── Tests/
+        ├── Ink2TextCoreTests/
+        │   ├── Models/           Document, option, and recognition tests
+        │   └── Bridge/           Locator + integration tests
+        └── Ink2TextStudioTests/  Studio state tests
 ```
 
 ## Python package: `ink2text/`
@@ -95,23 +103,28 @@ from the classifier. Character locks are keyed by `document_id` + cluster id.
 | `bridge.py` | Loopback HTTP server (`--serve`) and stdio loop (`--stdio`), bearer-token handshake, `/v1/health`, `/v1/version`, `/v1/recognize`, one-shot `--recognize`. |
 | `paths.py` | OS-appropriate data/settings directories and bridge token files. |
 | `support.py` | Optional `DONATE_URL` lookup and browser opener; no payment code. |
-| `version.py` | `__version__`, `DISPLAY_NAME`, `PROTOCOL_VERSION`. Mirrored by `Ink2TextCore/Version.swift`. |
+| `version.py` | `__version__`, `DISPLAY_NAME`, `PROTOCOL_VERSION`. Mirrored by `Ink2TextCore/Models/Version.swift`. |
 
 Only `inknet/model.py` and `inknet/train.py` import torch. The recognition
 modules and bridge do not require torch unless a checkpoint is configured.
 
 ## Swift package: `apps/Ink2Text/`
 
-### `Ink2TextCore` — Foundation only, ports to iPad
+### `Ink2TextCore/Models` — Foundation only, ports to iPad
 
 | File | Responsibility |
 | --- | --- |
 | `Document.swift` | `InkPoint`, `InkStroke`, `InkDocument`; validation limits mirroring `ink2text/recognition/strokes.py`. |
 | `Options.swift` | `InkRecognitionOptions`, mirroring `RecognitionOptions` in `engine.py`. |
 | `Recognition.swift` | Response models: lines, characters, candidates, warnings, health/version payloads. |
+| `Version.swift` | Fallback app version constants, mirroring `ink2text/version.py`. |
+
+### `Ink2TextCore/Bridge` — local bridge process
+
+| File | Responsibility |
+| --- | --- |
 | `BridgeClient.swift` | Authenticated HTTP calls to the loopback bridge. |
 | `BridgeProcess.swift` | Launches/stops the Python bridge, reads the handshake, finds Python/repo/checkpoint (`BridgeLocator`), cleans up on termination. |
-| `Version.swift` | Fallback app version constants, mirroring `ink2text/version.py`. |
 
 ### `Ink2TextStudio` — observable state
 
@@ -140,19 +153,19 @@ fields. Editable text and manual alternatives are not implemented yet.
 | I want to change... | Start here |
 | --- | --- |
 | Supported characters or look-alike priors | `ink2text/recognition/charset.py` |
-| Stroke JSON shape, validation, or limits | `ink2text/recognition/strokes.py` and `apps/Ink2Text/Sources/Ink2TextCore/Document.swift` |
+| Stroke JSON shape, validation, or limits | `ink2text/recognition/strokes.py` and `apps/Ink2Text/Sources/Ink2TextCore/Models/Document.swift` |
 | Line/character merging or space threshold | `ink2text/recognition/segment.py` (and `RecognitionOptions` if exposed) |
 | Crop framing for the classifier | `ink2text/recognition/render.py`; keep `fit_glyph` in `inknet/train.py` in sync |
 | Candidate ranking, context, locking | `ink2text/recognition/decode.py` |
-| Whole-canvas response shape or warnings | `ink2text/recognition/engine.py` and `Ink2TextCore/Recognition.swift` |
-| Bridge routes, auth, handshake | `ink2text/bridge.py` and `Ink2TextCore/BridgeClient.swift` / `BridgeProcess.swift` |
-| Bridge launch location or environment | `Ink2TextCore/BridgeProcess.swift` (`BridgeLocator`) |
+| Whole-canvas response shape or warnings | `ink2text/recognition/engine.py` and `Ink2TextCore/Models/Recognition.swift` |
+| Bridge routes, auth, handshake | `ink2text/bridge.py` and `Ink2TextCore/Bridge/BridgeClient.swift` / `BridgeProcess.swift` |
+| Bridge launch location or environment | `Ink2TextCore/Bridge/BridgeProcess.swift` (`BridgeLocator`) |
 | Model architecture or ONNX export | `ink2text/inknet/model.py` |
 | Training data, augmentation, metrics, checkpointing | `ink2text/inknet/train.py` |
 | Canvas pan/zoom/drawing | `apps/Ink2Text/Sources/Ink2Text/Canvas/DrawingCanvas.swift` |
 | App layout or model card UI | `apps/Ink2Text/Sources/Ink2Text/Views/` |
 | Debounce, history, connection state | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` |
-| Version display | `ink2text/version.py` **and** `Ink2TextCore/Version.swift` |
+| Version display | `ink2text/version.py` **and** `Ink2TextCore/Models/Version.swift` |
 
 ## Test map
 
@@ -167,7 +180,8 @@ fields. Editable text and manual alternatives are not implemented yet.
 | `tests/test_bridge.py` | Token auth, health/version, recognize, error responses |
 | `tests/test_support.py` | Optional donation link behaviour |
 | `tests/test_training.py` | IDX parsing, label mapping, glyph framing, checkpoint loading, CLI validation |
-| `apps/Ink2Text/Tests/Ink2TextCoreTests/` | Swift JSON contract, options, bridge locator, live integration |
+| `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options, response and health decoding |
+| `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live integration |
 | `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, stale results, model-view state |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake
