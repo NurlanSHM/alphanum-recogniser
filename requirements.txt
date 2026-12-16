@@ -1,5 +1,5 @@
 # Runtime dependencies for Ink2Text (Python core, bridge, and training).
-# Tkinter is not required.
+# No GUI toolkit is required; the UI is the native app in apps/Ink2Text.
 torch>=2.15.0
 torchvision>=0.15
 Pillow>=13.0.0
