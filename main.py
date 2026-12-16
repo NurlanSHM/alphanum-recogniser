@@ -26,6 +26,8 @@ from torch.utils.data import DataLoader
 from PIL import Image, ImageDraw
 import ssl
 
+from charnet_studio import save_state_dict, validate_training_args
+
 ssl._create_default_https_context = ssl._create_unverified_context
 
 # ==========================================
@@ -277,7 +279,7 @@ def evaluate(model, loader, device):
             correct += (predictions == labels).sum().item()
             total += labels.size(0)
 
-    return 100 * correct / total
+    return 100 * correct / max(total, 1)
 
 
 def train_model(
@@ -288,6 +290,7 @@ def train_model(
     save_path=MODEL_PATH
 ):
 
+    validate_training_args(epochs, batch_size, lr)
     save_path = os.fspath(save_path)
 
     print(
@@ -374,15 +377,7 @@ def train_model(
             f"Test: {test_accuracy:.2f}%"
         )
 
-    save_directory = os.path.dirname(os.path.abspath(save_path))
-    os.makedirs(save_directory, exist_ok=True)
-    temporary_path = save_path + ".tmp"
-    try:
-        torch.save(model.state_dict(), temporary_path)
-        os.replace(temporary_path, save_path)
-    finally:
-        if os.path.exists(temporary_path):
-            os.remove(temporary_path)
+    save_state_dict(model.state_dict(), save_path, backup=True)
 
     print("\nModel saved successfully!")
     print("File:", save_path)
@@ -1046,7 +1041,7 @@ class DrawingApp:
             data = torch.load(
                 CORRECTION_PATH,
                 map_location="cpu",
-                weights_only=False
+                weights_only=True
             )
 
             features = data.get("features", [])

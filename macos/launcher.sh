@@ -31,7 +31,9 @@ fi
 if [ -z "$project_root" ] || [ ! -f "$project_root/charnet_studio.py" ]; then
     message="Could not find charnet_studio.py. Keep the app inside the project folder or set CHARNET_HOME."
     printf '%s\n' "$message" >&2
-    osascript -e "display alert \"$APP_NAME\" message \"$message\"" >/dev/null 2>&1 || true
+    osascript -e 'on run argv
+        display alert (item 1 of argv) message (item 2 of argv)
+    end run' -- "$APP_NAME" "$message" >/dev/null 2>&1 || true
     exit 1
 fi
 
@@ -53,18 +55,31 @@ candidates+=(
     "python3"
 )
 
+# Turn a bare command ("python3") into its absolute path. Testing
+# [ -x "python3" ] checks for a file in the current directory, which made the
+# launcher miss every PATH-only interpreter (pyenv, conda, framework builds).
+resolve_executable() {
+    case "$1" in
+        */*) printf '%s' "$1" ;;
+        *) command -v "$1" 2>/dev/null || true ;;
+    esac
+}
+
 for candidate in "${candidates[@]}"; do
-    if [ -n "$candidate" ] && [ -x "$candidate" ] && \
-        "$candidate" -c 'import tkinter, torch' >/dev/null 2>&1; then
-        python_bin="$candidate"
+    resolved="$(resolve_executable "$candidate")"
+    if [ -n "$resolved" ] && [ -x "$resolved" ] && \
+        "$resolved" -c 'import tkinter, torch, torchvision, PIL' >/dev/null 2>&1; then
+        python_bin="$resolved"
         break
     fi
 done
 
 if [ -z "$python_bin" ]; then
-    message="No Python with Tkinter and PyTorch was found. Install the requirements or set CHARNET_PYTHON."
+    message="No Python with Tkinter, PyTorch, torchvision and Pillow was found. Install the requirements or set CHARNET_PYTHON."
     printf '%s\n' "$message" >&2
-    osascript -e "display alert \"$APP_NAME\" message \"$message\"" >/dev/null 2>&1 || true
+    osascript -e 'on run argv
+        display alert (item 1 of argv) message (item 2 of argv)
+    end run' -- "$APP_NAME" "$message" >/dev/null 2>&1 || true
     exit 1
 fi
 
@@ -87,7 +102,9 @@ else
 fi
 
 if [ "$status" -ne 0 ] && [ ! -t 1 ]; then
-    osascript -e "display alert \"$APP_NAME\" message \"The app exited with status $status. See $LOG_FILE.\"" >/dev/null 2>&1 || true
+    osascript -e 'on run argv
+        display alert (item 1 of argv) message (item 2 of argv)
+    end run' -- "$APP_NAME" "The app exited with status $status. See $LOG_FILE." >/dev/null 2>&1 || true
 fi
 
 exit "$status"

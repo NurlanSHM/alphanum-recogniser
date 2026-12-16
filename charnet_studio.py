@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import math
 import os
 import queue
@@ -28,6 +29,7 @@ import re
 import shutil
 import ssl
 import string
+import tempfile
 import threading
 import time
 import warnings
@@ -104,6 +106,13 @@ CORRECTION_THRESHOLD = 0.90
 CORRECTION_BLEND = 0.90
 CORRECTION_TEMPERATURE = 0.03
 CORRECTION_DUPLICATE = 0.995
+
+# Training bounds: typing 10**9 into a spinbox used to start a run that could
+# never finish, and huge batches/learning rates crashed or produced NaNs.
+MAX_EPOCHS = 1000
+MAX_BATCH_SIZE = 8192
+MIN_LR = 1e-9
+MAX_LR = 1.0
 
 # Palette - the UI is deliberately monochrome; only the network keeps colour.
 APP_BG = "#050505"
@@ -232,20 +241,46 @@ def _evaluation_transform():
     return transforms.Compose(steps)
 
 
+def _idx_header(path: Path, images: bool) -> bool:
+    """Return True when *path* looks like a complete IDX file, not a stub."""
+    expected = b"\x00\x00\x08\x03" if images else b"\x00\x00\x08\x01"
+    minimum = 4096 if images else 64
+    try:
+        if path.stat().st_size < minimum:
+            return False
+        with open(path, "rb") as handle:
+            return handle.read(4) == expected
+    except OSError:
+        return False
+
+
+def _emnist_file_is_valid(path: Path) -> bool:
+    return _idx_header(path, "images" in path.name)
+
+
 def _ensure_emnist_files() -> None:
-    """Fetch EMNIST-balanced IDX files from a fast mirror if missing."""
+    """Fetch EMNIST-balanced IDX files when missing or corrupt.
+
+    A killed download used to leave zero-byte files behind, which the old
+    ``exists()`` check then accepted forever. Every file is now validated by
+    its IDX header and decompressed into a temporary file before the final
+    rename, so an interrupted run cannot poison the cache.
+    """
     raw_folder = DATA_DIR / "EMNIST" / "raw"
     raw_folder.mkdir(parents=True, exist_ok=True)
 
-    missing = [
+    invalid = [
         name for name in EMNIST_RAW_FILES
-        if not (raw_folder / name).exists()
+        if not _emnist_file_is_valid(raw_folder / name)
     ]
-    if not missing:
+    if not invalid:
         return
 
+    for name in invalid:
+        (raw_folder / name).unlink(missing_ok=True)
+
     print("Downloading EMNIST-balanced from mirror...")
-    for name in missing:
+    for name in invalid:
         url = f"{EMNIST_MIRROR}/{name}.gz"
         gz_path = raw_folder / f"{name}.gz"
         out_path = raw_folder / name
@@ -253,11 +288,26 @@ def _ensure_emnist_files() -> None:
         print("  ", name, flush=True)
         torch.hub.download_url_to_file(url, str(gz_path))
 
-        with gzip.open(gz_path, "rb") as source:
-            with open(out_path, "wb") as destination:
-                shutil.copyfileobj(source, destination)
+        fd, part_name = tempfile.mkstemp(
+            dir=raw_folder, prefix=name + ".", suffix=".part"
+        )
+        os.close(fd)
+        part_path = Path(part_name)
+        try:
+            with gzip.open(gz_path, "rb") as source:
+                with open(part_path, "wb") as destination:
+                    shutil.copyfileobj(source, destination)
 
-        gz_path.unlink(missing_ok=True)
+            if not _emnist_file_is_valid(part_path):
+                raise RuntimeError(
+                    f"Downloaded {name} is not a valid IDX file; "
+                    "the mirror returned a corrupt or truncated file."
+                )
+            os.replace(part_path, out_path)
+        finally:
+            part_path.unlink(missing_ok=True)
+            gz_path.unlink(missing_ok=True)
+
 
 
 def _load_emnist(train: bool, transform):
@@ -313,36 +363,80 @@ def validate_training_args(epochs: int, batch_size: int, lr: float) -> None:
     """Reject settings that would produce a broken or destructive run."""
     if not isinstance(epochs, int) or epochs < 1:
         raise ValueError("Epochs must be a positive integer.")
+    if epochs > MAX_EPOCHS:
+        raise ValueError(f"Epochs must be at most {MAX_EPOCHS}.")
     if not isinstance(batch_size, int) or batch_size < 1:
         raise ValueError("Batch size must be a positive integer.")
+    if batch_size > MAX_BATCH_SIZE:
+        raise ValueError(f"Batch size must be at most {MAX_BATCH_SIZE}.")
     try:
-        lr_ok = math.isfinite(lr) and lr > 0
+        lr_ok = math.isfinite(lr) and MIN_LR <= lr <= MAX_LR
     except TypeError:
         lr_ok = False
     if not lr_ok:
-        raise ValueError("Learning rate must be a positive finite number.")
+        raise ValueError(
+            f"Learning rate must be a finite number between {MIN_LR:g} "
+            f"and {MAX_LR:g}."
+        )
 
 
-def save_state_dict(state, path) -> Path:
-    """Write a state dict atomically and return the final path."""
+def _fsync_directory(path: Path) -> None:
+    """Best-effort fsync of a directory so a rename survives power loss."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
+def _atomic_write(path, writer, backup: bool = False) -> Path:
+    """Write through a unique temporary file, then rename into place.
+
+    Each caller gets its own temporary name, so two windows or threads can no
+    longer clobber each other's ``<target>.tmp`` file. Data is flushed and
+    fsynced before the rename, and an existing target can be copied to a
+    ``*_backup`` file first.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = path.with_name(path.name + ".tmp")
+    descriptor, temporary_name = tempfile.mkstemp(
+        dir=path.parent, prefix=path.name + ".", suffix=".tmp"
+    )
+    os.close(descriptor)
+    temporary_path = Path(temporary_name)
     try:
-        torch.save(state, temporary_path)
+        writer(temporary_path)
+        with open(temporary_path, "rb") as handle:
+            os.fsync(handle.fileno())
+        if backup and path.exists():
+            shutil.copy2(path, path.with_name(f"{path.stem}_backup{path.suffix}"))
         os.replace(temporary_path, path)
+        _fsync_directory(path.parent)
     finally:
         temporary_path.unlink(missing_ok=True)
     return path
 
 
-def evaluate(model, loader, device) -> float:
+def save_state_dict(state, path, backup: bool = False) -> Path:
+    """Write a state dict atomically and return the final path."""
+    return _atomic_write(path, lambda target: torch.save(state, target), backup)
+
+
+
+def evaluate(model, loader, device, should_stop=None) -> float:
     model.eval()
     correct = 0
     total = 0
 
     with torch.inference_mode():
         for images, labels in loader:
+            if should_stop is not None and should_stop():
+                raise TrainingCancelled
             images = images.to(device)
             labels = labels.to(device)
             predictions = model(images).argmax(dim=1)
@@ -350,6 +444,23 @@ def evaluate(model, loader, device) -> float:
             total += labels.size(0)
 
     return 100.0 * correct / max(total, 1)
+
+
+def preflight_save_path(path: Path) -> None:
+    """Fail before a long run starts if the checkpoint directory is unwritable."""
+    path = Path(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, probe_name = tempfile.mkstemp(
+            dir=path.parent, prefix=".charnet-write-test-"
+        )
+        os.close(descriptor)
+        Path(probe_name).unlink(missing_ok=True)
+    except OSError as error:
+        raise OSError(
+            f"Cannot write to {path.parent}: {error}. "
+            "Move the project to a writable folder or free some disk space."
+        ) from error
 
 
 def train_model(
@@ -361,6 +472,8 @@ def train_model(
     report=None,
     should_stop=None,
     seed: int | None = None,
+    initial_state=None,
+    backup: bool = True,
 ):
     """Train CharNet32 and report progress through ``report``.
 
@@ -368,24 +481,49 @@ def train_model(
 
         {"type": "epoch", "epoch": 1, "loss": 0.42, ...}
 
-    ``should_stop`` is polled before every batch so the GUI can cancel. If
-    training is cancelled after at least one complete epoch, the best epoch
-    is saved next to ``save_path`` as a ``*_stopped`` checkpoint so the
-    current weights are never overwritten by an interrupted run.
+    ``should_stop`` is polled before dataset loading, before every batch and
+    during evaluation, so Stop is honoured in every phase.
+
+    Every improvement is written to ``<name>_best<suffix>`` immediately, and
+    a resumable checkpoint (weights + optimizer + epoch) to
+    ``<name>_resume<suffix>``. A crash or a closed window therefore keeps all
+    completed epochs. The final model is saved atomically and the previous
+    file is copied to ``<name>_backup<suffix>`` first.
+
+    ``initial_state`` lets the GUI continue from the currently loaded model
+    instead of starting from random weights.
     """
     validate_training_args(epochs, batch_size, lr)
 
     report = report or (lambda event: None)
     save_path = Path(save_path)
+    best_path = save_path.with_name(f"{save_path.stem}_best{save_path.suffix}")
+    resume_path = save_path.with_name(
+        f"{save_path.stem}_resume{save_path.suffix}"
+    )
 
     def emit(kind: str, **payload):
         report({"type": kind, **payload})
 
+    def check_stop():
+        if should_stop is not None and should_stop():
+            raise TrainingCancelled
+
     if seed is not None:
         torch.manual_seed(seed)
 
+    preflight_save_path(save_path)
+    check_stop()
+
     emit("log", message=f"Loading EMNIST-{EMNIST_SPLIT} ({NUM_CLASSES} classes)...")
     train_dataset, test_dataset = build_emnist_datasets()
+    check_stop()
+
+    if len(train_dataset) == 0 or len(test_dataset) == 0:
+        raise ValueError(
+            "The EMNIST dataset is empty. Delete data/EMNIST and try again."
+        )
+
     emit(
         "log",
         message=(
@@ -402,6 +540,9 @@ def train_model(
     )
 
     model = CharNet32().to(device)
+    if initial_state is not None:
+        model.load_state_dict(initial_state)
+        emit("log", message="Starting from the currently loaded weights.")
     criterion = nn.CrossEntropyLoss()
     optimizer = optim.AdamW(model.parameters(), lr=lr, weight_decay=WEIGHT_DECAY)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(
@@ -422,8 +563,7 @@ def train_model(
             total_batches = len(train_loader)
 
             for batch_index, (images, labels) in enumerate(train_loader, start=1):
-                if should_stop is not None and should_stop():
-                    raise TrainingCancelled
+                check_stop()
 
                 images = images.to(device)
                 labels = labels.to(device)
@@ -435,7 +575,14 @@ def train_model(
                 loss.backward()
                 optimizer.step()
 
-                total_loss += loss.item()
+                loss_value = loss.item()
+                if not math.isfinite(loss_value):
+                    raise FloatingPointError(
+                        "Training produced a non-finite loss. Lower the "
+                        "learning rate; the saved checkpoint was not touched."
+                    )
+
+                total_loss += loss_value
                 predictions = outputs.argmax(dim=1)
                 correct += (predictions == labels).sum().item()
                 total += labels.size(0)
@@ -447,7 +594,7 @@ def train_model(
                         epochs=epochs,
                         batch=batch_index,
                         total_batches=total_batches,
-                        loss=loss.item(),
+                        loss=loss_value,
                         accuracy=100.0 * correct / max(total, 1),
                     )
 
@@ -455,13 +602,42 @@ def train_model(
 
             train_accuracy = 100.0 * correct / max(total, 1)
             average_loss = total_loss / max(total_batches, 1)
-            test_accuracy = evaluate(model, test_loader, device)
+            test_accuracy = evaluate(
+                model, test_loader, device, should_stop=should_stop
+            )
+            if not math.isfinite(test_accuracy):
+                raise FloatingPointError(
+                    "Evaluation produced a non-finite accuracy; aborting "
+                    "before the checkpoint is replaced."
+                )
+
             if test_accuracy > best_accuracy:
                 best_accuracy = test_accuracy
                 best_state = {
                     key: value.detach().cpu().clone()
                     for key, value in model.state_dict().items()
                 }
+                try:
+                    save_state_dict(best_state, best_path)
+                    save_state_dict(
+                        {
+                            "state_dict": best_state,
+                            "optimizer": optimizer.state_dict(),
+                            "epoch": epoch,
+                            "test_accuracy": best_accuracy,
+                        },
+                        resume_path,
+                    )
+                except Exception as error:
+                    emit("log", message=f"Could not save best checkpoint: {error}")
+                else:
+                    emit(
+                        "best",
+                        path=str(best_path),
+                        epoch=epoch,
+                        test_accuracy=best_accuracy,
+                    )
+
             current_lr = optimizer.param_groups[0]["lr"]
 
             emit(
@@ -499,10 +675,11 @@ def train_model(
         }
 
     model.eval()
-    save_state_dict(best_state, save_path)
+    save_state_dict(best_state, save_path, backup=backup)
 
     emit("done", path=str(save_path), test_accuracy=max(best_accuracy, 0.0))
     return model, max(best_accuracy, 0.0)
+
 
 
 def load_model(device, path=MODEL_PATH):
@@ -510,7 +687,10 @@ def load_model(device, path=MODEL_PATH):
     if not path.exists():
         return None
 
-    state = torch.load(path, map_location="cpu", weights_only=True)
+    try:
+        state = torch.load(path, map_location="cpu", weights_only=True)
+    except Exception as error:
+        raise ValueError(f"{path.name} is not a valid checkpoint: {error}") from error
 
     if not isinstance(state, dict):
         raise ValueError("Checkpoint does not contain a state dict.")
@@ -525,12 +705,29 @@ def load_model(device, path=MODEL_PATH):
     state = {
         str(key).removeprefix("module."): value
         for key, value in state.items()
+        if torch.is_tensor(value)
     }
 
+    if not state:
+        raise ValueError("Checkpoint contains no tensors.")
+
+    for key, value in state.items():
+        if value.is_floating_point() and not torch.isfinite(value).all():
+            raise ValueError(
+                f"Checkpoint contains non-finite weights ({key}). "
+                "The file is corrupt or training diverged."
+            )
+
     model = CharNet32().to(device)
-    model.load_state_dict(state)
+    try:
+        model.load_state_dict(state)
+    except RuntimeError as error:
+        raise ValueError(
+            f"{path.name} does not match CharNet32: {error}"
+        ) from error
     model.eval()
     return model
+
 
 
 def get_device():
@@ -614,6 +811,17 @@ def tensor_to_preview(tensor: torch.Tensor, size: int = 64) -> Image.Image:
 # Correction memory
 # ============================================================================
 
+def model_fingerprint(model) -> str:
+    """Stable hash of a model's weights, used to detect stale corrections."""
+    digest = hashlib.sha256()
+    for key, value in sorted(model.state_dict().items()):
+        digest.update(key.encode())
+        digest.update(
+            value.detach().cpu().contiguous().numpy().tobytes()
+        )
+    return digest.hexdigest()
+
+
 class CorrectionMemory:
     """Feature prototypes that nudge predictions without changing weights."""
 
@@ -621,11 +829,20 @@ class CorrectionMemory:
         self.path = Path(path)
         self.features: list[torch.Tensor] = []
         self.labels: list[int] = []
+        self.fingerprint = None
+        self.load_error = None
         self._load()
 
     @property
     def count(self) -> int:
         return len(self.features)
+
+    def _backup_corrupt(self) -> None:
+        try:
+            backup = self.path.with_name(self.path.name + ".corrupt")
+            shutil.copy2(self.path, backup)
+        except OSError:
+            return
 
     def _load(self):
         if not self.path.exists():
@@ -637,30 +854,47 @@ class CorrectionMemory:
             )
             features = data.get("features", [])
             labels = data.get("labels", [])
+            fingerprint = data.get("fingerprint")
+            if isinstance(fingerprint, str):
+                self.fingerprint = fingerprint
 
             if isinstance(features, torch.Tensor):
                 features = [features[index] for index in range(features.size(0))]
             if isinstance(labels, torch.Tensor):
                 labels = labels.tolist()
 
+            skipped = 0
             for feature, label in zip(features, labels):
                 label = int(label)
                 if not 0 <= label < NUM_CLASSES:
+                    skipped += 1
                     continue
                 vector = torch.as_tensor(feature, dtype=torch.float32).reshape(-1)
                 if vector.numel() != FEATURE_DIM:
+                    skipped += 1
+                    continue
+                if not torch.isfinite(vector).all() or float(vector.norm()) == 0.0:
+                    skipped += 1
                     continue
                 self.features.append(F.normalize(vector, dim=0))
                 self.labels.append(label)
 
             self.features = self.features[-CORRECTION_LIMIT:]
             self.labels = self.labels[-CORRECTION_LIMIT:]
+            if skipped:
+                self.load_error = (
+                    f"{skipped} invalid correction prototype(s) were skipped."
+                )
+                self._backup_corrupt()
         except Exception as error:
-            print("Could not load corrections:", error)
+            self.load_error = f"Could not load corrections: {error}"
+            self._backup_corrupt()
             self.features = []
             self.labels = []
 
-    def save(self):
+    def save(self, fingerprint: str | None = None):
+        if fingerprint is not None:
+            self.fingerprint = fingerprint
         if self.features:
             features = torch.stack(self.features).cpu()
             labels = torch.tensor(self.labels, dtype=torch.long)
@@ -668,25 +902,41 @@ class CorrectionMemory:
             features = torch.empty(0, FEATURE_DIM)
             labels = torch.empty(0, dtype=torch.long)
 
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        try:
-            torch.save({"features": features, "labels": labels}, temporary)
-            os.replace(temporary, self.path)
-        finally:
-            temporary.unlink(missing_ok=True)
+        payload = {
+            "features": features,
+            "labels": labels,
+            "fingerprint": self.fingerprint,
+        }
+        save_state_dict(payload, self.path)
 
     def reset(self):
         self.path.unlink(missing_ok=True)
         self.features = []
         self.labels = []
+        self.fingerprint = None
+        self.load_error = None
 
     def add(self, feature: torch.Tensor, label: int):
-        feature = F.normalize(feature.detach().cpu().reshape(-1), dim=0)
+        feature = feature.detach().cpu().reshape(-1)
+        if feature.numel() != FEATURE_DIM:
+            raise ValueError(
+                f"Correction must have {FEATURE_DIM} features, "
+                f"got {feature.numel()}."
+            )
+        if not torch.isfinite(feature).all() or float(feature.norm()) == 0.0:
+            raise ValueError("Cannot store a non-finite or empty correction.")
+        feature = F.normalize(feature, dim=0)
 
         if self.features:
             memory = torch.stack(self.features)
-            keep = (memory @ feature) < CORRECTION_DUPLICATE
+            similar = (memory @ feature) >= CORRECTION_DUPLICATE
+            same_label = torch.tensor(self.labels, dtype=torch.long) == int(label)
+            # Only replace near-duplicates of the same class. Exact duplicates
+            # are corrections of the same drawing, so the newest label wins.
+            exact = torch.tensor(
+                [torch.equal(item, feature) for item in self.features]
+            )
+            keep = ~(similar & same_label) & ~exact
             self.features = [
                 item for item, item_keep in zip(self.features, keep.tolist())
                 if item_keep
@@ -706,6 +956,12 @@ class CorrectionMemory:
     def blend(self, probabilities: torch.Tensor, features: torch.Tensor):
         if not self.features:
             return probabilities
+        if (
+            not torch.isfinite(probabilities).all()
+            or not torch.isfinite(features).all()
+        ):
+            return probabilities
+
 
         device = probabilities.device
         memory = torch.stack(
@@ -985,11 +1241,17 @@ class RoundedButton(tk.Canvas):
         self.bind("<Configure>", lambda event: self._draw())
         self.bind("<FocusIn>", lambda event: self._draw())
         self.bind("<FocusOut>", lambda event: self._draw())
-        self.bind("<Return>", lambda event: self._activate())
-        self.bind("<space>", lambda event: self._activate())
+        self.bind("<Return>", self._keyboard_activate)
+        self.bind("<space>", self._keyboard_activate)
         if tooltip:
             Tooltip(self, tooltip)
         self._draw()
+
+    def _keyboard_activate(self, _event=None):
+        """Activate the button and stop the event reaching the root binding."""
+        if self._state != "disabled":
+            self._activate()
+        return "break"
 
     def _apply_size(self):
         text_width = self._font_obj.measure(self._text)
@@ -1207,7 +1469,7 @@ class ToggleSwitch(tk.Canvas):
         width = self._font_obj.measure(text) + 52
         super().__init__(
             master, width=width, height=24, bg=_widget_bg(master),
-            highlightthickness=0, bd=0, cursor="hand2", takefocus=0,
+            highlightthickness=0, bd=0, cursor="hand2", takefocus=1,
             **kwargs,
         )
         self._text = text
@@ -1215,9 +1477,15 @@ class ToggleSwitch(tk.Canvas):
         self._command = command
         self._font = font
         self.bind("<Button-1>", self._toggle)
+        self.bind("<Return>", self._keyboard_toggle)
+        self.bind("<space>", self._keyboard_toggle)
         self._trace = variable.trace_add("write", self._on_change)
         self.bind("<Configure>", lambda event: self._draw())
         self._draw()
+
+    def _keyboard_toggle(self, _event=None):
+        self._toggle()
+        return "break"
 
     def _on_change(self, *_args):
         self._draw()
@@ -1254,23 +1522,46 @@ class ToggleSwitch(tk.Canvas):
         )
 
 
+class _OnnxWrapper(nn.Module):
+    """Normalises raw 0-1 pixels and returns class probabilities."""
+
+    def __init__(self, model: nn.Module):
+        super().__init__()
+        self.model = model
+        self.register_buffer("mean", torch.tensor(NORM_MEAN))
+        self.register_buffer("std", torch.tensor(NORM_STD))
+
+    def forward(self, image):
+        normalised = (image - self.mean) / self.std
+        return torch.softmax(self.model(normalised), dim=1)
+
+
 def export_onnx(model: nn.Module, path, opset: int = 17):
-    """Export a CharNet32 instance to ONNX on CPU (safe for MPS models)."""
+    """Export a CharNet32 instance to ONNX on CPU (safe for MPS models).
+
+    The graph takes ``image_0_1`` (N x 1 x 32 x 32, raw 0-1 pixels) and
+    returns ``probabilities`` (N x 47, softmax). Saved correction prototypes
+    are not part of the export.
+    """
     class_count = int(model.classifier[5].out_features)
     cpu_model = CharNet32(class_count)
     cpu_model.load_state_dict({
         key: value.detach().cpu() for key, value in model.state_dict().items()
     })
     cpu_model.eval()
+    wrapper = _OnnxWrapper(cpu_model).eval()
 
-    dummy = torch.randn(1, 1, MODEL_SIZE, MODEL_SIZE)
+    dummy = torch.rand(1, 1, MODEL_SIZE, MODEL_SIZE)
     path = str(path)
 
     kwargs = dict(
-        input_names=["image"],
-        output_names=["logits"],
+        input_names=["image_0_1"],
+        output_names=["probabilities"],
         opset_version=opset,
-        dynamic_axes={"image": {0: "batch"}, "logits": {0: "batch"}},
+        dynamic_axes={
+            "image_0_1": {0: "batch"},
+            "probabilities": {0: "batch"},
+        },
     )
 
     with torch.inference_mode(), warnings.catch_warnings():
@@ -1280,9 +1571,9 @@ def export_onnx(model: nn.Module, path, opset: int = 17):
             category=DeprecationWarning,
         )
         try:
-            torch.onnx.export(cpu_model, dummy, path, dynamo=False, **kwargs)
+            torch.onnx.export(wrapper, dummy, path, dynamo=False, **kwargs)
         except TypeError:
-            torch.onnx.export(cpu_model, dummy, path, **kwargs)
+            torch.onnx.export(wrapper, dummy, path, **kwargs)
 
     return path
 
@@ -1541,6 +1832,7 @@ class NetworkView(tk.Canvas):
         self._node_meta = {}
         self._out_labels = []
         self._node_colors = {}
+        self._text_base = {}
         self._act = None
         self._last_args = None
         self._selected = None
@@ -1570,6 +1862,7 @@ class NetworkView(tk.Canvas):
         self._node_meta = {}
         self._out_labels = []
         self._node_colors = {}
+        self._text_base = {}
 
         if model is None:
             self._show_placeholder()
@@ -1717,6 +2010,7 @@ class NetworkView(tk.Canvas):
                         fill=MUTED, font=("Menlo", 8, "bold"),
                     )
                     self._out_labels.append(label)
+                    self._text_base[label] = ("Menlo", 8, "bold")
 
         self._paint()
 
@@ -1728,14 +2022,16 @@ class NetworkView(tk.Canvas):
         )
         for index, (title, subtitle) in enumerate(headers):
             x = self._x_positions[index]
-            self.create_text(
+            title_item = self.create_text(
                 x, 22, text=title, fill=TEXT,
                 font=("Helvetica", 11, "bold"), anchor="center",
             )
-            self.create_text(
+            subtitle_item = self.create_text(
                 x, 40, text=subtitle, fill=FAINT,
                 font=("Helvetica", 8), anchor="center",
             )
+            self._text_base[title_item] = ("Helvetica", 11, "bold")
+            self._text_base[subtitle_item] = ("Helvetica", 8, "normal")
 
     # ------------------------------------------------------------------
     # Activation painting
@@ -1984,6 +2280,17 @@ class NetworkView(tk.Canvas):
         self._hide_tooltip()
         self.scale("all", x, y, factor, factor)
         self._zoom = new_zoom
+        self._rescale_texts()
+
+    def _rescale_texts(self):
+        for item, (family, size, weight) in self._text_base.items():
+            try:
+                self.itemconfig(
+                    item,
+                    font=(family, max(6, round(size * self._zoom)), weight),
+                )
+            except tk.TclError:
+                continue
 
     def _on_left_press(self, event):
         if self._model is None:
@@ -2157,6 +2464,7 @@ class CharNetStudio:
 
         self.strokes = []
         self.redo_stack = []
+        self.cleared_strokes = []
         self.image = Image.new("L", (CANVAS_SIZE, CANVAS_SIZE), 0)
         self.draw = ImageDraw.Draw(self.image)
 
@@ -2168,6 +2476,9 @@ class CharNetStudio:
         self.auto_job = None
         self.preview_photo = None
         self.last_live_predict = 0.0
+        self.correction_dialog = None
+        self.weights_loading = False
+        self.export_busy = False
 
         self.training_queue = queue.Queue()
         self.training_active = False
@@ -2193,13 +2504,20 @@ class CharNetStudio:
     def _configure_window(self):
         self.root.title("CharNet Studio")
         self.root.configure(bg=APP_BG)
-        self.root.minsize(1260, 860)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        width = min(1380, max(1180, self.root.winfo_screenwidth() - 80))
-        height = min(880, max(780, self.root.winfo_screenheight() - 120))
-        x = (self.root.winfo_screenwidth() - width) // 2
-        y = max(26, (self.root.winfo_screenheight() - height) // 2 - 18)
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        width = min(1380, max(960, screen_w - 80))
+        height = min(900, max(620, screen_h - 120))
+        width = min(width, max(800, screen_w - 20))
+        height = min(height, max(560, screen_h - 80))
+        # Never force a window larger than the screen: the old 1260x860
+        # minimum pushed controls and the status bar off 1280x800 laptops.
+        self.root.minsize(min(1100, width), min(680, height))
+
+        x = (screen_w - width) // 2
+        y = max(26, (screen_h - height) // 2 - 18)
         self.root.geometry(f"{width}x{height}+{x}+{y}")
 
     def _build_styles(self):
@@ -2624,6 +2942,7 @@ class CharNetStudio:
         self._cancel_auto_predict()
         self._invalidate_prediction()
         self.last_live_predict = 0.0
+        self.cleared_strokes = []
 
         self.redo_stack = []
         stroke = {
@@ -2712,9 +3031,22 @@ class CharNetStudio:
             self.auto_job = None
 
     def undo(self):
+        self.last_x = None
+        self.last_y = None
         if not self.strokes:
+            if self.cleared_strokes:
+                self.strokes = self.cleared_strokes
+                self.cleared_strokes = []
+                self.redo_stack = []
+                self._render_strokes()
+                self._invalidate_prediction()
+                if self.auto_predict.get():
+                    self._schedule_predict()
+                else:
+                    self._set_status("Restored the cleared drawing.", "muted")
             return
         self._cancel_auto_predict()
+        self.cleared_strokes = []
         self.redo_stack.append(self.strokes.pop())
         self._render_strokes()
         self._invalidate_prediction()
@@ -2724,6 +3056,8 @@ class CharNetStudio:
             self._set_status("Undo", "muted")
 
     def redo(self):
+        self.last_x = None
+        self.last_y = None
         if not self.redo_stack:
             return
         self._cancel_auto_predict()
@@ -2762,6 +3096,7 @@ class CharNetStudio:
 
     def clear(self):
         self._cancel_auto_predict()
+        self.cleared_strokes = self.strokes
         self.canvas.delete("stroke")
         self.image = Image.new("L", (CANVAS_SIZE, CANVAS_SIZE), 0)
         self.draw = ImageDraw.Draw(self.image)
@@ -2770,7 +3105,7 @@ class CharNetStudio:
         self.last_x = None
         self.last_y = None
         self._invalidate_prediction()
-        self._set_status("Canvas cleared.", "muted")
+        self._set_status("Canvas cleared \u00b7 Cmd/Ctrl+Z restores it.", "muted")
 
     # ------------------------------------------------------------------
     # Prediction
@@ -2801,6 +3136,11 @@ class CharNetStudio:
                 probabilities = self.corrections.blend(
                     probabilities, F.normalize(hidden, dim=1)
                 )
+                if not torch.isfinite(probabilities).all():
+                    raise ValueError(
+                        "Prediction contained NaN/Inf. The checkpoint or "
+                        "correction prototypes are invalid."
+                    )
         except Exception as error:
             self._set_status(f"Prediction failed: {error}", "error")
             return
@@ -2891,14 +3231,30 @@ class CharNetStudio:
         self._open_correction_dialog()
 
     def _open_correction_dialog(self):
+        if self.correction_dialog is not None:
+            try:
+                if self.correction_dialog.winfo_exists():
+                    self.correction_dialog.lift()
+                    self.correction_dialog.focus_force()
+                    return
+            except tk.TclError:
+                pass
+            self.correction_dialog = None
+
         predicted = CHAR_CLASSES[self.last_prediction]
 
         dialog = tk.Toplevel(self.root)
+        self.correction_dialog = dialog
         dialog.title("Correct the prediction")
         dialog.configure(bg=CARD_BG)
         dialog.transient(self.root)
         dialog.resizable(False, False)
         dialog.grab_set()
+        dialog.bind(
+            "<Destroy>",
+            lambda event: self._clear_correction_dialog(event.widget),
+            add="+",
+        )
 
         body = tk.Frame(dialog, bg=CARD_BG, padx=18, pady=16)
         body.pack(fill="both", expand=True)
@@ -2959,13 +3315,20 @@ class CharNetStudio:
         ) // 2
         dialog.geometry(f"+{max(0, x)}+{max(0, y)}")
 
+    def _clear_correction_dialog(self, widget=None):
+        if widget is None or widget is self.correction_dialog:
+            self.correction_dialog = None
+
     def _teach(self, label: int, prefix: str):
         if self.last_features is None:
             return
 
         try:
             self.corrections.add(self.last_features, label)
-            self.corrections.save()
+            fingerprint = (
+                model_fingerprint(self.model) if self.model is not None else None
+            )
+            self.corrections.save(fingerprint=fingerprint)
         except Exception as error:
             self._set_status(f"Could not store correction: {error}", "error")
             return
@@ -3013,27 +3376,31 @@ class CharNetStudio:
 
     def _typing(self, event) -> bool:
         return isinstance(
-            event.widget, (ttk.Entry, ttk.Combobox, ttk.Spinbox, tk.Text)
+            event.widget,
+            (
+                ttk.Entry, ttk.Combobox, ttk.Spinbox, tk.Text, tk.Entry,
+                tk.Spinbox, RoundedButton, ToggleSwitch,
+            ),
         )
 
     def _shortcut_predict(self, event):
         if self._typing(event):
-            return
+            return "break"
         self.predict()
 
     def _shortcut_clear(self, event):
         if self._typing(event):
-            return
+            return "break"
         self.clear()
 
     def _shortcut_undo(self, event):
         if self._typing(event):
-            return
+            return "break"
         self.undo()
 
     def _shortcut_redo(self, event):
         if self._typing(event):
-            return
+            return "break"
         self.redo()
 
     # ------------------------------------------------------------------
@@ -3203,6 +3570,12 @@ class CharNetStudio:
         )
         self.stop_button.pack(side="left", padx=(4, 0))
 
+        self.continue_training = tk.BooleanVar(value=False)
+        ToggleSwitch(
+            body, text="Continue from current weights",
+            variable=self.continue_training, font=("Helvetica", 9),
+        ).pack(anchor="w", pady=(0, 6))
+
         tk.Label(
             body,
             text=(
@@ -3298,8 +3671,8 @@ class CharNetStudio:
 
         self.log_text.tag_configure("info", foreground=MUTED)
         self.log_text.tag_configure("good", foreground=TEXT)
-        self.log_text.tag_configure("warn", foreground=MUTED)
-        self.log_text.tag_configure("error", foreground=ACCENT)
+        self.log_text.tag_configure("warn", foreground="#fbbf24")
+        self.log_text.tag_configure("error", foreground="#fca5a5")
         self.log_text.tag_configure("accent", foreground=TEXT)
 
         self.model_info_label = tk.Label(
@@ -3331,9 +3704,13 @@ class CharNetStudio:
             "muted": MUTED,
             "accent": TEXT,
             "good": TEXT,
-            "warn": MUTED,
-            "error": ACCENT,
+            "warn": "#fbbf24",
+            "error": "#fca5a5",
         }
+        if tone == "error":
+            message = "\u2715 " + message
+        elif tone == "warn":
+            message = "\u26a0 " + message
         self.status_var.set(message)
         self.status_label.config(fg=colors.get(tone, MUTED))
 
@@ -3378,6 +3755,14 @@ class CharNetStudio:
         self.best_acc_var.set("\u2014")
         self._log("Training started.", "accent")
 
+        initial_state = None
+        if self.continue_training.get() and self.model is not None:
+            initial_state = {
+                key: value.detach().cpu().clone()
+                for key, value in self.model.state_dict().items()
+            }
+            self._log("Continuing from the currently loaded weights.", "info")
+
         def worker():
             try:
                 train_model(
@@ -3388,6 +3773,7 @@ class CharNetStudio:
                     save_path=MODEL_PATH,
                     report=self.training_queue.put,
                     should_stop=self.stop_event.is_set,
+                    initial_state=initial_state,
                 )
             except TrainingCancelled:
                 self.training_queue.put({"type": "cancelled"})
@@ -3425,15 +3811,26 @@ class CharNetStudio:
             self.epochs_spin.config(state=state)
             self.batch_combo.config(state="disabled" if active else "readonly")
             self.lr_combo.config(state="disabled" if active else "normal")
+            if hasattr(self, "load_button"):
+                self.load_button.config(
+                    state="disabled" if active or self.weights_loading else "normal"
+                )
+            if hasattr(self, "export_button"):
+                self.export_button.config(state=state)
 
     def _poll_training(self):
-        try:
-            while True:
+        # Bound the work per Tk callback: a long run can queue thousands of
+        # batch events, and draining them all in one callback freezes the UI.
+        drained = 0
+        while drained < 200:
+            try:
                 event = self.training_queue.get_nowait()
-                self._handle_training_event(event)
-        except queue.Empty:
-            pass
-        self.root.after(80, self._poll_training)
+            except queue.Empty:
+                break
+            self._handle_training_event(event)
+            drained += 1
+        delay = 1 if drained >= 200 else 80
+        self.root.after(delay, self._poll_training)
 
     def _handle_training_event(self, event):
         kind = event.get("type")
@@ -3511,6 +3908,27 @@ class CharNetStudio:
                 "warn",
             )
 
+        elif kind == "best":
+            self._log(
+                f"Epoch {event.get('epoch', '?')} improved to "
+                f"{event['test_accuracy']:.2f}% \u00b7 saved "
+                f"{Path(event['path']).name}",
+                "good",
+            )
+
+        elif kind == "weights_loaded":
+            self.weights_loading = False
+            self._apply_loaded_model(event["model"], Path(event["path"]))
+            self.load_button.config(state="normal")
+
+        elif kind == "weights_error":
+            self.weights_loading = False
+            self.load_button.config(state="normal")
+            message = event.get("message", "Unknown error")
+            self._log(f"Could not load weights: {message}", "error")
+            messagebox.showerror("Load failed", message, parent=self.root)
+            self._set_status("Weights could not be loaded. See the log.", "error")
+
         elif kind == "cancelled":
             self._log("Training cancelled; the previous weights were kept.", "warn")
             self.progress_label.config(text="Cancelled")
@@ -3549,25 +3967,46 @@ class CharNetStudio:
         self._invalidate_prediction()
 
         if self.corrections.count:
-            clear = messagebox.askyesno(
-                "Model changed",
-                "The saved corrections were captured with the previous "
-                "model, so they may be stale.\n\nClear them now?",
-                parent=self.root,
-            )
-            if clear:
-                try:
-                    self.corrections.reset()
-                except OSError as error:
-                    self._log(f"Could not clear corrections: {error}", "error")
-                else:
-                    self._update_corrections_label()
-                    self._log("Corrections cleared after retraining.", "info")
+            self._check_stale_corrections(model)
 
         if self.image.getbbox() is not None:
             self.predict(prefix="New model")
 
         return True
+
+    def _check_stale_corrections(self, model) -> None:
+        """Offer to drop prototypes captured against different weights."""
+        if not self.corrections.count:
+            return
+        stored = self.corrections.fingerprint
+        if stored is None:
+            self._log(
+                "Corrections were saved before model fingerprinting; reset "
+                "them if predictions look wrong.",
+                "warn",
+            )
+            return
+        try:
+            current = model_fingerprint(model)
+        except Exception:
+            return
+        if stored == current:
+            return
+
+        clear = messagebox.askyesno(
+            "Model changed",
+            "The saved corrections were captured with different model "
+            "weights, so they may be stale.\n\nClear them now?",
+            parent=self.root,
+        )
+        if clear:
+            try:
+                self.corrections.reset()
+            except OSError as error:
+                self._log(f"Could not clear corrections: {error}", "error")
+            else:
+                self._update_corrections_label()
+                self._log("Corrections cleared for the new model.", "info")
 
     # ------------------------------------------------------------------
     # Model state and logging
@@ -3589,6 +4028,12 @@ class CharNetStudio:
             self.weights_path = MODEL_PATH
 
     def _load_weights(self):
+        if self.training_active:
+            self._set_status("Stop training before loading different weights.", "warn")
+            return
+        if self.weights_loading:
+            return
+
         path = filedialog.askopenfilename(
             parent=self.root,
             title="Load weights",
@@ -3601,21 +4046,45 @@ class CharNetStudio:
         if not path:
             return
 
+        # Loading runs on a worker thread: a multi-gigabyte checkpoint used to
+        # freeze the whole Tk event loop with no progress or cancel.
+        self.weights_loading = True
+        self.load_button.config(state="disabled")
+        self._log(f"Loading {Path(path).name}...", "info")
+        self._set_status(f"Loading {Path(path).name}...", "muted")
+        threading.Thread(
+            target=self._load_weights_worker,
+            args=(path,),
+            name="charnet-load-weights",
+            daemon=True,
+        ).start()
+
+    def _load_weights_worker(self, path: str):
         try:
             model = load_model(self.device, path)
         except Exception as error:
-            self._log(f"Could not load {Path(path).name}: {error}", "error")
-            messagebox.showerror(
-                "Load failed", str(error), parent=self.root
-            )
+            self.training_queue.put({
+                "type": "weights_error",
+                "message": f"{type(error).__name__}: {error}",
+                "path": path,
+            })
             return
 
         if model is None:
-            messagebox.showerror(
-                "Load failed", f"File not found:\n{path}", parent=self.root
-            )
+            self.training_queue.put({
+                "type": "weights_error",
+                "message": f"File not found:\n{path}",
+                "path": path,
+            })
             return
 
+        self.training_queue.put({
+            "type": "weights_loaded",
+            "model": model,
+            "path": path,
+        })
+
+    def _apply_loaded_model(self, model, path: Path):
         self.model = model
         self.weights_path = Path(path)
         self.network.set_model(model)
@@ -3625,12 +4094,7 @@ class CharNetStudio:
         self._log(f"Loaded {self.weights_path.name}.", "good")
         self._set_status(f"Loaded {self.weights_path.name}.", "good")
 
-        if self.corrections.count:
-            self._log(
-                "Saved corrections may be stale for these weights; reset "
-                "them if predictions look wrong.",
-                "warn",
-            )
+        self._check_stale_corrections(model)
 
         if self.image.getbbox() is not None:
             self.predict(prefix="Loaded weights")
@@ -3696,6 +4160,14 @@ class CharNetStudio:
                 f"{self.corrections.count} correction prototype(s) loaded.",
                 "info",
             )
+        if self.corrections.load_error:
+            self._log(self.corrections.load_error, "error")
+            self._log(
+                "The unreadable corrections file was copied to "
+                f"{self.corrections.path.name}.corrupt; it will not be "
+                "overwritten silently.",
+                "warn",
+            )
 
     def _log(self, message: str, tag: str = "info"):
         if not hasattr(self, "log_text"):
@@ -3711,6 +4183,8 @@ class CharNetStudio:
     # ------------------------------------------------------------------
 
     def _export_onnx(self):
+        if self.export_busy:
+            return
         if self.model is None:
             messagebox.showinfo(
                 "No model", "Train or load a model before exporting.",
@@ -3729,6 +4203,8 @@ class CharNetStudio:
         if not path:
             return
 
+        self.export_busy = True
+        self.export_button.config(state="disabled")
         self.root.config(cursor="watch")
         self.root.update_idletasks()
         try:
@@ -3741,9 +4217,20 @@ class CharNetStudio:
         else:
             self._log(f"Exported {Path(path).name}.", "good")
             messagebox.showinfo(
-                "Export complete", f"Saved:\n{path}", parent=self.root
+                "Export complete",
+                "Saved:\n"
+                f"{path}\n\n"
+                "Input: image_0_1, N x 1 x 32 x 32, raw 0-1 pixels from "
+                "preprocess_image.\n"
+                "Output: probabilities, N x 47 softmax scores.\n"
+                "Taught corrections are not included.",
+                parent=self.root,
             )
         finally:
+            self.export_busy = False
+            self.export_button.config(
+                state="disabled" if self.training_active else "normal"
+            )
             self.root.config(cursor="")
 
     def _save_network_svg(self):
@@ -3779,11 +4266,17 @@ class CharNetStudio:
         if self.training_active:
             if not messagebox.askyesno(
                 "Training in progress",
-                "Stop training and quit? The current weights will be kept.",
+                "Stop training and quit? Completed epochs are checkpointed "
+                "before the window closes.",
                 parent=self.root,
             ):
                 return
             self.stop_event.set()
+            self._set_status("Saving the last completed epoch...", "muted")
+            thread = self.training_thread
+            if thread is not None and thread.is_alive():
+                self.root.update_idletasks()
+                thread.join(timeout=5.0)
 
         self.root.destroy()
 

@@ -216,7 +216,7 @@ class TrainingRunTests(unittest.TestCase):
         def should_stop():
             nonlocal calls
             calls += 1
-            if calls > 2:
+            if calls > 5:
                 raise interrupt
             return False
 
