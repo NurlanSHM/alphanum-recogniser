@@ -1,6 +1,6 @@
 import Foundation
 
-/// Hard limits mirrored from `ink2text/strokes.py`.
+/// Hard limits mirrored from `ink2text/recognition/strokes.py`.
 public enum InkLimits {
     public static let maxCanvas: Double = 100_000
     public static let maxStrokes = 10_000

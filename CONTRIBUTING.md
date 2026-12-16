@@ -63,9 +63,12 @@ a pull request.
 
 ## Style
 
-- Follow the existing Python package structure under `ink2text/`. The core
-  modules (`charset`, `strokes`, `segment`, `render`, `decode`, `engine`) stay
-  free of UI imports and torch; only `model.py` and `train.py` import torch.
+- Follow the existing Python package structure under `ink2text/`. The
+  `recognition/` modules (`charset`, `strokes`, `segment`, `render`, `decode`,
+  `engine`) stay free of UI imports and torch; only `inknet/model.py` and
+  `inknet/train.py` import torch.
+- Check [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before moving files or
+  adding a new module; update its ownership tables in the same pull request.
 - Keep `Ink2TextCore` free of SwiftUI and AppKit imports so it ports to iPad.
   The Swift wire format mirrors the Python JSON contract and must not invent
   fields.

@@ -17,16 +17,17 @@
 - **Framework:** PyTorch for training and local inference; ONNX export with
   normalisation and softmax in the graph (opset 17, input `image_0_1`
   `[N, 1, 64, 64]`, output `probabilities` `[N, 95]`).
-- **Source:** [`ink2text/model.py`](ink2text/model.py) and
-  [`ink2text/train.py`](ink2text/train.py).
+- **Source:** [`ink2text/inknet/model.py`](ink2text/inknet/model.py) and
+  [`ink2text/inknet/train.py`](ink2text/inknet/train.py).
 
 The deployment contract is whole-canvas. Canvas strokes are segmented by
-`ink2text/segment.py` into lines and character clusters, each cluster is
-rendered to a centred 64x64 crop by `ink2text/render.py`, and the classifier
-scores those crops. Space is inferred from horizontal gaps and newlines from
-separate line bands; neither is a model class. `ink2text/decode.py` combines
-candidate probabilities with context priors and locks stable characters at or
-above 95% confidence.
+`ink2text/recognition/segment.py` into lines and character clusters, each
+cluster is rendered to a centred 64x64 crop by
+`ink2text/recognition/render.py`, and the classifier scores those crops. Space
+is inferred from horizontal gaps and newlines from separate line bands; neither
+is a model class. `ink2text/recognition/decode.py` combines candidate
+probabilities with context priors and locks stable characters at or above 95%
+confidence.
 
 ## Training data
 
@@ -61,7 +62,7 @@ The baseline run in this repository is local only and is not committed
 (`*.pth` is ignored). Train it yourself with:
 
 ```bash
-python -m ink2text.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
+python -m ink2text.inknet.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
 ```
 
 ## Evaluation
@@ -70,9 +71,20 @@ Official metrics are computed on the EMNIST ByClass test split with test
 augmentation disabled. Beta 0.14 reports top-1 and top-5 accuracy across the 62
 labelled classes and per-class top-1 accuracy in the JSON report.
 
-No aggregate accuracy is claimed here for a published checkpoint because none
-is distributed. Use the report produced by your own training run. Confusion
-matrices, sequence character error rate on real multi-character drawings, and
+No checkpoint is distributed in the repository. For reference, a local 4-epoch
+run (`batch_size=256`, `lr=1e-3`, `weight_decay=1e-4`, seed 0, MPS) produced:
+
+| Epoch | Train loss | Test top-1 | Test top-5 |
+| --- | --- | --- | --- |
+| 1 | 0.5999 | 84.59% | 99.51% |
+| 2 | 0.4560 | 85.82% | 99.62% |
+| 3 | 0.4180 | **86.65%** | **99.73%** |
+| 4 | 0.3921 | 86.25% | 99.73% |
+
+Best checkpoint: epoch 3, evaluated on 116,323 test samples. Training took about
+25 minutes. These numbers cover the 62 supervised classes only and are not a
+claim about punctuation, symbols, or end-to-end multi-character accuracy on
+real handwriting. Confusion matrices, sequence character error rate, and
 symbol-class accuracy are planned for later milestones.
 
 ## Intended use
@@ -110,7 +122,8 @@ This model is not intended for:
   gap ratios tuned to the renderer's coordinate system and need validation on
   real drawings.
 - **No published weights:** the repository does not ship a trained checkpoint;
-  run the training command to create one locally.
+  run the training command to create one locally, or train your own and compare
+  with the reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
   0.14, 0.15, and later versions.
 

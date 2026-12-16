@@ -28,9 +28,9 @@ SwiftUI macOS foundation.
 ## What is deliberately missing
 
 - A published 95-class InkNet checkpoint. Train the EMNIST ByClass baseline
-  locally with `python -m ink2text.train` from the repository root and the app
-  will pick up `inknet_byclass.pth`; punctuation and symbols are not supervised
-  yet.
+  locally with `python -m ink2text.inknet.train` from the repository root and the
+  app will pick up `inknet_byclass.pth`; punctuation and symbols are not
+  supervised yet.
 - Editable text and manual character alternatives. Choosing an alternative
   needs a protocol addition for user overrides; the chips and candidate bars
   are inspection-only for now.
@@ -86,12 +86,17 @@ to `127.0.0.1` only. Override discovery when needed:
 ## Architecture
 
 ```text
-Ink2TextCore      Foundation only: JSON models, options, document validation,
-                  bridge client, bridge process, interpreter/repo discovery.
-Ink2TextStudio    @Observable app state: drawing, undo/redo, debounce,
+Ink2TextCore      Foundation only: JSON models (Document, Options,
+                  Recognition), bridge client/process and locator (Version).
+Ink2TextStudio    StudioModel.swift: @Observable drawing, undo/redo, debounce,
                   selection, model-view state, connection lifecycle.
-Ink2Text          SwiftUI views, AppKit canvas, PNG export, settings.
+Ink2Text          App/ entry point + support link; Canvas/ AppKit drawing +
+                  PNG export; Views/ window, inspector, settings, character
+                  crop.
 ```
+
+See [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md) for the file-by-file
+map shared with the Python package.
 
 Rules worth keeping:
 
@@ -122,7 +127,7 @@ make test-all
 ## Next steps
 
 1. Publish a trained EMNIST ByClass InkNet baseline with evaluation metrics;
-   train locally meanwhile with `python -m ink2text.train`.
+   train locally meanwhile with `python -m ink2text.inknet.train`.
 2. Add the 95-class symbol data and tune context decoding.
 3. Add user overrides to the protocol, then make chips editable.
 4. Move segmentation and inference to Core ML for the iPad build; the JSON

@@ -1,0 +1,30 @@
+"""Optional support link configuration (no payment logic)."""
+
+from __future__ import annotations
+
+import unittest
+from unittest import mock
+
+from ink2text import support
+
+
+class SupportTests(unittest.TestCase):
+    def test_unset_donation_link_is_hidden(self):
+        with mock.patch.object(support, "DONATE_URL", ""):
+            self.assertIsNone(support.donate_url())
+            self.assertFalse(support.open_donate_page())
+
+    def test_donation_link_opens_browser(self):
+        with mock.patch.object(support, "DONATE_URL", "https://example.com/support"):
+            with mock.patch.object(support.webbrowser, "open", return_value=True) as opened:
+                self.assertTrue(support.open_donate_page())
+        opened.assert_called_once()
+
+    def test_invalid_donation_link_is_rejected(self):
+        with mock.patch.object(support, "DONATE_URL", "example.com"):
+            with self.assertRaises(ValueError):
+                support.donate_url()
+
+
+if __name__ == "__main__":
+    unittest.main()

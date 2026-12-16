@@ -12,7 +12,7 @@ lint:
 check: lint test
 
 train:
-	$(PYTHON) -m ink2text.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
+	$(PYTHON) -m ink2text.inknet.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
 
 bridge:
 	$(PYTHON) -m ink2text.bridge --serve --checkpoint inknet_byclass.pth

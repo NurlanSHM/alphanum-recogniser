@@ -1,8 +1,9 @@
 """Local JSON bridge for the Ink2Text engine.
 
-The bridge is the compatibility layer for a future native front end: a
-SwiftUI app can launch this process and either speak HTTP on loopback or write
-one JSON object per line to stdin.
+A native front end launches this process and either speaks HTTP on loopback or
+writes one JSON object per line to stdin. Recognition models are only imported
+when a checkpoint is configured, so the bridge still answers health checks
+without torch loaded.
 """
 
 from __future__ import annotations
@@ -18,14 +19,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .decode import load_context
-from .engine import (
+from .recognition.decode import load_context
+from .recognition.engine import (
     Engine,
     RecognitionOptions,
     UnavailableClassifier,
 )
 from .paths import ensure_app_data_dir
-from .strokes import DocumentError, InkDocument
+from .recognition.strokes import DocumentError, InkDocument
 from .version import DISPLAY_NAME, PROTOCOL_VERSION, __version__
 
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
@@ -253,7 +254,7 @@ def _handle_stdio_payload(engine: Engine, payload: object) -> dict:
 
 def build_engine(checkpoint: str | Path | None = None) -> Engine:
     if checkpoint:
-        from .model import TorchClassifier
+        from .inknet.model import TorchClassifier
 
         classifier = TorchClassifier(checkpoint)
     else:

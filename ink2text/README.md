@@ -1,0 +1,45 @@
+# `ink2text` Python package
+
+The UI-independent recognition core, local JSON bridge, and InkNet trainer.
+See [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) for the full flow and the
+Swift-side mirror.
+
+## Folders
+
+- `recognition/` — stroke-to-text pipeline. Pure Python/Pillow modules, no torch
+  at import time:
+  - `charset.py` — 95 printable ASCII classes and look-alike priors
+  - `strokes.py` — vector strokes and JSON validation
+  - `segment.py` — lines, character clusters, inferred spaces
+  - `render.py` — 64x64 crops and document PNGs
+  - `decode.py` — candidate lattice, context, confidence locking
+  - `engine.py` — whole-canvas recognition contract
+  - `data/words.txt` — optional context word list
+- `inknet/` — model and training (the only torch-importing modules):
+  - `model.py` — `InkNet` definition, checkpoint loader, ONNX export
+  - `train.py` — EMNIST ByClass loader, augmentation, training/evaluation CLI
+- Top level:
+  - `bridge.py` — loopback HTTP and stdio JSON bridge
+  - `paths.py` — platform data/token directories
+  - `support.py` — optional donation link
+  - `version.py` — version constants
+
+## Entry points
+
+```bash
+# Train the baseline (downloads EMNIST ByClass on first run)
+python -m ink2text.inknet.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
+
+# One-shot recognition from a JSON request file
+python -m ink2text.bridge --recognize request.json
+
+# HTTP bridge for the macOS app or any local client
+python -m ink2text.bridge --serve --checkpoint inknet_byclass.pth
+
+# One JSON request/response per stdio line
+python -m ink2text.bridge --stdio
+```
+
+The bridge accepts only loopback clients and prints one JSON handshake line
+with the port and bearer token. See [`docs/SPEC.md`](../docs/SPEC.md) for the
+request and response schema.

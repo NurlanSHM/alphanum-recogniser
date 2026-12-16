@@ -39,7 +39,7 @@ iPad app is the eventual product target; Windows follows later.
   empty.
 - **Local bridge.** The Swift shell and any other local client talk to the
   Python core over loopback HTTP with a one-time bearer token, or over stdio.
-- **Training pipeline.** `python -m ink2text.train` trains InkNet from EMNIST
+- **Training pipeline.** `python -m ink2text.inknet.train` trains InkNet from EMNIST
   ByClass, maps its 62 classes into the 95-character output space, saves the
   best checkpoint atomically, and writes a metrics report.
 
@@ -64,7 +64,7 @@ python -m pip install -r requirements.txt
 
 ```bash
 # Downloads EMNIST ByClass to data/EMNIST/raw on first use, then trains 4 epochs.
-python -m ink2text.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
+python -m ink2text.inknet.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
 
 # Recognise a JSON document from the command line.
 python -m ink2text.bridge --recognize request.json
@@ -114,12 +114,15 @@ engine.py         lines, characters, bounding boxes, candidates, text
 bridge.py         JSON over stdio or 127.0.0.1 HTTP with a bearer token
 ```
 
-`ink2text/model.py` and `ink2text/train.py` are the only modules that import
-torch. The core segmentation, rendering, decoding, engine, and bridge modules can
-run without a GUI. The public contract is intentionally whole-canvas, so a
-different internal detector or classifier can replace the current pipeline
-without changing clients. The full wire schema and decisions are in
-[`docs/SPEC.md`](docs/SPEC.md).
+`ink2text/inknet/model.py` and `ink2text/inknet/train.py` are the only modules
+that import torch. The recognition pipeline, decoding, engine, and bridge can
+run without a GUI or torch (unless a checkpoint is loaded). The public contract
+is intentionally whole-canvas, so a different internal detector or classifier
+can replace the current pipeline without changing clients.
+
+For a file-by-file map of the Python package, Swift shell, tests, and "where to
+change what", see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The full wire
+schema and product decisions are in [`docs/SPEC.md`](docs/SPEC.md).
 
 The output layer has slots for all 95 printable ASCII characters. The Beta 0.14
 baseline is supervised on EMNIST ByClass: 62 classes covering digits, upper-case
@@ -149,25 +152,32 @@ through a pull request.
 
 ```text
 .
-├── ink2text/                   # UI-independent Python recognition core
-│   ├── charset.py              # 95 printable ASCII classes and look-alikes
-│   ├── strokes.py              # Vector strokes and JSON validation
-│   ├── segment.py              # Lines, characters, and inferred spaces
-│   ├── render.py               # 64x64 crops and PNG export
-│   ├── decode.py               # Candidate lattice, context, locking
-│   ├── engine.py               # Whole-canvas recognition contract
-│   ├── model.py                # InkNet definition, checkpoints, ONNX export
-│   ├── train.py                # EMNIST ByClass training pipeline
-│   ├── bridge.py               # Loopback HTTP and stdio JSON bridge
+├── ink2text/                   # Python package (see ink2text/README.md)
+│   ├── recognition/            # Stroke -> text pipeline (no torch at import)
+│   │   ├── charset.py          # 95 printable ASCII classes and look-alikes
+│   │   ├── strokes.py          # Vector strokes and JSON validation
+│   │   ├── segment.py          # Lines, characters, and inferred spaces
+│   │   ├── render.py           # 64x64 crops and PNG export
+│   │   ├── decode.py           # Candidate lattice, context, locking
+│   │   ├── engine.py           # Whole-canvas recognition contract
+│   │   └── data/words.txt      # Small bundled context word list
+│   ├── inknet/                 # Model and training (torch-importing modules)
+│   │   ├── model.py            # InkNet definition, checkpoints, ONNX export
+│   │   └── train.py            # EMNIST ByClass training pipeline
+│   ├── bridge.py               # HTTP and stdio JSON bridge
+│   ├── paths.py                # Platform data and token directories
 │   ├── support.py              # Donation link foundation (unconfigured)
-│   └── data/words.txt          # Small bundled context word list
+│   ├── version.py              # Version and protocol constants
+│   └── README.md               # Package entry points and folder guide
 ├── apps/Ink2Text/              # Native macOS SwiftUI/AppKit shell
 │   ├── Sources/Ink2TextCore/   # Foundation-only JSON contract and bridge
 │   ├── Sources/Ink2TextStudio/ # Observable drawing and recognition state
-│   ├── Sources/Ink2Text/       # SwiftUI views, AppKit canvas, PNG export
+│   ├── Sources/Ink2Text/       # App, Canvas, and Views subfolders
 │   └── Tests/                  # Contract and state tests
-├── docs/SPEC.md                # Beta 0.14 product and wire specification
-├── tests/                      # Python unit tests
+├── docs/
+│   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
+│   └── SPEC.md                 # Beta 0.14 product and wire specification
+├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
 ├── CONTRIBUTING.md
 ├── MODEL_CARD.md

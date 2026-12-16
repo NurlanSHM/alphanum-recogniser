@@ -1,0 +1,24 @@
+# Python tests
+
+Run from the repository root:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The suite is display-free and needs neither EMNIST data nor a trained
+checkpoint. Test files are grouped by the module they cover:
+
+- `test_charset.py` — printable ASCII classes and predictable characters
+- `test_strokes.py` — stroke document JSON and validation
+- `test_segment.py` — character clustering, spaces, and line bands
+- `test_render.py` — 64x64 crops and document export
+- `test_decode.py` — candidates, context, lock store
+- `test_engine.py` — whole-canvas recognition and locking
+- `test_bridge.py` — loopback HTTP auth and recognition endpoints
+- `test_support.py` — optional donation link
+- `test_training.py` — EMNIST ByClass loader, label mapping, crops, checkpoints
+- `_helpers.py` — shared fixtures (not collected as a test)
+
+See [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) for what each source file
+does and the Swift test targets under `apps/Ink2Text/Tests/`.
