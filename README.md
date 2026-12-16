@@ -11,10 +11,10 @@ Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-The project is moving from the old Tkinter CharNet Studio demo to Ink2Text. This
-release adds the UI-independent Python recognition core, a local JSON bridge, a
-baseline InkNet training pipeline, and a native macOS SwiftUI/AppKit shell. The
-iPad app is the eventual product target; Windows follows later.
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. This release adds the
+UI-independent Python recognition core, a local JSON bridge, a baseline InkNet
+training pipeline, and a native macOS SwiftUI/AppKit shell. The iPad app is the
+eventual product target; Windows follows later.
 
 ## Features
 

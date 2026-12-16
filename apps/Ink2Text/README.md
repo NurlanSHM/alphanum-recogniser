@@ -126,8 +126,9 @@ make test-all
 
 ## Next steps
 
-1. Publish a trained EMNIST ByClass InkNet baseline with evaluation metrics;
-   train locally meanwhile with `python -m ink2text.inknet.train`.
+1. Decide how to distribute the trained EMNIST ByClass baseline; reference
+   metrics are in [`MODEL_CARD.md`](../../MODEL_CARD.md), and you can train
+   locally meanwhile with `python -m ink2text.inknet.train`.
 2. Add the 95-class symbol data and tune context decoding.
 3. Add user overrides to the protocol, then make chips editable.
 4. Move segmentation and inference to Core ML for the iPad build; the JSON
