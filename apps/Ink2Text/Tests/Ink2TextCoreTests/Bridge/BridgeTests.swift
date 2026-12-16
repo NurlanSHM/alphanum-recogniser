@@ -1,0 +1,116 @@
+import XCTest
+@testable import Ink2TextCore
+
+final class BridgeContractTests: XCTestCase {
+    func testLocatorFindsCheckpointInRepository() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ink2text-locator-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        XCTAssertNil(BridgeLocator.checkpointURL(in: root, environment: [:]))
+
+        let bundled = root.appendingPathComponent("inknet_byclass.pth")
+        try Data().write(to: bundled)
+        XCTAssertEqual(
+            BridgeLocator.checkpointURL(in: root, environment: [:])?.path,
+            bundled.path
+        )
+
+        let override = root.appendingPathComponent("custom.pth")
+        try Data().write(to: override)
+        XCTAssertEqual(
+            BridgeLocator.checkpointURL(
+                in: root,
+                environment: ["INK2TEXT_CHECKPOINT": override.path]
+            )?.path,
+            override.path
+        )
+
+        // A missing override falls back to the repository checkpoint.
+        XCTAssertEqual(
+            BridgeLocator.checkpointURL(
+                in: root,
+                environment: ["INK2TEXT_CHECKPOINT": root.appendingPathComponent("missing.pth").path]
+            )?.path,
+            bundled.path
+        )
+    }
+
+    func testIPv6HandshakeIsBracketed() {
+        let handshake = BridgeHandshake(host: "::1", port: 9000, token: "t", version: "0.14.0")
+        XCTAssertEqual(handshake.baseURL.absoluteString, "http://[::1]:9000")
+    }
+}
+
+final class BridgeIntegrationTests: XCTestCase {
+    private func launch(
+        checkpoint: URL?
+    ) async throws -> (BridgeProcess, BridgeHandshake) {
+        let base = try BridgeLocator.defaultConfiguration()
+        let configuration = BridgeProcess.Configuration(
+            pythonExecutable: base.pythonExecutable,
+            workingDirectory: base.workingDirectory,
+            checkpoint: checkpoint
+        )
+        let process = BridgeProcess(configuration: configuration)
+        let handshake = try await process.start()
+        return (process, handshake)
+    }
+
+    private func sampleDocument() -> InkCanvasDocument {
+        InkCanvasDocument(
+            documentID: "swift-integration",
+            strokes: [
+                InkStroke(
+                    id: "s1",
+                    width: 6,
+                    points: [InkPoint(x: 10, y: 10), InkPoint(x: 40, y: 60)]
+                )
+            ]
+        )
+    }
+
+    func testBridgeWithoutModelServesHealthAndRecognition() async throws {
+        guard ProcessInfo.processInfo.environment["INK2TEXT_INTEGRATION"] == "1" else {
+            throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the Python bridge test.")
+        }
+
+        let (process, handshake) = try await launch(checkpoint: nil)
+        defer { process.stop() }
+
+        let client = LoopbackBridgeClient(handshake: handshake)
+        let health = try await client.health()
+        XCTAssertEqual(health.status, "ok")
+        XCTAssertEqual(health.protocolVersion, Ink2TextVersion.protocolVersion)
+        XCTAssertFalse(health.modelLoaded)
+
+        let result = try await client.recognize(sampleDocument(), options: .studio)
+        XCTAssertEqual(result.protocolVersion, 1)
+        XCTAssertEqual(result.lines.count, 1)
+        XCTAssertTrue(result.warnings.contains { $0.contains("model is not loaded") })
+    }
+
+    func testBridgeWithCheckpointLoadsModel() async throws {
+        guard ProcessInfo.processInfo.environment["INK2TEXT_INTEGRATION"] == "1" else {
+            throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the Python bridge test.")
+        }
+        let base = try BridgeLocator.defaultConfiguration()
+        guard let checkpoint = base.checkpoint else {
+            throw XCTSkip("No inknet_byclass.pth in the repository; run the trainer first.")
+        }
+
+        let (process, handshake) = try await launch(checkpoint: checkpoint)
+        defer { process.stop() }
+
+        let client = LoopbackBridgeClient(handshake: handshake)
+        let health = try await client.health()
+        XCTAssertEqual(health.status, "ok")
+        XCTAssertTrue(health.modelLoaded)
+
+        let result = try await client.recognize(sampleDocument(), options: .studio)
+        XCTAssertEqual(result.lines.count, 1)
+        XCTAssertEqual(result.lines[0].characters.count, 1)
+        XCTAssertFalse(result.warnings.contains { $0.contains("model is not loaded") })
+    }
+}

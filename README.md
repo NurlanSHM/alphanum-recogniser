@@ -74,7 +74,7 @@ python -m ink2text.bridge --serve --checkpoint inknet_byclass.pth
 ```
 
 Training uses MPS automatically on Apple silicon and falls back to CUDA or CPU.
-No model weights or datasets are committed. See [`MODEL_CARD.md`](MODEL_CARD.md)
+No model weights or datasets are committed. See [`MODEL_CARD.md`](docs/MODEL_CARD.md)
 for the baseline setup and current limitations.
 
 ### Run the macOS app
@@ -171,16 +171,18 @@ through a pull request.
 │   └── README.md               # Package entry points and folder guide
 ├── apps/Ink2Text/              # Native macOS SwiftUI/AppKit shell
 │   ├── Sources/Ink2TextCore/   # Foundation-only JSON contract and bridge
+│   │   ├── Models/             # Document, options, recognition, version
+│   │   └── Bridge/             # Loopback client and bridge process
 │   ├── Sources/Ink2TextStudio/ # Observable drawing and recognition state
 │   ├── Sources/Ink2Text/       # App, Canvas, and Views subfolders
 │   └── Tests/                  # Contract and state tests
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
+│   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
 │   └── SPEC.md                 # Beta 0.14 product and wire specification
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
 ├── CONTRIBUTING.md
-├── MODEL_CARD.md
 ├── LICENSE                     # MIT
 └── README.md
 ```
@@ -204,7 +206,7 @@ No payment account is configured yet.
 ## License
 
 MIT. See [`LICENSE`](LICENSE) for the full terms. Model weights and dataset
-assets may carry their own terms; see [`MODEL_CARD.md`](MODEL_CARD.md).
+assets may carry their own terms; see [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md).
 
 ## Acknowledgements
 

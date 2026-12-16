@@ -17,8 +17,8 @@
 - **Framework:** PyTorch for training and local inference; ONNX export with
   normalisation and softmax in the graph (opset 17, input `image_0_1`
   `[N, 1, 64, 64]`, output `probabilities` `[N, 95]`).
-- **Source:** [`ink2text/inknet/model.py`](ink2text/inknet/model.py) and
-  [`ink2text/inknet/train.py`](ink2text/inknet/train.py).
+- **Source:** [`ink2text/inknet/model.py`](../ink2text/inknet/model.py) and
+  [`ink2text/inknet/train.py`](../ink2text/inknet/train.py).
 
 The deployment contract is whole-canvas. Canvas strokes are segmented by
 `ink2text/recognition/segment.py` into lines and character clusters, each
