@@ -76,6 +76,17 @@ datasets, and ONNX files are intentionally not committed. If no checkpoint is
 available, open the **Train** panel and press **Start training**; EMNIST is
 downloaded on first use.
 
+To launch from Finder, Spotlight, or the Dock, build the lightweight macOS
+bundle:
+
+```bash
+./macos/build_app.sh
+open "macos/build/CharNet Studio.app"
+```
+
+See [`macos/README.md`](macos/README.md) for interpreter selection, logging,
+verification, and Gatekeeper notes.
+
 ## Usage
 
 ### Desktop app
@@ -117,9 +128,17 @@ python charnet_studio.py --export-onnx
 When `--train` and `--export-onnx` are combined, the export uses the new
 `--output` checkpoint unless `--weights` is given explicitly.
 
+Exported ONNX models take a float32 tensor named `image_0_1` of shape
+`[N, 1, 32, 32]` with values in `[0, 1]`; normalisation and softmax are
+included in the graph. The output is named `probabilities` and has shape
+`[N, 47]`.
+
 Pressing `Ctrl+C` during terminal training stops after the current batch.
 Completed epochs are saved to `<output>_stopped.pth`; the existing
-`--output` checkpoint is left untouched.
+`--output` checkpoint is left untouched. During training, the best epoch is
+also written to `<output>_best.pth`, a resumable checkpoint (weights,
+optimizer and epoch) to `<output>_resume.pth`, and replacing `--output`
+first copies the previous file to `<output>_backup.pth`.
 
 ## How it works
 
@@ -168,7 +187,10 @@ python -m unittest discover -s tests -v
 
 The test suite is display-free and does not require EMNIST or pretrained
 weights. It covers preprocessing, model shapes, training validation,
-correction memory, checkpoint loading, and cancellation behaviour.
+correction memory, checkpoint loading, cancellation behaviour, and GUI
+edge cases. GUI-dependent tests skip automatically when no display is
+available. The stress and edge-case checks in
+`tests/test_stress_edge_cases.py` run as part of the same discovery command.
 
 GitHub Actions runs linting and tests on every push and pull request. See
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
@@ -184,7 +206,12 @@ GitHub Actions runs linting and tests on every push and pull request. See
 ├── draw_web.py                # Legacy static SVG generator
 ├── live_web.py                # Legacy live-network window
 ├── tests/
-│   └── test_charnet_studio.py
+│   ├── test_charnet_studio.py
+│   └── test_stress_edge_cases.py
+├── macos/
+│   ├── build_app.sh
+│   ├── launcher.sh
+│   └── README.md
 ├── .github/
 │   ├── ISSUE_TEMPLATE/
 │   ├── workflows/ci.yml

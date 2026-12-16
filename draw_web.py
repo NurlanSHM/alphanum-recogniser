@@ -9,11 +9,16 @@ This script remains for generating a standalone 1200x800 diagram.
 
 import torch
 
-from charnet_studio import APP_DIR, CHAR_CLASSES, MODEL_PATH
+from charnet_studio import APP_DIR, CHAR_CLASSES, MODEL_PATH, load_model
 
 
 def main():
-    state = torch.load(MODEL_PATH, map_location="cpu", weights_only=True)
+    model = load_model(torch.device("cpu"), MODEL_PATH)
+    if model is None:
+        raise SystemExit(
+            f"Model not found: {MODEL_PATH}\nTrain one first: python charnet_studio.py --train"
+        )
+    state = model.state_dict()
     w1 = state["classifier.2.weight"]  # 128 x 1024
     w2 = state["classifier.5.weight"]  # 47 x 128
 

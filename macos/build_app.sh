@@ -25,7 +25,7 @@ for candidate in \
     "/opt/homebrew/bin/python3" \
     "$(command -v python3 || true)"; do
     if [ -n "$candidate" ] && [ -x "$candidate" ] && \
-        "$candidate" -c 'import tkinter, torch' >/dev/null 2>&1; then
+        "$candidate" -c 'import tkinter, torch, torchvision, PIL' >/dev/null 2>&1; then
         python_bin="$candidate"
         break
     fi

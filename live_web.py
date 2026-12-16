@@ -22,9 +22,25 @@ from main import (
 CLASSES = CHAR_CLASSES
 
 model = CharNet32()
-model.load_state_dict(
-    torch.load(MODEL_PATH, map_location="cpu", weights_only=True)
-)
+try:
+    weights = torch.load(MODEL_PATH, map_location="cpu", weights_only=True)
+    if isinstance(weights, dict) and "state_dict" in weights:
+        weights = weights["state_dict"]
+    weights = {
+        str(key).removeprefix("module."): value
+        for key, value in weights.items()
+    }
+    model.load_state_dict(weights)
+except FileNotFoundError as error:
+    raise SystemExit(
+        f"Model not found: {MODEL_PATH}\n"
+        "Train one first: python charnet_studio.py --train"
+    ) from error
+except Exception as error:
+    raise SystemExit(
+        f"Could not load {MODEL_PATH}: {error}\n"
+        "Train a fresh model: python charnet_studio.py --train"
+    ) from error
 model.eval()
 
 linears = [m for m in model.modules() if isinstance(m, torch.nn.Linear)]
