@@ -20,7 +20,7 @@ from .decode import (
 from .render import render_cluster
 from .segment import LineCluster, segment
 from .strokes import BBox, InkDocument
-from .version import PROTOCOL_VERSION, __version__
+from ..version import PROTOCOL_VERSION, __version__
 
 
 class Classifier(Protocol):

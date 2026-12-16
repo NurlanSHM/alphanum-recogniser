@@ -1,0 +1,104 @@
+"""Whole-canvas engine: segmentation, classification, locking, and text assembly."""
+
+from __future__ import annotations
+
+import unittest
+
+from ink2text.recognition.decode import LockStore
+from ink2text.recognition.engine import (
+    Engine,
+    RecognitionOptions,
+    UnavailableClassifier,
+)
+
+from _helpers import FakeClassifier, make_document, make_stroke
+
+
+class EngineTests(unittest.TestCase):
+    def test_single_character_is_locked(self):
+        engine = Engine(FakeClassifier([[("H", 0.99)]]))
+        document = make_document(make_stroke("a", 10, 10, 10, 90))
+
+        result = engine.recognize(document, RecognitionOptions(stable_frames=1))
+
+        self.assertEqual(result.text, "H")
+        self.assertTrue(result.lines[0].characters[0].locked)
+
+    def test_space_and_line_breaks(self):
+        document = make_document(
+            make_stroke("a", 10, 10, 10, 90),
+            make_stroke("b", 100, 10, 100, 90),
+            make_stroke("c", 10, 200, 10, 280),
+        )
+        engine = Engine(FakeClassifier([[("H", 0.99)], [("i", 0.98)], [("!", 0.97)]]))
+
+        result = engine.recognize(document, RecognitionOptions(stable_frames=1))
+
+        self.assertEqual(result.text, "H i\n!")
+
+    def test_locked_character_survives_new_evidence(self):
+        document = make_document(make_stroke("a", 10, 10, 10, 90))
+        classifier = FakeClassifier(
+            [[("H", 0.99)]],
+            [[("A", 0.99)]],
+            [[("A", 0.99)]],
+        )
+        engine = Engine(classifier, lock_store=LockStore(threshold=0.95, stable_frames=1))
+
+        first = engine.recognize(document)
+        second = engine.recognize(document)
+
+        self.assertEqual(first.text, "H")
+        self.assertEqual(second.text, "H")
+        self.assertTrue(second.lines[0].characters[0].stale)
+
+    def test_document_ids_isolate_locks(self):
+        first_document = make_document(
+            make_stroke("a", 10, 10, 10, 90), document_id="first"
+        )
+        second_document = make_document(
+            make_stroke("a", 10, 10, 10, 90), document_id="second"
+        )
+        classifier = FakeClassifier([[("H", 0.99)]], [[("A", 0.99)]])
+        engine = Engine(classifier, lock_store=LockStore(threshold=0.95, stable_frames=1))
+
+        first = engine.recognize(first_document)
+        second = engine.recognize(second_document)
+
+        self.assertEqual(first.text, "H")
+        self.assertEqual(second.text, "A")
+
+    def test_unavailable_classifier_warns(self):
+        engine = Engine(UnavailableClassifier())
+        document = make_document(make_stroke("a", 10, 10, 10, 90))
+
+        result = engine.recognize(document)
+
+        self.assertIn("recognition model is not loaded", result.warnings)
+        self.assertIn("no model candidates", " ".join(result.warnings))
+        self.assertEqual(result.text, "?")
+
+    def test_options_validation(self):
+        with self.assertRaises(ValueError):
+            RecognitionOptions(top_k=0)
+        with self.assertRaises(ValueError):
+            RecognitionOptions(lock_threshold=1.5)
+        with self.assertRaises(ValueError):
+            RecognitionOptions.from_dict({"unknown": True})
+        with self.assertRaises(ValueError):
+            RecognitionOptions.from_dict({"top_k": 0})
+
+    def test_result_json_shape(self):
+        engine = Engine(FakeClassifier([[("H", 0.99)]]))
+        document = make_document(make_stroke("a", 10, 10, 10, 90))
+
+        payload = engine.recognize(document).to_json()
+
+        self.assertEqual(payload["protocol"], 1)
+        self.assertEqual(payload["text"], "H")
+        self.assertEqual(payload["lines"][0]["characters"][0]["char"], "H")
+        self.assertIn("bbox", payload["lines"][0])
+
+
+if __name__ == "__main__":
+    unittest.main()

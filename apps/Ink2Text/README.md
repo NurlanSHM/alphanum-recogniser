@@ -5,8 +5,8 @@ AppKit for the drawing surface, and the Python core behind the existing JSON
 bridge.
 
 It is a development shell, not a packaged release. There is no `.app`, no Core
-ML model, and no App Store build yet. Beta 0.14 still ships the Tkinter
-reference UI.
+ML model, and no App Store build yet. Beta 0.14 ships the Python core and this
+SwiftUI macOS foundation.
 
 ## What works
 
@@ -27,8 +27,10 @@ reference UI.
 
 ## What is deliberately missing
 
-- A trained 95-class InkNet checkpoint. Without one, the bridge answers with a
-  "model is not loaded" warning and characters come back as `?`.
+- A published 95-class InkNet checkpoint. Train the EMNIST ByClass baseline
+  locally with `python -m ink2text.inknet.train` from the repository root and the
+  app will pick up `inknet_byclass.pth`; punctuation and symbols are not
+  supervised yet.
 - Editable text and manual character alternatives. Choosing an alternative
   needs a protocol addition for user overrides; the chips and candidate bars
   are inspection-only for now.
@@ -84,12 +86,17 @@ to `127.0.0.1` only. Override discovery when needed:
 ## Architecture
 
 ```text
-Ink2TextCore      Foundation only: JSON models, options, document validation,
-                  bridge client, bridge process, interpreter/repo discovery.
-Ink2TextStudio    @Observable app state: drawing, undo/redo, debounce,
+Ink2TextCore      Foundation only: JSON models (Document, Options,
+                  Recognition), bridge client/process and locator (Version).
+Ink2TextStudio    StudioModel.swift: @Observable drawing, undo/redo, debounce,
                   selection, model-view state, connection lifecycle.
-Ink2Text          SwiftUI views, AppKit canvas, PNG export, settings.
+Ink2Text          App/ entry point + support link; Canvas/ AppKit drawing +
+                  PNG export; Views/ window, inspector, settings, character
+                  crop.
 ```
+
+See [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md) for the file-by-file
+map shared with the Python package.
 
 Rules worth keeping:
 
@@ -119,8 +126,9 @@ make test-all
 
 ## Next steps
 
-1. Train and ship a 62-class EMNIST ByClass InkNet baseline so the pipeline
-   shows real characters.
+1. Decide how to distribute the trained EMNIST ByClass baseline; reference
+   metrics are in [`MODEL_CARD.md`](../../MODEL_CARD.md), and you can train
+   locally meanwhile with `python -m ink2text.inknet.train`.
 2. Add the 95-class symbol data and tune context decoding.
 3. Add user overrides to the protocol, then make chips editable.
 4. Move segmentation and inference to Core ML for the iPad build; the JSON

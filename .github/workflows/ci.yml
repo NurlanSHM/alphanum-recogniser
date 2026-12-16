@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   test:
-    name: Lint and test (macOS)
+    name: Python lint and tests
     runs-on: macos-latest
 
     steps:
@@ -34,9 +34,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
-
-      - name: Verify Tk is available
-        run: python -c "import tkinter; print('Tk', tkinter.TkVersion)"
 
       - name: Lint
         run: ruff check .

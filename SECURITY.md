@@ -20,8 +20,9 @@ If private reporting is unavailable, contact the maintainer through GitHub at
 
 ## Scope
 
-This project loads PyTorch checkpoints, downloads public EMNIST data, and opens
-a local Tkinter interface. Relevant reports include:
+This project loads PyTorch checkpoints, downloads public EMNIST data, runs a
+local loopback JSON bridge, and opens a native macOS SwiftUI app. Relevant
+reports include:
 
 - unsafe checkpoint or dataset handling
 - path traversal or unexpected file writes

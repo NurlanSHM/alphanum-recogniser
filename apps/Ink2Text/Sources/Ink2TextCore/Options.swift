@@ -1,6 +1,7 @@
 import Foundation
 
-/// Recognition tuning, matching `RecognitionOptions` in `ink2text/engine.py`.
+/// Recognition tuning, matching `RecognitionOptions` in
+/// `ink2text/recognition/engine.py`.
 ///
 /// Every field is optional: the bridge fills in defaults, and omitted fields
 /// are not sent. The server rejects unknown keys, so this type stays in sync

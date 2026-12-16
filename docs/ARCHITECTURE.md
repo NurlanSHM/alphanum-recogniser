@@ -1,0 +1,184 @@
+# Architecture and file map
+
+This is the fastest way to find which file owns a behaviour. For product
+decisions and the JSON wire schema see [`SPEC.md`](SPEC.md); for the model
+setup and evaluation see [`MODEL_CARD.md`](../MODEL_CARD.md).
+
+## At a glance
+
+```text
+macOS SwiftUI shell (apps/Ink2Text)
+        |
+        | loopback HTTP with bearer token, or stdio JSON
+        v
+Python bridge (ink2text/bridge.py)
+        |
+        v
+recognition pipeline (ink2text/recognition/)
+  strokes -> segment -> render -> InkNet -> decode -> engine
+                                      ^
+                                      |
+                         model + trainer (ink2text/inknet/)
+```
+
+Drawings stay as vector strokes until the recogniser renders one 64x64 crop per
+character cluster. Space and newline are derived from stroke geometry, never
+from the classifier. Character locks are keyed by `document_id` + cluster id.
+
+## Repository map
+
+```text
+.
+├── README.md                     Project overview and quick start
+├── MODEL_CARD.md                 InkNet data, training, metrics, limitations
+├── CONTRIBUTING.md               Setup, checks, and PR rules
+├── LICENSE                       MIT
+├── Makefile                      Root shortcuts: test, lint, train, bridge, app
+├── pyproject.toml                Ruff configuration
+├── requirements.txt              Runtime Python dependencies
+├── requirements-dev.txt          Runtime + lint dependencies
+├── .github/
+│   ├── workflows/ci.yml          Python lint/tests + Swift tests
+│   ├── dependabot.yml            Weekly pip and GitHub Actions updates
+│   ├── ISSUE_TEMPLATE/           Bug report and feature request forms
+│   └── pull_request_template.md
+├── docs/
+│   ├── ARCHITECTURE.md           This file: flow and file ownership
+│   └── SPEC.md                   Beta 0.14 product/wire specification
+├── ink2text/                     Python package (see ink2text/README.md)
+│   ├── bridge.py                 HTTP + stdio JSON server
+│   ├── paths.py                  Platform data directories
+│   ├── support.py                Optional donation link
+│   ├── version.py                Version/display constants
+│   ├── recognition/              Stroke-to-text pipeline (no torch at import)
+│   └── inknet/                   Model definition and EMNIST trainer
+├── tests/                        Python tests, split by module
+└── apps/Ink2Text/                Native macOS Swift package
+    ├── Package.swift             Three library/executable targets
+    ├── Makefile                  Xcode-aware build/test/run shortcuts
+    ├── README.md                 App features, env vars, limitations
+    ├── Sources/
+    │   ├── Ink2TextCore/         Foundation-only contract + bridge client
+    │   ├── Ink2TextStudio/       Observable app state + recognition schedule
+    │   └── Ink2Text/
+    │       ├── App/              Entry point + support link
+    │       ├── Canvas/           AppKit drawing canvas + PNG export
+    │       └── Views/            SwiftUI window, inspector, settings, crop
+    └── Tests/                    Core contract + studio state tests
+```
+
+## Python package: `ink2text/`
+
+### `ink2text/recognition/` — stroke to recognised text
+
+| File | Responsibility |
+| --- | --- |
+| `charset.py` | The 95 printable ASCII classes, index maps, and look-alike groups. Space is not predictable. |
+| `strokes.py` | `Point`, `Stroke`, `BBox`, `InkDocument`, and strict JSON validation/limits. |
+| `segment.py` | Groups strokes into line bands, merges strokes into characters, infers spaces and line breaks. |
+| `render.py` | Draws one cluster or a whole document to a PIL image; creates centred 64x64 crops for the model. |
+| `decode.py` | Candidate normalisation, beam-search decoding, soft context model, word list loading, and `LockStore`. |
+| `engine.py` | Whole-canvas contract: runs segmentation, renders crops, calls the classifier, locks characters, returns positioned `RecognitionResult`. |
+| `data/words.txt` | Optional context word list used by `decode.load_context()`. |
+
+### `ink2text/inknet/` — model and training
+
+| File | Responsibility |
+| --- | --- |
+| `model.py` | `InkNet` CNN, `TorchClassifier` checkpoint loader/inference, ONNX export with normalisation and softmax inside the graph. |
+| `train.py` | EMNIST ByClass download/IDX parsing, label mapping into the 95-class space, augmentation, dataset, evaluation, atomic checkpoint saving, CLI (`python -m ink2text.inknet.train`). |
+
+### Top-level modules
+
+| File | Responsibility |
+| --- | --- |
+| `bridge.py` | Loopback HTTP server (`--serve`) and stdio loop (`--stdio`), bearer-token handshake, `/v1/health`, `/v1/version`, `/v1/recognize`, one-shot `--recognize`. |
+| `paths.py` | OS-appropriate data/settings directories and bridge token files. |
+| `support.py` | Optional `DONATE_URL` lookup and browser opener; no payment code. |
+| `version.py` | `__version__`, `DISPLAY_NAME`, `PROTOCOL_VERSION`. Mirrored by `Ink2TextCore/Version.swift`. |
+
+Only `inknet/model.py` and `inknet/train.py` import torch. The recognition
+modules and bridge do not require torch unless a checkpoint is configured.
+
+## Swift package: `apps/Ink2Text/`
+
+### `Ink2TextCore` — Foundation only, ports to iPad
+
+| File | Responsibility |
+| --- | --- |
+| `Document.swift` | `InkPoint`, `InkStroke`, `InkDocument`; validation limits mirroring `ink2text/recognition/strokes.py`. |
+| `Options.swift` | `InkRecognitionOptions`, mirroring `RecognitionOptions` in `engine.py`. |
+| `Recognition.swift` | Response models: lines, characters, candidates, warnings, health/version payloads. |
+| `BridgeClient.swift` | Authenticated HTTP calls to the loopback bridge. |
+| `BridgeProcess.swift` | Launches/stops the Python bridge, reads the handshake, finds Python/repo/checkpoint (`BridgeLocator`), cleans up on termination. |
+| `Version.swift` | Fallback app version constants, mirroring `ink2text/version.py`. |
+
+### `Ink2TextStudio` — observable state
+
+| File | Responsibility |
+| --- | --- |
+| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, stale-result rejection, connection lifecycle, bridge configuration. |
+
+### `Ink2Text` — SwiftUI + AppKit UI
+
+| File | Responsibility |
+| --- | --- |
+| `App/Ink2TextApp.swift` | App entry point, window, menu commands, lifecycle shutdown. |
+| `App/SupportLink.swift` | Reads optional `INK2TEXT_SUPPORT_URL` for the quiet Support button. |
+| `Canvas/DrawingCanvas.swift` | AppKit `NSViewRepresentable` canvas: drawing, pan, zoom, double-click fit. |
+| `Canvas/CanvasExporter.swift` | Renders strokes to PNG data for saving the canvas. |
+| `Views/StudioView.swift` | Main split layout, toolbar, copy text, save PNG. |
+| `Views/InspectorPanel.swift` | Text panel, character strip/chips, model card, warnings, footer. |
+| `Views/CharacterCrop.swift` | 64x64 crop preview for the selected character. |
+| `Views/SettingsView.swift` | Engine status, connection controls, recognition options, about, support. |
+
+The Swift wire format mirrors the Python JSON contract and must not invent
+fields. Editable text and manual alternatives are not implemented yet.
+
+## Where to change what
+
+| I want to change... | Start here |
+| --- | --- |
+| Supported characters or look-alike priors | `ink2text/recognition/charset.py` |
+| Stroke JSON shape, validation, or limits | `ink2text/recognition/strokes.py` and `apps/Ink2Text/Sources/Ink2TextCore/Document.swift` |
+| Line/character merging or space threshold | `ink2text/recognition/segment.py` (and `RecognitionOptions` if exposed) |
+| Crop framing for the classifier | `ink2text/recognition/render.py`; keep `fit_glyph` in `inknet/train.py` in sync |
+| Candidate ranking, context, locking | `ink2text/recognition/decode.py` |
+| Whole-canvas response shape or warnings | `ink2text/recognition/engine.py` and `Ink2TextCore/Recognition.swift` |
+| Bridge routes, auth, handshake | `ink2text/bridge.py` and `Ink2TextCore/BridgeClient.swift` / `BridgeProcess.swift` |
+| Bridge launch location or environment | `Ink2TextCore/BridgeProcess.swift` (`BridgeLocator`) |
+| Model architecture or ONNX export | `ink2text/inknet/model.py` |
+| Training data, augmentation, metrics, checkpointing | `ink2text/inknet/train.py` |
+| Canvas pan/zoom/drawing | `apps/Ink2Text/Sources/Ink2Text/Canvas/DrawingCanvas.swift` |
+| App layout or model card UI | `apps/Ink2Text/Sources/Ink2Text/Views/` |
+| Debounce, history, connection state | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` |
+| Version display | `ink2text/version.py` **and** `Ink2TextCore/Version.swift` |
+
+## Test map
+
+| Test file | Covers |
+| --- | --- |
+| `tests/test_charset.py` | 95-class contract and predictable-character filter |
+| `tests/test_strokes.py` | Document JSON round trip and validation errors |
+| `tests/test_segment.py` | Characters, spaces, dots/crossbars, line bands |
+| `tests/test_render.py` | 64x64 cluster crops and full-document export |
+| `tests/test_decode.py` | Candidate normalisation, context decoding, lock store |
+| `tests/test_engine.py` | Whole-canvas engine, locking isolation, warnings, JSON shape |
+| `tests/test_bridge.py` | Token auth, health/version, recognize, error responses |
+| `tests/test_support.py` | Optional donation link behaviour |
+| `tests/test_training.py` | IDX parsing, label mapping, glyph framing, checkpoint loading, CLI validation |
+| `apps/Ink2Text/Tests/Ink2TextCoreTests/` | Swift JSON contract, options, bridge locator, live integration |
+| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, stale results, model-view state |
+
+`tests/_helpers.py` holds shared stroke/document fixtures and the fake
+classifier; it is not a test file itself.
+
+## Adding a feature
+
+1. Change the Python contract or pipeline first if the behaviour is
+   recognition-related. Update `docs/SPEC.md` when the wire format changes.
+2. Mirror any new wire field in `Ink2TextCore`; never add client-only JSON keys.
+3. Add tests in the matching `tests/test_<module>.py` or Swift test target.
+4. Update the model card for model/training changes and this file if ownership
+   moves.
+5. Open a pull request; medium and major changes never go directly to `main`.

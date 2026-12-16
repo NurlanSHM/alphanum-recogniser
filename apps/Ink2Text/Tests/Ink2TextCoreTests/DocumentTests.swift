@@ -248,22 +248,22 @@ final class RecognitionDecodingTests: XCTestCase {
 }
 
 final class BridgeIntegrationTests: XCTestCase {
-    func testBridgeServesHealthAndRecognition() async throws {
-        guard ProcessInfo.processInfo.environment["INK2TEXT_INTEGRATION"] == "1" else {
-            throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the Python bridge test.")
-        }
-
-        let configuration = try BridgeLocator.defaultConfiguration()
+    private func launch(
+        checkpoint: URL?
+    ) async throws -> (BridgeProcess, BridgeHandshake) {
+        let base = try BridgeLocator.defaultConfiguration()
+        let configuration = BridgeProcess.Configuration(
+            pythonExecutable: base.pythonExecutable,
+            workingDirectory: base.workingDirectory,
+            checkpoint: checkpoint
+        )
         let process = BridgeProcess(configuration: configuration)
         let handshake = try await process.start()
-        defer { process.stop() }
+        return (process, handshake)
+    }
 
-        let client = LoopbackBridgeClient(handshake: handshake)
-        let health = try await client.health()
-        XCTAssertEqual(health.status, "ok")
-        XCTAssertEqual(health.protocolVersion, Ink2TextVersion.protocolVersion)
-
-        let document = InkCanvasDocument(
+    private func sampleDocument() -> InkCanvasDocument {
+        InkCanvasDocument(
             documentID: "swift-integration",
             strokes: [
                 InkStroke(
@@ -273,9 +273,48 @@ final class BridgeIntegrationTests: XCTestCase {
                 )
             ]
         )
-        let result = try await client.recognize(document, options: .studio)
+    }
+
+    func testBridgeWithoutModelServesHealthAndRecognition() async throws {
+        guard ProcessInfo.processInfo.environment["INK2TEXT_INTEGRATION"] == "1" else {
+            throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the Python bridge test.")
+        }
+
+        let (process, handshake) = try await launch(checkpoint: nil)
+        defer { process.stop() }
+
+        let client = LoopbackBridgeClient(handshake: handshake)
+        let health = try await client.health()
+        XCTAssertEqual(health.status, "ok")
+        XCTAssertEqual(health.protocolVersion, Ink2TextVersion.protocolVersion)
+        XCTAssertFalse(health.modelLoaded)
+
+        let result = try await client.recognize(sampleDocument(), options: .studio)
         XCTAssertEqual(result.protocolVersion, 1)
         XCTAssertEqual(result.lines.count, 1)
         XCTAssertTrue(result.warnings.contains { $0.contains("model is not loaded") })
+    }
+
+    func testBridgeWithCheckpointLoadsModel() async throws {
+        guard ProcessInfo.processInfo.environment["INK2TEXT_INTEGRATION"] == "1" else {
+            throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the Python bridge test.")
+        }
+        let base = try BridgeLocator.defaultConfiguration()
+        guard let checkpoint = base.checkpoint else {
+            throw XCTSkip("No inknet_byclass.pth in the repository; run the trainer first.")
+        }
+
+        let (process, handshake) = try await launch(checkpoint: checkpoint)
+        defer { process.stop() }
+
+        let client = LoopbackBridgeClient(handshake: handshake)
+        let health = try await client.health()
+        XCTAssertEqual(health.status, "ok")
+        XCTAssertTrue(health.modelLoaded)
+
+        let result = try await client.recognize(sampleDocument(), options: .studio)
+        XCTAssertEqual(result.lines.count, 1)
+        XCTAssertEqual(result.lines[0].characters.count, 1)
+        XCTAssertFalse(result.warnings.contains { $0.contains("model is not loaded") })
     }
 }

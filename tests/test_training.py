@@ -7,9 +7,9 @@ import numpy as np
 import torch
 from PIL import Image, ImageDraw
 
-from ink2text import train as trainer
-from ink2text.charset import CLASSES, INDEX, NUM_CLASSES
-from ink2text.model import InkNet, TorchClassifier
+from ink2text.inknet import train as trainer
+from ink2text.inknet.model import InkNet, TorchClassifier
+from ink2text.recognition.charset import CLASSES, INDEX, NUM_CLASSES
 
 
 def _write_images(path: Path, images: np.ndarray) -> None:

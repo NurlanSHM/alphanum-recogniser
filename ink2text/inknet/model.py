@@ -1,7 +1,8 @@
 """InkNet model definition, checkpoint loading, and ONNX export.
 
-This is the only core module that imports torch.  Everything else can run in
-a lightweight process that only serves the JSON bridge.
+Together with ``inknet/train.py`` this is the only part of Ink2Text that
+imports torch. The recognition, bridge, and CLI modules can run without torch
+when the model is not loaded.
 """
 
 from __future__ import annotations
@@ -14,8 +15,8 @@ import torch
 from PIL import Image
 from torch import nn
 
-from .charset import CLASSES, NUM_CLASSES
-from .decode import Candidate
+from ..recognition.charset import CLASSES, NUM_CLASSES
+from ..recognition.decode import Candidate
 
 INPUT_SIZE = 64
 NORM_MEAN = 0.1307

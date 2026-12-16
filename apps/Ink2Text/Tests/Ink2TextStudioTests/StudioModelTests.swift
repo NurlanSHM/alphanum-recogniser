@@ -186,9 +186,19 @@ final class StudioModelTests: XCTestCase {
         model.addStroke(points: stroke())
         try await Task.sleep(for: .milliseconds(1_500))
 
-        XCTAssertEqual(model.text, "?", "without weights the decoder falls back to ?")
-        XCTAssertTrue(model.warnings.contains { $0.contains("model is not loaded") })
+        guard case let .ready(health) = model.connection else {
+            return XCTFail("expected a ready connection, got \(model.connection)")
+        }
+
         XCTAssertEqual(model.characters.count, 1)
+        if health.modelLoaded {
+            XCTAssertFalse(model.text.isEmpty)
+            XCTAssertFalse(model.text.contains("?"))
+            XCTAssertFalse(model.warnings.contains { $0.contains("model is not loaded") })
+        } else {
+            XCTAssertEqual(model.text, "?", "without weights the decoder falls back to ?")
+            XCTAssertTrue(model.warnings.contains { $0.contains("model is not loaded") })
+        }
         model.shutdown()
     }
 

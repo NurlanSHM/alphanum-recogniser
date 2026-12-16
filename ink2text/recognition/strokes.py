@@ -1,7 +1,7 @@
 """Vector stroke documents and JSON validation.
 
-Strokes are kept as points rather than pixels.  That keeps the same input
-usable by the Tkinter canvas, the bridge, and, later, PencilKit on iPad.
+Strokes are kept as points rather than pixels. That keeps the same input
+usable by the SwiftUI/AppKit canvas, the bridge, and, later, PencilKit on iPad.
 """
 
 from __future__ import annotations

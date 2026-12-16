@@ -30,7 +30,7 @@ from torch.utils.data import DataLoader, Dataset
 from torchvision.transforms import InterpolationMode
 from torchvision.transforms import functional as TF
 
-from .charset import CLASSES, INDEX, NUM_CLASSES
+from ..recognition.charset import CLASSES, INDEX, NUM_CLASSES
 from .model import INPUT_SIZE, NORM_MEAN, NORM_STD, InkNet, default_device
 
 EMNIST_MIRROR = "https://huggingface.co/datasets/Heliosoph/EMNIST/resolve/main"
@@ -179,7 +179,7 @@ def load_idx_labels(path: Path) -> np.ndarray:
 def fit_glyph(image: Image.Image, size: int = INPUT_SIZE, padding: int = 2) -> Image.Image:
     """Crop to ink, scale to fit, and centre by mass in a white-on-black square.
 
-    Mirrors the final steps of ``ink2text.render.render_cluster`` so training
+    Mirrors the final steps of ``ink2text.recognition.render.render_cluster`` so training
     crops and live crops have the same framing.
     """
     if size <= 2 * padding:
@@ -544,7 +544,7 @@ def train(args: argparse.Namespace) -> Path:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python -m ink2text.train",
+        prog="python -m ink2text.inknet.train",
         description="Train an InkNet checkpoint on EMNIST ByClass (62 -> 95 classes).",
     )
     parser.add_argument(

@@ -8,9 +8,9 @@ License: MIT for code; model and dataset assets documented separately.
 ## 1. What Ink2Text is
 
 Ink2Text turns handwriting drawn on a large canvas into editable, copyable
-text. It runs locally, has no accounts, and never uploads a drawing. The
-macOS Tkinter build is the reference implementation; a SwiftUI/iPad build is
-the eventual product.
+text. It runs locally, has no accounts, and never uploads a drawing. The Python
+`ink2text` core is the executable specification. The native macOS SwiftUI shell
+lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.14`, `0.15`, `0.16`, with patch
 releases such as `0.14.1` for fixes. The product stays in beta until a signed,
@@ -45,34 +45,38 @@ packaged app exists.
 ## 3. Architecture
 
 ```
+docs/ARCHITECTURE.md   file-by-file ownership and "where to change what" map
 ink2text/
-  charset.py     95 printable ASCII, index maps, confusion sets
-  strokes.py     Point, Stroke, BBox, InkDocument, JSON validation
-  segment.py     stroke geometry -> lines -> characters -> spaces
-  render.py      stroke clusters -> normalised 64x64 crops
-  decode.py      candidate lattice, context scoring, lock store
-  engine.py      whole-canvas recognition contract
-  model.py       InkNet definition, checkpoint loader, ONNX export
-  train.py       EMNIST ByClass training pipeline
-  bridge.py      JSON over stdio and loopback HTTP
-  paths.py       platform-aware data directories
-  support.py     donation link foundation
-  version.py     version and display string
+  recognition/
+    charset.py       95 printable ASCII, index maps, confusion sets
+    strokes.py       Point, Stroke, BBox, InkDocument, JSON validation
+    segment.py       stroke geometry -> lines -> characters -> spaces
+    render.py        stroke clusters -> normalised 64x64 crops
+    decode.py        candidate lattice, context scoring, lock store
+    engine.py        whole-canvas recognition contract
+    data/words.txt   optional context word list
+  inknet/
+    model.py         InkNet definition, checkpoint loader, ONNX export
+    train.py         EMNIST ByClass training pipeline
+  bridge.py          JSON over stdio and loopback HTTP
+  paths.py           platform-aware data directories
+  support.py         donation link foundation
+  version.py         version and display string
 apps/Ink2Text/
   Sources/Ink2TextCore/    JSON models, options, bridge client, process
   Sources/Ink2TextStudio/  observable drawing, history, scheduling state
-  Sources/Ink2Text/        SwiftUI views, AppKit canvas, PNG export
+  Sources/Ink2Text/        App/ entry point, Canvas/ AppKit drawing, Views/
   Tests/                   contract and state tests
 tests/
-  test_ink2text_core.py
+  test_<module>.py         one test file per package module
 ```
 
 Rules:
 
-- `charset`, `strokes`, `segment`, `render`, `decode`, and `engine` do not
-  import Tkinter, torch, or platform-specific modules.
-- `model.py` and `train.py` are the only modules that import torch.
-- The bridge and the future SwiftUI app use the same JSON contract.
+- `recognition/` modules do not import torch or platform UI modules.
+- `inknet/model.py` and `inknet/train.py` are the only modules that import
+  torch.
+- The bridge and the SwiftUI app use the same JSON contract.
 - The model uses only ONNX- and Core ML-friendly operations.
 - `Ink2TextCore` has no UI imports, so it ports to iPad; `Ink2TextStudio`
   holds app state; `Ink2Text` holds SwiftUI and AppKit views.
@@ -172,7 +176,7 @@ Data plan:
 
 EMNIST ByClass is the first supervised source: 62 classes (digits, upper-case,
 lower-case) mapped into the 95 output slots; the remaining 33 slots have no
-labels yet. `python -m ink2text.train` downloads the IDX files, augments with
+labels yet. `python -m ink2text.inknet.train` downloads the IDX files, augments with
 affine jitter and stroke-weight changes, matches the renderer's crop framing,
 and writes the best checkpoint atomically with metadata, charset, and metrics.
 
@@ -236,8 +240,10 @@ build. The Support button is for the macOS build; the iPad build uses an
 - 95-character set, stroke document, segmentation, rendering.
 - JSON bridge over stdio and loopback HTTP.
 - MIT licence cleanup.
-- Tests for charset, segmentation, rendering, decoding, locking, and bridge.
-- Legacy Tkinter app remains the reference UI for this release.
+- Tests for charset, segmentation, rendering, decoding, locking, bridge, and
+  the EMNIST ByClass training pipeline.
+- Legacy Tkinter CharNet Studio app and bundle tooling removed; the SwiftUI
+  shell in `apps/Ink2Text` is the macOS UI foundation for this release.
 
 ### 0.15 — Full ASCII and context
 
