@@ -2,7 +2,7 @@
 # Tkinter is part of the Python standard library on macOS/Homebrew Python.
 torch>=2.15.0
 torchvision>=0.15
-Pillow>=9.1
+Pillow>=13.0.0
 numpy>=2.5.5
 
 # Needed by torch.onnx.export for the "Export ONNX" action and the
