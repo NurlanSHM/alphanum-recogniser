@@ -1,6 +1,6 @@
 # Runtime dependencies for CharNet Studio.
 # Tkinter is part of the Python standard library on macOS/Homebrew Python.
-torch>=2.0
+torch>=2.15.0
 torchvision>=0.15
 Pillow>=9.1
 numpy>=2.5.5
