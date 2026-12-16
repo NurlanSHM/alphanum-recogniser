@@ -3,7 +3,7 @@
 torch>=2.0
 torchvision>=0.15
 Pillow>=9.1
-numpy>=1.21
+numpy>=2.5.5
 
 # Needed by torch.onnx.export for the "Export ONNX" action and the
 # --export-onnx command-line flag.
