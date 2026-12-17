@@ -13,13 +13,14 @@ Swift-side mirror.
   - `segment.py` — lines, character clusters, inferred spaces
   - `render.py` — 64x64 crops and document PNGs
   - `decode.py` — candidate lattice, word/trigram/case context, auto/manual locks
-  - `engine.py` — whole-canvas recognition contract
+  - `personalize.py` — local correction memory, crop features, soft reranking
+  - `engine.py` — whole-canvas recognition contract, correction learning
   - `data/words.txt` — bundled word list (trigrams are derived from it)
 - `inknet/` — model and training (the only torch-importing modules):
   - `model.py` — `InkNet` definition, checkpoint loader, ONNX export
   - `train.py` — EMNIST ByClass loader, augmentation, training/evaluation CLI
 - Top level:
-  - `bridge.py` — loopback HTTP and stdio JSON bridge (recognize, lock, unlock)
+  - `bridge.py` — loopback HTTP and stdio JSON bridge (recognize, lock, unlock, corrections)
   - `paths.py` — platform data/token directories
   - `support.py` — optional donation link
   - `version.py` — version constants
@@ -35,6 +36,9 @@ python -m ink2text.bridge --recognize request.json
 
 # HTTP bridge for the macOS app or any local client
 python -m ink2text.bridge --serve --checkpoint inknet_byclass.pth
+
+# Persist correction memory somewhere other than the app data directory
+python -m ink2text.bridge --serve --corrections ./corrections.json
 
 # One JSON request/response per stdio line
 python -m ink2text.bridge --stdio

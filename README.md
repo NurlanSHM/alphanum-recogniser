@@ -5,7 +5,7 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.17.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.18.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
@@ -29,9 +29,16 @@ eventual product target; Windows follows later.
   least 95% confidence and is stable across frames. Locked characters are
   reported as stale instead of silently rewritten when later evidence differs.
 - **Manual character corrections.** Select a character chip, then click one of
-  the model's top guesses to lock that character as an override. Release the
-  lock to return to automatic decoding; manual overrides are never marked
-  stale.
+  the model's top guesses or enter any printable ASCII glyph to lock that
+  character as an override. Release the lock to return to automatic decoding;
+  manual overrides are never marked stale.
+- **Editable recognised text.** The text panel is directly editable for
+  free-form corrections; an Edited badge marks local edits and Restore returns
+  to live recognition.
+- **Local personalisation.** Manual overrides teach a compact on-device
+  correction memory (`corrections.json` in the app data directory). Similar
+  crops get a soft candidate boost in later drawings; nothing is uploaded and
+  Settings shows the learned sample count with a clear action.
 - **Context disambiguation.** A candidate lattice combines the bundled word
   list and its derived character trigram scores with letter/digit and
   case-consistency priors for look-alikes such as `O/0`, `l/1/I`, `S/5`,
@@ -167,6 +174,7 @@ through a pull request.
 │   │   ├── segment.py          # Lines, characters, and inferred spaces
 │   │   ├── render.py           # 64x64 crops and PNG export
 │   │   ├── decode.py           # Candidate lattice, context, auto/manual locks
+│   │   ├── personalize.py      # Local correction memory and crop reranking
 │   │   ├── engine.py           # Whole-canvas recognition contract
 │   │   └── data/words.txt      # Small bundled context word list
 │   ├── inknet/                 # Model and training (torch-importing modules)
@@ -187,7 +195,7 @@ through a pull request.
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
-│   └── SPEC.md                 # Beta 0.17 product and wire specification
+│   └── SPEC.md                 # Beta 0.18 product and wire specification
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
 ├── CONTRIBUTING.md
@@ -199,9 +207,11 @@ through a pull request.
 
 Ink2Text is local-only by design. Drawings and recognised text are never
 uploaded. The bridge binds only to `127.0.0.1`, requires a bearer token, and
-rejects non-loopback hosts. There are no accounts, analytics, telemetry, or
-network requests during recognition. The only network access in the project is
-an explicit EMNIST dataset download when you run the training command.
+rejects non-loopback hosts. Learned correction prototypes are compact
+downsampled features stored locally in `corrections.json`; they can be cleared
+from Settings. There are no accounts, analytics, telemetry, or network requests
+during recognition. The only network access in the project is an explicit
+EMNIST dataset download when you run the training command.
 
 ## Support
 

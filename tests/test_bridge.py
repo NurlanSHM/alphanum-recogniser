@@ -35,7 +35,7 @@ class BridgeTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join(timeout=2)
 
-    def _request(self, path, *, token="test-token", data=None):
+    def _request(self, path, *, token="test-token", data=None, method=None):
         headers = {}
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -43,7 +43,7 @@ class BridgeTests(unittest.TestCase):
             self.base + path,
             data=data,
             headers=headers,
-            method="POST" if data is not None else "GET",
+            method=method or ("POST" if data is not None else "GET"),
         )
         return urllib.request.urlopen(request, timeout=5)
 
@@ -163,6 +163,56 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 400)
         caught.exception.close()
 
+    def test_corrections_routes_report_and_clear_learning(self):
+        document = make_document(
+            make_stroke("a", 10, 10, 10, 90), document_id="doc-1"
+        ).to_json()
+        body = json.dumps(document).encode("utf-8")
+
+        with self._request("/v1/recognize", data=body) as response:
+            self.assertEqual(json.load(response)["text"], "H")
+
+        lock_body = json.dumps(
+            {"document_id": "doc-1", "character_id": "c:a", "char": "0"}
+        ).encode("utf-8")
+        with self._request("/v1/lock", data=lock_body):
+            pass
+
+        with self._request("/v1/corrections") as response:
+            summary = json.load(response)
+        self.assertEqual(summary["count"], 1)
+        self.assertEqual(summary["characters"], [{"char": "0", "count": 1}])
+
+        with self._request("/v1/corrections", method="DELETE") as response:
+            cleared = json.load(response)
+        self.assertEqual(cleared, {"count": 0, "characters": []})
+
+        with self._request("/v1/corrections") as response:
+            self.assertEqual(json.load(response)["count"], 0)
+
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self._request("/v1/corrections", token=None)
+        self.assertEqual(caught.exception.code, 401)
+        caught.exception.close()
+
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self._request("/v1/corrections", token=None, method="DELETE")
+        self.assertEqual(caught.exception.code, 401)
+        caught.exception.close()
+
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self._request("/v1/missing", method="DELETE")
+        self.assertEqual(caught.exception.code, 404)
+        caught.exception.close()
+
+    def test_build_engine_uses_requested_corrections_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory" / "corrections.json"
+            engine = bridge.build_engine(corrections_path=path)
+
+        self.assertEqual(engine.corrections.path, path)
+        self.assertIsInstance(engine.corrections, bridge.CorrectionMemory)
+
     def test_rejects_bad_document(self):
         body = json.dumps({"canvas": {"width": -1, "height": 10}}).encode("utf-8")
 
@@ -234,6 +284,36 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(responses[1]["text"], "0")
         self.assertEqual(responses[2]["locked"], False)
         self.assertIn("error", responses[3])
+
+    def test_stdio_corrections_and_clear(self):
+        document = make_document(
+            make_stroke("a", 10, 10, 10, 90), document_id="doc-1"
+        ).to_json()
+        requests = [
+            json.dumps(document),
+            json.dumps(
+                {
+                    "command": "lock",
+                    "document_id": "doc-1",
+                    "character_id": "c:a",
+                    "char": "0",
+                }
+            ),
+            json.dumps({"command": "corrections"}),
+            json.dumps({"command": "clear_corrections"}),
+            json.dumps({"command": "corrections"}),
+        ]
+        output = io.StringIO()
+
+        with mock.patch("sys.stdin", io.StringIO("\n".join(requests) + "\n")):
+            with redirect_stdout(output):
+                stdio_serve(self.engine)
+
+        responses = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(responses[0]["text"], "H")
+        self.assertEqual(responses[2]["count"], 1)
+        self.assertEqual(responses[3]["count"], 0)
+        self.assertEqual(responses[4]["count"], 0)
 
     def test_recognize_command_line_reads_json_file(self):
         with tempfile.TemporaryDirectory() as directory:

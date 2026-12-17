@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -17,6 +18,7 @@ from .decode import (
     decode,
     normalize_candidates,
 )
+from .personalize import CorrectionMemory, extract_feature
 from .render import render_cluster
 from .segment import LineCluster, segment
 from .strokes import BBox, InkDocument
@@ -168,21 +170,50 @@ class Engine:
         *,
         context: ContextModel | None = None,
         lock_store: LockStore | None = None,
+        corrections: CorrectionMemory | None = None,
     ) -> None:
         self.classifier = classifier
         self.context = context
         self.locks = lock_store or LockStore()
+        self.corrections = (
+            corrections if corrections is not None else CorrectionMemory()
+        )
+        self._features: OrderedDict[str, dict[str, tuple[float, ...]]] = OrderedDict()
         self._mutex = threading.RLock()
 
     def lock_character(self, document_id: str, character_id: str, char: str) -> None:
-        """Lock one character from an explicit user choice."""
+        """Lock one character from an explicit user choice and learn its crop."""
         with self._mutex:
-            self.locks.force_lock(_lock_key_parts(document_id, character_id), char)
+            key = _lock_key_parts(document_id, character_id)
+            self.locks.force_lock(key, char)
+            feature = self._features.get(document_id, {}).get(character_id)
+            if feature is not None:
+                self.corrections.record(key, feature, char)
 
     def unlock_character(self, document_id: str, character_id: str) -> None:
-        """Return one character to automatic decoding and locking."""
+        """Return one character to automatic decoding and forget its override."""
         with self._mutex:
-            self.locks.release(_lock_key_parts(document_id, character_id))
+            key = _lock_key_parts(document_id, character_id)
+            self.locks.release(key)
+            self.corrections.remove(key)
+
+    def correction_stats(self) -> dict[str, object]:
+        return self.corrections.stats()
+
+    def clear_corrections(self) -> None:
+        """Forget every locally learned correction prototype."""
+        with self._mutex:
+            self.corrections.clear()
+
+    def _remember_features(
+        self,
+        document_id: str,
+        features: dict[str, tuple[float, ...]],
+    ) -> None:
+        self._features[document_id] = features
+        self._features.move_to_end(document_id)
+        while len(self._features) > 8:
+            self._features.popitem(last=False)
 
     def recognize(
         self,
@@ -211,6 +242,14 @@ class Engine:
             )
             clusters = [cluster for line in lines for cluster in line.characters]
             images = [render_cluster(cluster) for cluster in clusters]
+            features = [extract_feature(image) for image in images]
+            self._remember_features(
+                document.document_id,
+                {
+                    cluster.id: feature
+                    for cluster, feature in zip(clusters, features)
+                },
+            )
             raw = self.classifier.predict(images) if images else []
             if len(raw) != len(images):
                 raise RuntimeError(
@@ -226,10 +265,16 @@ class Engine:
             missing = 0
 
             for line in lines:
-                line_candidates = [
-                    normalize_candidates(raw[offset + index], options.top_k)
-                    for index in range(len(line.characters))
-                ]
+                line_candidates: list[list[Candidate]] = []
+                for index in range(len(line.characters)):
+                    position = offset + index
+                    candidates = normalize_candidates(raw[position], options.top_k)
+                    if len(self.corrections):
+                        candidates = self.corrections.rerank(
+                            candidates, features[position], top_k=options.top_k
+                        )
+                        candidates = normalize_candidates(candidates, options.top_k)
+                    line_candidates.append(candidates)
                 offset += len(line.characters)
 
                 locked = {

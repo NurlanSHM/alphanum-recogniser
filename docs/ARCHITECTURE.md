@@ -48,7 +48,7 @@ returns a character to automatic decoding.
 ├── docs/
 │   ├── ARCHITECTURE.md           This file: flow and file ownership
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
-│   └── SPEC.md                   Beta 0.17 product/wire specification
+│   └── SPEC.md                   Beta 0.18 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── paths.py                  Platform data directories
@@ -88,7 +88,8 @@ returns a character to automatic decoding.
 | `segment.py` | Groups strokes into line bands, merges strokes into characters, infers spaces and line breaks. |
 | `render.py` | Draws one cluster or a whole document to a PIL image; creates centred 64x64 crops for the model. |
 | `decode.py` | Candidate normalisation, beam-search decoding, soft word/trigram/case/class context model, automatic and manual locks (`LockStore`). |
-| `engine.py` | Whole-canvas contract: runs segmentation, renders crops, calls the classifier, applies automatic and manual locks, returns positioned `RecognitionResult`. |
+| `personalize.py` | Local correction memory: compact crop features, atomic JSON persistence, cosine matching, soft candidate reranking, clearable stats. |
+| `engine.py` | Whole-canvas contract: runs segmentation, renders crops, calls the classifier, applies correction memory and automatic/manual locks, learns from manual overrides, returns positioned `RecognitionResult`. |
 | `data/words.txt` | Bundled common-word list; `decode.load_context()` derives character trigram scores from it. |
 
 ### `ink2text/inknet/` — model and training
@@ -102,7 +103,7 @@ returns a character to automatic decoding.
 
 | File | Responsibility |
 | --- | --- |
-| `bridge.py` | Loopback HTTP server (`--serve`) and stdio loop (`--stdio`), bearer-token handshake, `/v1/health`, `/v1/version`, `/v1/recognize`, `/v1/lock`, `/v1/unlock`, one-shot `--recognize`. |
+| `bridge.py` | Loopback HTTP server (`--serve`) and stdio loop (`--stdio`), bearer-token handshake, `/v1/health`, `/v1/version`, `/v1/recognize`, `/v1/lock`, `/v1/unlock`, `/v1/corrections` (GET/DELETE), stdio `corrections`/`clear_corrections`, one-shot `--recognize`, correction-memory path configuration. |
 | `paths.py` | OS-appropriate data/settings directories and bridge token files. |
 | `support.py` | Optional `DONATE_URL` lookup and browser opener; no payment code. |
 | `version.py` | `__version__`, `DISPLAY_NAME`, `PROTOCOL_VERSION`. Mirrored by `Ink2TextCore/Models/Version.swift`. |
@@ -118,21 +119,21 @@ modules and bridge do not require torch unless a checkpoint is configured.
 | --- | --- |
 | `Document.swift` | `InkPoint`, `InkStroke`, `InkDocument`; validation limits mirroring `ink2text/recognition/strokes.py`. |
 | `Options.swift` | `InkRecognitionOptions` and segmentation defaults, mirroring `RecognitionOptions` in `engine.py`. |
-| `Recognition.swift` | Response models: lines, characters, candidates, warnings, health/version payloads. |
+| `Recognition.swift` | Response models: lines, characters, candidates, warnings, correction summary, health/version payloads. |
 | `Version.swift` | Fallback app version constants, mirroring `ink2text/version.py`. |
 
 ### `Ink2TextCore/Bridge` — local bridge process
 
 | File | Responsibility |
 | --- | --- |
-| `BridgeClient.swift` | Authenticated HTTP calls to the loopback bridge, including recognize, lock, and unlock. |
+| `BridgeClient.swift` | Authenticated HTTP calls to the loopback bridge, including recognize, lock, unlock, correction summary, and clearing corrections. |
 | `BridgeProcess.swift` | Launches/stops the Python bridge, reads the handshake, finds Python/repo/checkpoint (`BridgeLocator`), cleans up on termination. |
 
 ### `Ink2TextStudio` — observable state
 
 | File | Responsibility |
 | --- | --- |
-| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, stale-result rejection, manual override actions, segmentation option reset, connection lifecycle, bridge configuration. |
+| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, stale-result rejection, text override editing/restore, manual and custom-character override actions, correction summary/clear, segmentation option reset, connection lifecycle, bridge configuration. |
 
 ### `Ink2Text` — SwiftUI + AppKit UI
 
@@ -143,13 +144,13 @@ modules and bridge do not require torch unless a checkpoint is configured.
 | `Canvas/DrawingCanvas.swift` | AppKit `NSViewRepresentable` canvas: drawing, pan, zoom, double-click fit. |
 | `Canvas/CanvasExporter.swift` | Renders strokes to PNG data for saving the canvas. |
 | `Views/StudioView.swift` | Main split layout, toolbar, copy text, save PNG. |
-| `Views/InspectorPanel.swift` | Text panel, character strip/chips, model card with clickable candidate locks and release, warnings, footer. |
+| `Views/InspectorPanel.swift` | Editable text panel with Edited/Restore, character strip/chips, model card with clickable candidate locks, custom-character lock field and release, warnings, footer. |
 | `Views/CharacterCrop.swift` | 64x64 crop preview for the selected character. |
-| `Views/SettingsView.swift` | Engine status, connection controls, recognition and segmentation options with reset, about, support. |
+| `Views/SettingsView.swift` | Engine status, connection controls, recognition and segmentation options with reset, correction-memory count/clear, about, support. |
 
 The Swift wire format mirrors the Python JSON contract and must not invent
-fields. Manual character alternatives use the bridge's lock/unlock payloads;
-free-form editing of recognised text is not implemented yet.
+fields. Manual character alternatives, text edits, and correction-memory
+actions all stay local; corrections are cleared with `DELETE /v1/corrections`.
 
 ## Where to change what
 
@@ -160,6 +161,8 @@ free-form editing of recognised text is not implemented yet.
 | Line/character merging or space threshold | `ink2text/recognition/segment.py` (and `RecognitionOptions` if exposed) |
 | Crop framing for the classifier | `ink2text/recognition/render.py`; keep `fit_glyph` in `inknet/train.py` in sync |
 | Candidate ranking, context, locking, and manual overrides | `ink2text/recognition/decode.py` and `engine.py` |
+| Correction memory features, persistence, and reranking | `ink2text/recognition/personalize.py` and `Engine` wiring |
+| Text editing, custom-character locks, and correction UI | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` and `Views/InspectorPanel.swift` |
 | Whole-canvas response shape or warnings | `ink2text/recognition/engine.py` and `Ink2TextCore/Models/Recognition.swift` |
 | Bridge routes, auth, handshake, override payloads | `ink2text/bridge.py` and `Ink2TextCore/Bridge/BridgeClient.swift` / `BridgeProcess.swift` |
 | Bridge launch location or environment | `Ink2TextCore/Bridge/BridgeProcess.swift` (`BridgeLocator`) |
@@ -179,13 +182,14 @@ free-form editing of recognised text is not implemented yet.
 | `tests/test_segment.py` | Characters, spaces, dots/crossbars, line bands |
 | `tests/test_render.py` | 64x64 cluster crops and full-document export |
 | `tests/test_decode.py` | Candidate normalisation, word/trigram/case context decoding, automatic and manual locks |
-| `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, warnings, JSON shape |
-| `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, error responses, non-loopback bind, stdio mode, one-shot CLI |
+| `tests/test_personalize.py` | Correction features, persistence, validation, and candidate reranking |
+| `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, correction learning, warnings, JSON shape |
+| `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, corrections, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_support.py` | Optional donation link behaviour |
 | `tests/test_training.py` | IDX parsing, label mapping, glyph framing, checkpoint loading, CLI validation |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options and segmentation ratios, response and health decoding |
-| `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock |
-| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, stale results, model-view state, override actions, segmentation options |
+| `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |
+| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, stale results, model-view state, override actions, text edits, correction summary, segmentation options |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake
 classifier; it is not a test file itself.

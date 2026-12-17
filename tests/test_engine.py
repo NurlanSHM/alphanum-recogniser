@@ -10,6 +10,7 @@ from ink2text.recognition.engine import (
     RecognitionOptions,
     UnavailableClassifier,
 )
+from ink2text.recognition.personalize import CorrectionMemory
 
 from _helpers import FakeClassifier, make_document, make_stroke
 
@@ -115,7 +116,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(result.text, "O")
         self.assertNotEqual(result.text, "0")
 
-    def test_manual_override_validates_characters(self):
+    def test_manual_lock_validates_characters(self):
         engine = Engine(FakeClassifier())
         with self.assertRaises(ValueError):
             engine.lock_character("doc", "c:a", " ")
@@ -123,6 +124,57 @@ class EngineTests(unittest.TestCase):
             engine.lock_character("doc", "", "A")
         with self.assertRaises(ValueError):
             engine.unlock_character("doc", "")
+
+    def test_manual_lock_learns_correction_for_later_documents(self):
+        classifier = FakeClassifier(
+            [[("O", 0.99)]],
+            [[("O", 0.55), ("Q", 0.20)]],
+            [[("O", 0.55), ("Q", 0.20)]],
+        )
+        corrections = CorrectionMemory()
+        engine = Engine(classifier, corrections=corrections, lock_store=LockStore(stable_frames=2))
+        first = make_document(make_stroke("a", 10, 10, 10, 90), document_id="doc-1")
+        later = make_document(make_stroke("a", 10, 10, 10, 90), document_id="doc-2")
+        third = make_document(make_stroke("a", 10, 10, 10, 90), document_id="doc-3")
+
+        self.assertEqual(engine.recognize(first).text, "O")
+        engine.lock_character("doc-1", "c:a", "0")
+
+        self.assertEqual(engine.correction_stats()["count"], 1)
+        remembered = engine.recognize(later)
+        self.assertEqual(remembered.text, "0")
+        self.assertGreater(remembered.lines[0].characters[0].confidence, 0.9)
+
+        engine.unlock_character("doc-1", "c:a")
+        self.assertEqual(engine.correction_stats()["count"], 0)
+        self.assertEqual(engine.recognize(third).text, "O")
+
+    def test_lock_without_prior_crop_does_not_learn(self):
+        engine = Engine(FakeClassifier([[("O", 0.99)]]))
+        document = make_document(make_stroke("a", 10, 10, 10, 90), document_id="doc-1")
+
+        engine.lock_character("doc-1", "c:a", "0")
+
+        self.assertEqual(engine.correction_stats()["count"], 0)
+        self.assertEqual(engine.recognize(document).text, "0")
+
+    def test_clear_corrections_forgets_learning_but_keeps_locks(self):
+        classifier = FakeClassifier(
+            [[("O", 0.99)]],
+            [[("O", 0.55), ("Q", 0.20)]],
+            [[("O", 0.55), ("Q", 0.20)]],
+        )
+        engine = Engine(classifier, corrections=CorrectionMemory())
+        document = make_document(make_stroke("a", 10, 10, 10, 90), document_id="doc-1")
+        later = make_document(make_stroke("a", 10, 10, 10, 90), document_id="doc-2")
+        engine.recognize(document)
+        engine.lock_character("doc-1", "c:a", "0")
+        self.assertEqual(engine.correction_stats()["count"], 1)
+
+        engine.clear_corrections()
+        self.assertEqual(engine.correction_stats(), {"count": 0, "characters": []})
+        self.assertEqual(engine.recognize(document).text, "0")
+        self.assertEqual(engine.recognize(later).text, "O")
 
     def test_options_validation(self):
         with self.assertRaises(ValueError):

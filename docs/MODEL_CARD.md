@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.17 baseline)
+# Model Card: InkNet (Beta 0.18 baseline)
 
 ## Model details
 
@@ -37,7 +37,7 @@ confidence.
   letters. Each label is mapped into its matching slot in the 95-character ASCII
   output space.
 - **Unsupervised output slots:** 33 punctuation and symbol slots have no
-  training labels in Beta 0.17, including space. They remain in the fixed
+  training labels in Beta 0.18, including space. They remain in the fixed
   output layer for compatibility with the 95-class contract.
 - **Preprocessing:** each EMNIST glyph is cropped to its ink, scaled to fit
   with 2 px padding, resampled with Lanczos, centred by pixel mass, and
@@ -68,7 +68,7 @@ python -m ink2text.inknet.train --epochs 4 --batch-size 256 --output inknet_bycl
 ## Evaluation
 
 Official metrics are computed on the EMNIST ByClass test split with test
-augmentation disabled. Beta 0.17 reports top-1 and top-5 accuracy across the 62
+augmentation disabled. Beta 0.18 reports top-1 and top-5 accuracy across the 62
 labelled classes and per-class top-1 accuracy in the JSON report.
 
 No checkpoint is distributed in the repository. For reference, a local 4-epoch
@@ -111,7 +111,7 @@ This model is not intended for:
 ## Limitations
 
 - **Partial supervision:** punctuation and symbols (33 of the 95 output slots)
-  are untrained; predictions involving them are unreliable in Beta 0.17.
+  are untrained; predictions involving them are unreliable in Beta 0.18.
 - **Handwriting variability:** accuracy depends on handwriting style, stroke
   thickness, letter spacing, and canvas zoom. Training augmentation covers only
   modest affine and stroke-weight variation.
@@ -125,7 +125,7 @@ This model is not intended for:
   run the training command to create one locally, or train your own and compare
   with the reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
-  0.17, 0.18, and later versions.
+  0.18, 0.19, and later versions.
 
 ## Data licensing and privacy
 
@@ -135,10 +135,11 @@ This model is not intended for:
 - Training downloads the dataset over HTTPS to a local `data/` directory.
 - Recognition runs entirely on the local machine. The bridge binds to
   `127.0.0.1`, uses a per-launch bearer token, and sends no telemetry.
-- No personal drawings are collected or uploaded by the app.
+- No personal drawings are collected or uploaded by the app. Manual overrides
+  store only compact downsampled features in the local correction memory.
 
 ## Maintenance
 
-This card describes the Beta 0.17 InkNet baseline. Update the evaluation
+This card describes the Beta 0.18 InkNet baseline. Update the evaluation
 section with concrete metrics whenever a checkpoint distribution process exists,
 and record licence/provenance details before shipping trained weights.

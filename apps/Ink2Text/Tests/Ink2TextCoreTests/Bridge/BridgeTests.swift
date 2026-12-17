@@ -38,20 +38,26 @@ final class BridgeContractTests: XCTestCase {
     }
 
     func testIPv6HandshakeIsBracketed() {
-        let handshake = BridgeHandshake(host: "::1", port: 9000, token: "t", version: "0.17.0")
+        let handshake = BridgeHandshake(host: "::1", port: 9000, token: "t", version: "0.18.0")
         XCTAssertEqual(handshake.baseURL.absoluteString, "http://[::1]:9000")
     }
 }
 
 final class BridgeIntegrationTests: XCTestCase {
     private func launch(
-        checkpoint: URL?
+        checkpoint: URL?,
+        corrections: URL? = nil
     ) async throws -> (BridgeProcess, BridgeHandshake) {
         let base = try BridgeLocator.defaultConfiguration()
+        var extraArguments: [String] = []
+        if let corrections {
+            extraArguments = ["--corrections", corrections.path]
+        }
         let configuration = BridgeProcess.Configuration(
             pythonExecutable: base.pythonExecutable,
             workingDirectory: base.workingDirectory,
-            checkpoint: checkpoint
+            checkpoint: checkpoint,
+            extraArguments: extraArguments
         )
         let process = BridgeProcess(configuration: configuration)
         let handshake = try await process.start()
@@ -76,7 +82,16 @@ final class BridgeIntegrationTests: XCTestCase {
             throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the Python bridge test.")
         }
 
-        let (process, handshake) = try await launch(checkpoint: nil)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ink2text-bridge-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let correctionsFile = directory.appendingPathComponent("corrections.json")
+
+        let (process, handshake) = try await launch(
+            checkpoint: nil,
+            corrections: correctionsFile
+        )
         defer { process.stop() }
 
         let client = LoopbackBridgeClient(handshake: handshake)
@@ -89,6 +104,8 @@ final class BridgeIntegrationTests: XCTestCase {
         XCTAssertEqual(result.protocolVersion, 1)
         XCTAssertEqual(result.lines.count, 1)
         XCTAssertTrue(result.warnings.contains { $0.contains("model is not loaded") })
+        let initialCorrections = try await client.corrections()
+        XCTAssertEqual(initialCorrections.count, 0)
 
         try await client.lockCharacter(
             documentID: "swift-integration",
@@ -99,6 +116,15 @@ final class BridgeIntegrationTests: XCTestCase {
         XCTAssertEqual(locked.text, "A")
         XCTAssertTrue(locked.lines[0].characters[0].locked)
         XCTAssertFalse(locked.lines[0].characters[0].stale)
+
+        let learned = try await client.corrections()
+        XCTAssertEqual(learned.count, 1)
+        XCTAssertEqual(learned.characters.first?.char, "A")
+
+        try await client.clearCorrections()
+        let cleared = try await client.corrections()
+        XCTAssertEqual(cleared.count, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: correctionsFile.path))
 
         try await client.unlockCharacter(
             documentID: "swift-integration",

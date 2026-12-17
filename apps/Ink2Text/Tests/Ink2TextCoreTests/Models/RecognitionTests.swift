@@ -5,7 +5,7 @@ final class RecognitionDecodingTests: XCTestCase {
     private let response = """
     {
       "protocol": 1,
-      "version": "0.17.0",
+      "version": "0.18.0",
       "text": "Hi",
       "lines": [
         {
@@ -32,7 +32,7 @@ final class RecognitionDecodingTests: XCTestCase {
         let result = try JSONDecoder().decode(InkRecognition.self, from: Data(response.utf8))
 
         XCTAssertEqual(result.protocolVersion, 1)
-        XCTAssertEqual(result.version, "0.17.0")
+        XCTAssertEqual(result.version, "0.18.0")
         XCTAssertEqual(result.text, "Hi")
         XCTAssertEqual(result.latencyMS, 12.4)
         XCTAssertEqual(result.lines.count, 1)
@@ -50,7 +50,7 @@ final class RecognitionDecodingTests: XCTestCase {
     func testDecodesHealthAndHandshake() throws {
         let health = try JSONDecoder().decode(
             BridgeHealth.self,
-            from: Data(#"{"status":"ok","version":"0.17.0","protocol":1,"model":false}"#.utf8)
+            from: Data(#"{"status":"ok","version":"0.18.0","protocol":1,"model":false}"#.utf8)
         )
         XCTAssertEqual(health.status, "ok")
         XCTAssertEqual(health.protocolVersion, 1)
@@ -59,11 +59,29 @@ final class RecognitionDecodingTests: XCTestCase {
         let handshake = try JSONDecoder().decode(
             BridgeHandshake.self,
             from: Data(
-                #"{"host":"127.0.0.1","port":8123,"token":"abc","token_file":"/tmp/token","version":"0.17.0"}"#.utf8
+                #"{"host":"127.0.0.1","port":8123,"token":"abc","token_file":"/tmp/token","version":"0.18.0"}"#.utf8
             )
         )
         XCTAssertEqual(handshake.port, 8123)
         XCTAssertEqual(handshake.tokenFile, "/tmp/token")
         XCTAssertEqual(handshake.baseURL.absoluteString, "http://127.0.0.1:8123")
+    }
+
+    func testDecodesCorrectionSummary() throws {
+        let summary = try JSONDecoder().decode(
+            CorrectionSummary.self,
+            from: Data(
+                #"{"count":2,"characters":[{"char":"0","count":2},{"char":"O","count":1}]}"#.utf8
+            )
+        )
+        XCTAssertEqual(summary.count, 2)
+        XCTAssertEqual(
+            summary.characters,
+            [
+                CorrectionCount(char: "0", count: 2),
+                CorrectionCount(char: "O", count: 1),
+            ]
+        )
+        XCTAssertEqual(summary.characters.first?.id, "0")
     }
 }

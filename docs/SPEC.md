@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.17 specification
+# Ink2Text — Beta 0.18 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.17**
+Version display: **Ink2Text - Beta 0.18**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -12,8 +12,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 `ink2text` core is the executable specification. The native macOS SwiftUI shell
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
-The beta line is deliberately versioned as `0.17`, `0.18`, `0.19`, with patch
-releases such as `0.17.1` for fixes. The product stays in beta until a signed,
+The beta line is deliberately versioned as `0.18`, `0.19`, `0.20`, with patch
+releases such as `0.18.1` for fixes. The product stays in beta until a signed,
 packaged app exists.
 
 ## 2. Locked decisions
@@ -31,6 +31,10 @@ packaged app exists.
   stable across frames, it is locked and no longer changes. A locked character
   that later conflicts with the model is flagged, not silently rewritten.
   Manual character choices override the model and are never marked stale.
+- **Correction memory:** manual overrides record compact downsampled crop
+  features locally (`corrections.json`) and softly boost matching candidates in
+  later frames and drawings. Releasing a lock or clearing corrections forgets
+  the learned prototype; features stay on the device.
 - **Context:** look-alike characters (`O/0`, `l/1/I`, `S/5`, `Z/2`, `B/8`,
   `G/6`, `q/9`, punctuation) are disambiguated with a candidate lattice,
   a word list with derived character trigram scores, and digit/letter and
@@ -41,7 +45,7 @@ packaged app exists.
 - **Support:** one small button beside Settings, no prompts, no nagging.
   One-time and monthly options are added once a donation account exists.
 - **Platforms:** macOS foundation now; Windows later; iPad is the eventual
-  target. No `.app` or `.exe` is produced in 0.17.
+  target. No `.app` or `.exe` is produced in 0.18.
 - **Versioning:** feature pull request → minor bump; bug fix → patch bump.
 
 ## 3. Architecture
@@ -55,6 +59,7 @@ ink2text/
     segment.py       stroke geometry -> lines -> characters -> spaces
     render.py        stroke clusters -> normalised 64x64 crops
     decode.py        candidate lattice, context scoring, lock store
+    personalize.py   local correction memory and soft candidate reranking
     engine.py        whole-canvas recognition contract
     data/words.txt   optional context word list
   inknet/
@@ -110,7 +115,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.17.0",
+  "version": "0.18.0",
   "text": "Hi",
   "lines": [
     {
@@ -140,9 +145,13 @@ Transport:
   "character_id", "char", "locked": true}`.
 - `POST /v1/unlock` with `{"document_id", "character_id"}` drops the lock and
   returns `{"document_id", "character_id", "locked": false}`.
+- `GET /v1/corrections` returns `{"count", "characters": [{"char", "count"}]}`
+  for the local correction memory; `DELETE /v1/corrections` clears it.
 - Random port, bearer token, token written to the app data directory.
 - A stdio mode reads and writes one JSON object per line; the `lock` and
-  `unlock` commands mirror the HTTP override payloads.
+  `unlock` commands mirror the HTTP override payloads, and `corrections` /
+  `clear_corrections` mirror the correction routes.
+- `--corrections PATH` overrides the default app-data `corrections.json`.
 - Request size limit and input validation are enforced before recognition.
 
 `document_id` is optional. Reuse it while one drawing is being edited so
@@ -158,11 +167,13 @@ applies to the drawing where it was made and lasts until it is released.
 4. Inflate gaps into spaces when the gap exceeds the line-height ratio.
 5. Render each cluster to a centred 64×64 grayscale crop.
 6. Classify all crops, returning top-k candidates per character.
-7. Decode each line with beam search over candidates, word/trigram context,
+7. Apply the local correction memory to softly re-rank candidates, then decode
+   each line with beam search over candidates, word/trigram context,
    digit/letter and case priors, and locks.
 8. Observe confidence; lock stable characters at or above the threshold.
-   Manual overrides take precedence and are never marked stale.
-9. Assemble text with spaces and newlines.
+   Manual overrides take precedence, are never marked stale, and record a
+   compact crop feature when the crop is known.
+9. Assemble text; local free-form text edits overlay the result in the app.
 
 Isolated characters remain ambiguous by nature. The UI shows alternatives
 instead of pretending certainty.
@@ -182,7 +193,7 @@ Data plan:
 - Public handwritten-symbol datasets where the licence allows.
 - Synthetic rendering of all 95 glyphs from multiple fonts, with affine
   jitter, elastic distortion, stroke-width variation, blur, and noise.
-- Local corrections stay on the device. No sample upload in 0.17.
+- Local corrections stay on the device. No sample upload in 0.18.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass is the first supervised source: 62 classes (digits, upper-case,
@@ -203,13 +214,17 @@ Simple mode:
 
 - Large pannable canvas, adjustable black brush, undo/redo, clear.
 - Save canvas as PNG; copy text; clear text.
-- Live text panel; character chips show confidence and lock state.
+- Live text panel is directly editable: typing stores a local free-form edit,
+  marks it as Edited, and Restore returns to live recognition.
+- Character chips show confidence and lock state.
 - Clicking a chip offers its top alternatives; choosing one locks that
-  character as a manual override, and the model card can release the lock.
+  character as a manual override, and a custom-character field accepts any
+  printable non-space ASCII glyph. The model card can release the lock.
 - A compact model card shows the top three guesses, confidence bars, the
   64×64 crop, and a confident/unsure/blank status.
-- Settings exposes space, character-gap, and line-gap thresholds with reset;
-  changing a recognition option triggers a fresh pass.
+- Settings exposes space, character-gap, and line-gap thresholds with reset,
+  plus learned correction sample counts and a clear action; changing a
+  recognition option triggers a fresh pass.
 - Support button beside Settings.
 
 Advanced mode:
@@ -223,8 +238,10 @@ custom controls, high-DPI scaling, and platform keyboard shortcuts.
 ## 8. Privacy
 
 Local-only. Settings, corrections, and the bridge token live in the platform
-data directory. The only network action is opening the Support link in the
-system browser.
+data directory. Correction prototypes store only compact downsampled features
+in `corrections.json`, can be cleared from Settings or `DELETE /v1/corrections`,
+and are never uploaded. The only network action is opening the Support link in
+the system browser.
 
 ## 9. Packaging path
 
@@ -240,7 +257,7 @@ system browser.
 The SwiftUI shell now lives in `apps/Ink2Text` as an unshipped development
 target. It launches the bridge itself, draws on an AppKit canvas, and shows
 text, character confidence, and a model-view crop. It does not change the
-protocol, and no `.app` is produced in 0.17.
+protocol, and no `.app` is produced in 0.18.
 
 App Store note: external donation links are not allowed in the iPad App Store
 build. The Support button is for the macOS build; the iPad build uses an
@@ -278,17 +295,23 @@ build. The Support button is for the macOS build; the iPad build uses an
 - Settings exposes space, character-gap, and line-gap thresholds with reset.
 - Recognition option changes trigger a fresh pass.
 
-### 0.18 — Full ASCII and tuning
+### 0.18 — Editable text and correction memory
+
+- Editable recognised text with local edit badge and restore to live output.
+- Free-form single-character lock field in the model card.
+- Local correction memory: manual overrides record compact crop features;
+  similar crops receive a soft candidate boost in later frames/drawings.
+- Correction routes/stdio commands and Settings summary with clear action.
+
+### 0.19 — Full ASCII and tuning
 
 - 95-class model trained on mixed data.
 - Symbol classes and per-class metrics.
 - Multi-line and space thresholds tuned on real drawings.
 
-### 0.19 — Product polish
+### 0.20 — Product polish
 
 - Ink2Text canvas and text UI; rename the entry point.
-- Editable recognised text and free-form corrections.
-- Local personalisation from corrections.
 - Performance work: debounce, incremental recognition, batch inference.
 - Core ML export and a Swift bridge smoke test.
 - Accessibility pass, screenshots, and documentation.

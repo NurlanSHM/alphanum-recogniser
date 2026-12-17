@@ -6,7 +6,10 @@ private actor StubEngine: InkRecognitionEngine {
     private(set) var calls = 0
     private(set) var lockCalls = 0
     private(set) var unlockCalls = 0
+    private(set) var correctionCalls = 0
+    private(set) var clearCorrectionCalls = 0
     private(set) var locks: [String: String] = [:]
+    private(set) var learnedCorrections: [String: String] = [:]
     private(set) var lastOptions: InkRecognitionOptions?
     var result: InkRecognition
     var delay: Duration
@@ -17,11 +20,11 @@ private actor StubEngine: InkRecognitionEngine {
     }
 
     func health() async throws -> BridgeHealth {
-        BridgeHealth(status: "ok", version: "0.17.0", protocolVersion: 1, modelLoaded: true)
+        BridgeHealth(status: "ok", version: "0.18.0", protocolVersion: 1, modelLoaded: true)
     }
 
     func version() async throws -> BridgeVersionInfo {
-        BridgeVersionInfo(display: "Ink2Text - Beta 0.17", version: "0.17.0", protocolVersion: 1)
+        BridgeVersionInfo(display: "Ink2Text - Beta 0.18", version: "0.18.0", protocolVersion: 1)
     }
 
     func lockCharacter(
@@ -31,11 +34,33 @@ private actor StubEngine: InkRecognitionEngine {
     ) async throws {
         lockCalls += 1
         locks[characterID] = char
+        learnedCorrections[characterID] = char
     }
 
     func unlockCharacter(documentID: String, characterID: String) async throws {
         unlockCalls += 1
         locks.removeValue(forKey: characterID)
+        learnedCorrections.removeValue(forKey: characterID)
+    }
+
+    func corrections() async throws -> CorrectionSummary {
+        correctionCalls += 1
+        var counts: [String: Int] = [:]
+        for char in learnedCorrections.values {
+            counts[char, default: 0] += 1
+        }
+        let characters = counts
+            .map { CorrectionCount(char: $0.key, count: $0.value) }
+            .sorted {
+                if $0.count != $1.count { return $0.count > $1.count }
+                return $0.char < $1.char
+            }
+        return CorrectionSummary(count: learnedCorrections.count, characters: characters)
+    }
+
+    func clearCorrections() async throws {
+        clearCorrectionCalls += 1
+        learnedCorrections.removeAll()
     }
 
     func recognize(
@@ -291,6 +316,115 @@ final class StudioModelTests: XCTestCase {
         XCTAssertNil(model.lastError)
     }
 
+    func testTextEditOverridesRecognisedTextUntilRestored() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.text, "A")
+        XCTAssertFalse(model.isTextEdited)
+
+        model.setTextOverride("Hello, world!")
+        XCTAssertEqual(model.text, "Hello, world!")
+        XCTAssertTrue(model.isTextEdited)
+
+        model.scheduleRecognition(immediately: true)
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.text, "Hello, world!")
+
+        model.restoreRecognisedText()
+        XCTAssertEqual(model.text, "A")
+        XCTAssertFalse(model.isTextEdited)
+    }
+
+    func testDocumentResetsDropTextEdit() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+
+        model.setTextOverride("draft")
+        model.clearText()
+        XCTAssertFalse(model.isTextEdited)
+        XCTAssertEqual(model.text, "")
+
+        model.addStroke(points: stroke(40))
+        try await Task.sleep(for: .milliseconds(180))
+        model.setTextOverride("draft")
+        model.clearCanvas()
+        XCTAssertFalse(model.isTextEdited)
+        XCTAssertEqual(model.text, "")
+
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+        model.setTextOverride("draft")
+        model.newDocument()
+        XCTAssertFalse(model.isTextEdited)
+        XCTAssertEqual(model.text, "")
+    }
+
+    func testChooseCustomCharacterLocksSelected() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+
+        await model.chooseCharacter("0")
+        try await Task.sleep(for: .milliseconds(180))
+
+        let lockCalls = await engine.lockCalls
+        XCTAssertEqual(lockCalls, 1)
+        XCTAssertEqual(model.text, "0")
+        XCTAssertEqual(model.selectedCharacter?.char, "0")
+        XCTAssertTrue(model.selectedCharacter?.locked == true)
+        XCTAssertFalse(model.selectedCharacter?.stale == true)
+    }
+
+    func testChooseCharacterRejectsInvalidInput() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+
+        for input in ["", " ", "AB", "é", "\t"] {
+            await model.chooseCharacter(input)
+            XCTAssertNotNil(model.lastError, "expected rejection for \(input.debugDescription)")
+        }
+        let lockCalls = await engine.lockCalls
+        XCTAssertEqual(lockCalls, 0)
+        XCTAssertEqual(model.text, "A")
+    }
+
+    func testCorrectionSummaryRefreshesAndClears() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.learnedCorrectionCount, 0)
+
+        await model.chooseAlternative(InkCandidate(char: "4", confidence: 0.01))
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.learnedCorrectionCount, 1)
+        XCTAssertEqual(model.correctionSummary?.characters.first?.char, "4")
+        let refreshCalls = await engine.correctionCalls
+        XCTAssertGreaterThanOrEqual(refreshCalls, 1)
+
+        await model.clearLearnedCorrections()
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.learnedCorrectionCount, 0)
+        XCTAssertFalse(model.hasLearnedCorrections)
+        let clearCalls = await engine.clearCorrectionCalls
+        XCTAssertEqual(clearCalls, 1)
+        XCTAssertNil(model.lastError)
+        XCTAssertEqual(model.text, "4")
+    }
+
     func testRecognizesThroughTheRealBridgeWhenEnabled() async throws {
         guard ProcessInfo.processInfo.environment["INK2TEXT_INTEGRATION"] == "1" else {
             throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the Python bridge test.")
@@ -334,7 +468,7 @@ final class StudioModelTests: XCTestCase {
             return XCTFail("expected a ready connection, got \(model.connection)")
         }
         XCTAssertEqual(health.status, "ok")
-        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.17")
+        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.18")
 
         model.disconnect()
         XCTAssertEqual(model.connection, .offline)

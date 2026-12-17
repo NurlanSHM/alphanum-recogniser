@@ -5,7 +5,7 @@ AppKit for the drawing surface, and the Python core behind the existing JSON
 bridge.
 
 It is a development shell, not a packaged release. There is no `.app`, no Core
-ML model, and no App Store build yet. Beta 0.17 ships the Python core and this
+ML model, and no App Store build yet. Beta 0.18 ships the Python core and this
 SwiftUI macOS foundation.
 
 ## What works
@@ -16,17 +16,22 @@ SwiftUI macOS foundation.
 - Debounced whole-canvas recognition against the live Python bridge, launched
   and stopped by the app. If `inknet_byclass.pth` exists in the repository the
   bridge loads it automatically.
-- Live text panel, copy to clipboard, save canvas as PNG, undo/redo, new
-  drawing.
+- Live text panel with direct free-form editing: typing stores a local edit,
+  an Edited badge tracks it, and Restore returns to live recognition.
 - Character strip with confidence, lock and stale markers.
 - A model view card showing a 64×64 crop of the selected character, its top
-  three guesses with confidence bars, and a confident/unsure/no-signal status.
-- Clicking a guess locks the selected character as a manual override through
-  the bridge. Manual overrides persist for the drawing and can be released from
-  the model card to return to automatic decoding.
-- Settings for the engine, debounce, candidate count, context, segmentation
-  thresholds with reset, brush, and the quiet support link. Recognition option
-  changes trigger a fresh pass.
+  three guesses with confidence bars, a free-form single-character lock field,
+  and a confident/unsure/no-signal status.
+- Clicking a guess or entering any printable non-space ASCII glyph locks the
+  selected character as a manual override through the bridge. Manual overrides
+  persist for the drawing and can be released from the model card to return to
+  automatic decoding.
+- Manual overrides teach a local correction memory. Similar character crops get
+  a soft candidate boost on later drawings; Settings shows learned sample counts
+  and offers a Clear Learned Corrections action.
+- Settings for the engine, debounce, candidate count, context, corrections,
+  segmentation thresholds with reset, brush, and the quiet support link.
+  Recognition option changes trigger a fresh pass.
 - Clean shutdown of the bridge on quit and on `SIGTERM`/`SIGINT`/`SIGHUP`.
 
 ## What is deliberately missing
@@ -35,9 +40,9 @@ SwiftUI macOS foundation.
   locally with `python -m ink2text.inknet.train` from the repository root and the
   app will pick up `inknet_byclass.pth`; punctuation and symbols are not
   supervised yet.
-- Free-form editing of recognised text. The text panel is copyable and
-  individual characters can be corrected with manual locks, but the text is not
-  an editable document yet.
+- Character-level replacement of ranges inside the text editor. Text edits are
+  currently a whole-text local override; per-character overrides use manual
+  locks and the correction memory.
 - Core ML. The `InkRecognitionEngine` protocol is the seam where a native
   classifier will plug in.
 - App packaging, signing, notarisation, and an app icon.
@@ -119,10 +124,11 @@ Rules worth keeping:
 ## Tests
 
 `Tests/Ink2TextCoreTests` pins the JSON shapes against the spec example,
-validation limits, option ranges, handshake decoding, and (opt-in) a real
-bridge round trip including lock/unlock overrides. `Tests/Ink2TextStudioTests`
-covers undo/redo, debounce coalescing, stale-result rejection after
-`New Drawing`, brush clamping, model-view status, manual lock actions, and
+validation limits, option ranges, handshake and correction decoding, and (opt-in)
+a real bridge round trip including lock/unlock overrides and correction memory.
+`Tests/Ink2TextStudioTests` covers undo/redo, debounce coalescing,
+stale-result rejection after `New Drawing`, brush clamping, model-view status,
+text editing/restore, custom character locks, correction summary actions, and
 segmentation option handoff/reset.
 
 ```bash
@@ -135,8 +141,6 @@ make test-all
    metrics are in [`MODEL_CARD.md`](../../docs/MODEL_CARD.md), and you can train
    locally meanwhile with `python -m ink2text.inknet.train`.
 2. Add the 95-class symbol data and tune context decoding.
-3. Expose segmentation thresholds for tuning on real drawings and add
-   free-form text editing.
-4. Move segmentation and inference to Core ML for the iPad build; the JSON
+3. Move segmentation and inference to Core ML for the iPad build; the JSON
    contract stays as the reference.
-5. Package, sign, and notarise the macOS app after the 0.16 UI polish.
+4. Package, sign, and notarise the macOS app after the 0.20 UI polish.
