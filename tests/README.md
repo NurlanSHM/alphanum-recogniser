@@ -13,7 +13,7 @@ checkpoint. Test files are grouped by the module they cover:
 - `test_strokes.py` — stroke document JSON and validation
 - `test_segment.py` — character clustering, spaces, and line bands
 - `test_render.py` — 64x64 crops and document export
-- `test_decode.py` — candidates, context, automatic and manual locks
+- `test_decode.py` — candidates, word/trigram/case context, auto/manual locks
 - `test_engine.py` — whole-canvas recognition and automatic/manual locking
 - `test_bridge.py` — loopback HTTP auth/routes, lock/unlock, stdio, one-shot CLI
 - `test_support.py` — optional donation link

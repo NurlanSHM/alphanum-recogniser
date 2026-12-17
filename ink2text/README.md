@@ -12,9 +12,9 @@ Swift-side mirror.
   - `strokes.py` — vector strokes and JSON validation
   - `segment.py` — lines, character clusters, inferred spaces
   - `render.py` — 64x64 crops and document PNGs
-  - `decode.py` — candidate lattice, context, automatic/manual locks
+  - `decode.py` — candidate lattice, word/trigram/case context, auto/manual locks
   - `engine.py` — whole-canvas recognition contract
-  - `data/words.txt` — optional context word list
+  - `data/words.txt` — bundled word list (trigrams are derived from it)
 - `inknet/` — model and training (the only torch-importing modules):
   - `model.py` — `InkNet` definition, checkpoint loader, ONNX export
   - `train.py` — EMNIST ByClass loader, augmentation, training/evaluation CLI
