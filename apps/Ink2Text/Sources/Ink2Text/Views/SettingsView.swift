@@ -16,6 +16,7 @@ struct SettingsView: View {
                         Circle()
                             .fill(statusColor)
                             .frame(width: 8, height: 8)
+                            .accessibilityHidden(true)
                         Text(studio.connection.summary)
                     }
                 }
@@ -75,6 +76,8 @@ struct SettingsView: View {
                     in: 100...1500,
                     step: 50
                 )
+                .accessibilityLabel("Recognition debounce")
+                .accessibilityValue("\(studio.debounceMilliseconds) milliseconds")
 
                 Stepper(
                     "Candidates: \(studio.options.topK ?? 5)",
@@ -168,6 +171,8 @@ struct SettingsView: View {
             Section("Canvas") {
                 LabeledContent("Brush", value: "\(Int(studio.clampedBrushWidth)) pt")
                 Slider(value: $studio.brushWidth, in: 1...30)
+                    .accessibilityLabel("Brush size")
+                    .accessibilityValue("\(Int(studio.clampedBrushWidth)) points")
                 Text("Scroll or option-drag to pan, pinch or mouse-wheel to zoom, double-click to fit the page.")
                     .font(.caption)
                     .foregroundStyle(.secondary)

@@ -161,10 +161,26 @@ private struct CharacterChip: View {
         }
         .buttonStyle(.plain)
         .help(helpText)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var display: String {
         character.char == " " ? "␣" : character.char
+    }
+
+    private var spokenCharacter: String {
+        character.char == " " ? "space" : "'\(character.char)'"
+    }
+
+    private var accessibilityLabel: String {
+        var parts = [
+            "Character \(spokenCharacter)",
+            "\(Int((character.confidence * 100).rounded()))% confidence",
+        ]
+        if character.locked { parts.append("locked") }
+        if character.stale { parts.append("model disagrees") }
+        return parts.joined(separator: ", ")
     }
 
     private var backgroundColor: Color {
@@ -212,6 +228,9 @@ private struct ModelCard: View {
                             RoundedRectangle(cornerRadius: 8)
                                 .strokeBorder(Color(nsColor: .separatorColor))
                         }
+                        .accessibilityLabel(
+                            "Model input crop for '\(view.character.char)'"
+                        )
 
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(view.character.candidates.prefix(3)) { candidate in
@@ -365,6 +384,7 @@ private struct CandidateRow: View {
         .opacity(isEnabled ? 1 : 0.75)
         .help(helpText)
         .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
     private var display: String {
@@ -386,7 +406,10 @@ private struct CandidateRow: View {
     }
 
     private var accessibilityText: String {
-        "Lock as \(display), \(percent)% confidence"
+        if isChosen {
+            return "Selected \(display), \(percent)% confidence; lock as \(display)"
+        }
+        return "Lock as \(display), \(percent)% confidence"
     }
 }
 
@@ -439,6 +462,7 @@ private struct FooterBar: View {
             Circle()
                 .fill(statusColor)
                 .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
             Text(studio.connection.summary)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -449,6 +473,7 @@ private struct FooterBar: View {
                 ProgressView()
                     .controlSize(.small)
                     .scaleEffect(0.7)
+                    .accessibilityHidden(true)
                 Text(studio.phase == .waiting ? "Waiting" : "Reading")
                     .font(.caption)
                     .foregroundStyle(.secondary)

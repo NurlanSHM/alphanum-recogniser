@@ -39,8 +39,12 @@ class FakeClassifier:
     def __init__(self, *rounds: list[list[tuple[str, float]]]) -> None:
         self.rounds = [list(round) for round in rounds]
         self.index = 0
+        self.calls = 0
+        self.image_counts: list[int] = []
 
     def predict(self, images: list[Image.Image]) -> list[list[tuple[str, float]]]:
+        self.calls += 1
+        self.image_counts.append(len(images))
         if not self.rounds:
             return [[] for _ in images]
         round_index = min(self.index, len(self.rounds) - 1)

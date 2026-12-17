@@ -1,7 +1,7 @@
 PYTHON ?= python3
 RUFF ?= ruff
 
-.PHONY: test lint check train bridge app-test app-run app-build
+.PHONY: test lint check train bridge export export-coreml app-test app-smoke app-run app-build
 
 test:
 	$(PYTHON) -m unittest discover -s tests -v
@@ -17,8 +17,17 @@ train:
 bridge:
 	$(PYTHON) -m ink2text.bridge --serve --checkpoint inknet_byclass.pth
 
+export:
+	$(PYTHON) -m ink2text.inknet.model --checkpoint inknet_byclass.pth --onnx inknet_byclass.onnx
+
+export-coreml:
+	$(PYTHON) -m ink2text.inknet.model --checkpoint inknet_byclass.pth --coreml inknet_byclass.mlpackage
+
 app-test:
 	$(MAKE) -C apps/Ink2Text test
+
+app-smoke:
+	$(MAKE) -C apps/Ink2Text smoke
 
 app-build:
 	$(MAKE) -C apps/Ink2Text build

@@ -7,6 +7,10 @@ when the model is not loaded.
 
 from __future__ import annotations
 
+import argparse
+import os
+import shutil
+import tempfile
 import warnings
 from pathlib import Path
 
@@ -85,6 +89,7 @@ class TorchClassifier:
     """Load an InkNet checkpoint and expose the classifier protocol."""
 
     available = True
+    cache_predictions = True
 
     def __init__(
         self,
@@ -272,3 +277,159 @@ def export_onnx(
             torch.onnx.export(wrapper, dummy, target, **kwargs)
 
     return Path(target)
+
+
+def export_coreml(
+    model: nn.Module,
+    path: str | Path,
+    *,
+    minimum_deployment_target: str = "iOS17",
+    compute_precision: str = "float32",
+    input_size: int = INPUT_SIZE,
+) -> Path:
+    """Export an InkNet to a Core ML ``.mlpackage`` bundle.
+
+    The package takes a single 1x64x64 grayscale crop in ``[0, 1]`` named
+    ``image_0_1`` and returns 95 probabilities named ``probabilities``.
+    Normalisation and softmax are part of the graph, matching the ONNX
+    contract. Core ML accepts a fixed batch shape here; callers batch by
+    calling ``prediction`` per crop.
+    """
+    if input_size != INPUT_SIZE:
+        raise ValueError(f"InkNet expects a {INPUT_SIZE}x{INPUT_SIZE} input")
+    target_path = Path(path).expanduser()
+    if target_path.suffix != ".mlpackage":
+        raise ValueError("Core ML export path must end in .mlpackage")
+
+    try:
+        import coremltools as ct
+    except ImportError as error:
+        raise RuntimeError(
+            "Core ML export requires the optional coremltools package. "
+            "Install requirements-coreml.txt with Python 3.12 on macOS."
+        ) from error
+
+    deployment = getattr(ct.target, minimum_deployment_target, None)
+    if deployment is None:
+        raise ValueError(
+            f"unknown Core ML deployment target {minimum_deployment_target!r}; "
+            "use a ct.target name such as iOS17"
+        )
+    precision = getattr(ct.precision, compute_precision.upper(), None)
+    if precision is None:
+        raise ValueError("compute_precision must be 'float32' or 'float16'")
+
+    wrapper = _ProbabilityWrapper(model).cpu().eval()
+    dummy = torch.zeros(1, 1, INPUT_SIZE, INPUT_SIZE)
+    try:
+        with torch.inference_mode():
+            program = torch.export.export(wrapper, (dummy,))
+        if hasattr(program, "run_decompositions"):
+            program = program.run_decompositions({})
+        mlmodel = ct.convert(
+            program,
+            convert_to="mlprogram",
+            minimum_deployment_target=deployment,
+            inputs=[
+                ct.TensorType(
+                    name="image_0_1",
+                    shape=(1, 1, INPUT_SIZE, INPUT_SIZE),
+                )
+            ],
+            outputs=[ct.TensorType(name="probabilities")],
+            compute_precision=precision,
+        )
+    except Exception as error:  # noqa: BLE001 - optional backend has many error types
+        raise RuntimeError(f"Core ML export failed: {error}") from error
+
+    mlmodel.short_description = (
+        "InkNet handwritten printable-ASCII character classifier "
+        "(64x64 grayscale crop, 95 probabilities)."
+    )
+    mlmodel.input_description["image_0_1"] = (
+        "64x64 grayscale glyph crop, raw pixel values in [0, 1]"
+    )
+    mlmodel.output_description["probabilities"] = (
+        "Softmax probabilities for the 95 printable ASCII classes"
+    )
+
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = Path(
+        tempfile.mkdtemp(
+            prefix=target_path.name + ".",
+            suffix=".tmp",
+            dir=target_path.parent,
+        )
+    )
+    try:
+        bundle = temporary / "model.mlpackage"
+        mlmodel.save(str(bundle))
+        if target_path.exists():
+            if target_path.is_dir():
+                shutil.rmtree(target_path)
+            else:
+                target_path.unlink()
+        os.replace(bundle, target_path)
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
+    return target_path
+
+
+def build_export_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m ink2text.inknet.model",
+        description="Export a trained InkNet checkpoint to ONNX and/or Core ML.",
+    )
+    parser.add_argument("--checkpoint", required=True, help="InkNet checkpoint path")
+    parser.add_argument("--onnx", metavar="PATH", help="write an ONNX model here")
+    parser.add_argument(
+        "--coreml",
+        metavar="PATH.mlpackage",
+        help="write a Core ML mlprogram package here",
+    )
+    parser.add_argument(
+        "--minimum-deployment-target",
+        default="iOS17",
+        help="Core ML target name such as iOS17 (default: iOS17)",
+    )
+    parser.add_argument(
+        "--compute-precision",
+        choices=("float32", "float16"),
+        default="float32",
+        help="Core ML compute precision (default: float32)",
+    )
+    parser.add_argument(
+        "--allow-legacy",
+        action="store_true",
+        help="opt in to loading a trusted legacy pickle checkpoint",
+    )
+    return parser
+
+
+def export_main(argv: list[str] | None = None) -> int:
+    parser = build_export_parser()
+    args = parser.parse_args(argv)
+    if not args.onnx and not args.coreml:
+        parser.error("specify --onnx and/or --coreml")
+
+    classifier = TorchClassifier(
+        args.checkpoint,
+        device="cpu",
+        allow_legacy=args.allow_legacy,
+    )
+    if args.onnx:
+        written = export_onnx(classifier.model, args.onnx)
+        print(f"Wrote ONNX model to {written}")
+    if args.coreml:
+        written = export_coreml(
+            classifier.model,
+            args.coreml,
+            minimum_deployment_target=args.minimum_deployment_target,
+            compute_precision=args.compute_precision,
+        )
+        print(f"Wrote Core ML model to {written}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(export_main())

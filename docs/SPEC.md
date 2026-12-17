@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.20 specification
+# Ink2Text — Beta 0.21 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.20**
+Version display: **Ink2Text - Beta 0.21**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -12,8 +12,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 `ink2text` core is the executable specification. The native macOS SwiftUI shell
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
-The beta line is deliberately versioned as `0.20`, `0.21`, `0.22`, with patch
-releases such as `0.20.1` for fixes. The product stays in beta until a signed,
+The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, with patch
+releases such as `0.21.1` for fixes. The product stays in beta until a signed,
 packaged app exists.
 
 ## 2. Locked decisions
@@ -45,7 +45,7 @@ packaged app exists.
 - **Support:** one small button beside Settings, no prompts, no nagging.
   One-time and monthly options are added once a donation account exists.
 - **Platforms:** macOS foundation now; Windows later; iPad is the eventual
-  target. No `.app` or `.exe` is produced in 0.20.
+  target. No `.app` or `.exe` is produced in 0.21.
 - **Versioning:** feature pull request → minor bump; bug fix → patch bump.
 
 ## 3. Architecture
@@ -60,10 +60,10 @@ ink2text/
     render.py        stroke clusters -> normalised 64x64 crops
     decode.py        candidate lattice, context scoring, lock store
     personalize.py   local correction memory and soft candidate reranking
-    engine.py        whole-canvas recognition contract
+    engine.py        whole-canvas recognition contract and crop prediction cache
     data/words.txt   optional context word list
   inknet/
-    model.py         InkNet definition, safe checkpoint loader, ONNX export
+    model.py         InkNet definition, safe checkpoint loader, ONNX/Core ML export
     preprocess.py    torch-free crop framing, normalisation, augmentation
     synthetic.py     torch-free 94-class printable-ASCII glyph dataset
     train.py         EMNIST + synthetic training, worker seeding, metrics, CLI
@@ -117,7 +117,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.20.0",
+  "version": "0.21.0",
   "text": "Hi",
   "lines": [
     {
@@ -168,7 +168,8 @@ applies to the drawing where it was made and lasts until it is released.
 3. Merge strokes within a line by x-overlap and gap into character clusters.
 4. Inflate gaps into spaces when the gap exceeds the line-height ratio.
 5. Render each cluster to a centred 64×64 grayscale crop.
-6. Classify all crops, returning top-k candidates per character.
+6. Classify crops in one batch, reusing cached predictions for crops whose
+   rendered pixels have not changed since the previous recognition pass.
 7. Apply the local correction memory to softly re-rank candidates, then decode
    each line with beam search over candidates, word/trigram context,
    digit/letter and case priors, and locks.
@@ -194,7 +195,10 @@ instead of pretending certainty.
   checkpoints from Beta 0.19 and earlier (8x8 head, 2,261,311 parameters), so
   retrain them with the current trainer.
 - Export: ONNX opset 17 with input `image_0_1` `[N, 1, 64, 64]` and output
-  `probabilities` `[N, 95]`; Core ML later.
+  `probabilities` `[N, 95]`. Optional Core ML export writes an mlprogram
+  `.mlpackage` with input `image_0_1` `[1, 1, 64, 64]` and output
+  `probabilities` `[1, 95]`, normalisation and softmax included, using the
+  optional `requirements-coreml.txt` dependency on Python 3.12.
 
 Data plan:
 
@@ -203,7 +207,7 @@ Data plan:
   fonts, with affine jitter and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
-- Local corrections stay on the device. No sample upload in 0.20.
+- Local corrections stay on the device. No sample upload in 0.21.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
@@ -249,6 +253,15 @@ Advanced mode:
 Ergonomics: space-drag or middle-drag to pan, scroll to zoom, visible focus on
 custom controls, high-DPI scaling, and platform keyboard shortcuts.
 
+Accessibility: icon-only toolbar buttons carry labels; the AppKit canvas is a
+labelled accessibility group reporting stroke count and pan/zoom/brush help;
+character chips announce glyph, confidence, lock and stale state with a
+selected trait; chosen lock candidates are marked selected; the 64×64 crop
+preview has a description; sliders expose names and spoken values; decorative
+icons, progress indicators, and status dots are hidden from assistive
+technology. The VoiceOver checklist and screenshot guidance live in
+`apps/Ink2Text/README.md`.
+
 ## 8. Privacy
 
 Local-only. Settings, corrections, and the bridge token live in the platform
@@ -271,7 +284,11 @@ the system browser.
 The SwiftUI shell now lives in `apps/Ink2Text` as an unshipped development
 target. It launches the bridge itself, draws on an AppKit canvas, and shows
 text, character confidence, and a model-view crop. It does not change the
-protocol, and no `.app` is produced in 0.20.
+protocol, and no `.app` is produced in 0.21. For the later Core ML path,
+`python -m ink2text.inknet.model --checkpoint PATH --coreml PATH.mlpackage`
+exports a fixed-batch mlprogram package using the optional
+`requirements-coreml.txt` dependency on Python 3.12; the app still uses the
+Python bridge at runtime.
 
 App Store note: external donation links are not allowed in the iPad App Store
 build. The Support button is for the macOS build; the iPad build uses an
@@ -344,13 +361,27 @@ build. The Support button is for the macOS build; the iPad build uses an
   Synthetic supervision still covers all 94 non-space printable ASCII classes
   and ONNX opset-17 export is preserved.
 
-### 0.21 — Product polish and tuning
+### 0.21 — Product polish and performance
 
-- Multi-line and space thresholds tuned on real drawings.
-- Ink2Text canvas and text UI; rename the entry point.
-- Performance work: debounce, incremental recognition, batch inference.
-- Core ML export and a Swift bridge smoke test.
-- Accessibility pass, screenshots, and documentation.
+- `Engine` caches per-crop predictions by rendered 64x64 pixels and batches
+  only changed crops, so repeated whole-canvas passes are incremental while
+  diagnostics, correction memory, and locks stay unchanged.
+- `StudioModel` guards recognition with a generation token and discards
+  in-flight results from superseded passes, even within the same document.
+- Optional Core ML export via PyTorch `torch.export` writes a fixed-batch
+  mlprogram `.mlpackage` with the same raw input, normalisation, softmax, and
+  95-class output contract as ONNX; `coremltools` is an optional dependency in
+  `requirements-coreml.txt` for Python 3.12.
+- A fresh mixed EMNIST + synthetic 4-epoch checkpoint was trained and evaluated
+  with the current 4x4 head; metrics and confusions are published in
+  `docs/MODEL_CARD.md`.
+- Accessibility pass across the canvas, toolbar, character chips, candidate
+  rows, crop preview, and sliders, with a VoiceOver checklist and screenshot
+  guidance in `apps/Ink2Text/README.md`.
+- Documentation, Makefile shortcuts (`export`, `export-coreml`, `app-smoke`),
+  and Swift live-bridge smoke coverage updated for 0.21.
+- Still open pending a real drawing corpus: multi-line and space threshold
+  tuning on real handwriting and real screenshots. Packaging follows later.
 
 ## 11. Risks
 

@@ -36,10 +36,11 @@ returns a character to automatic decoding.
 ├── CODE_OF_CONDUCT.md            Community guidelines
 ├── SECURITY.md                   Vulnerability reporting
 ├── LICENSE                       MIT
-├── Makefile                      Root shortcuts: test, lint, train, bridge, app
+├── Makefile                      Root shortcuts: test, lint, train, bridge, export, app
 ├── pyproject.toml                Ruff configuration
 ├── requirements.txt              Runtime Python dependencies
 ├── requirements-dev.txt          Runtime + lint dependencies
+├── requirements-coreml.txt       Optional Core ML export dependency (Python 3.12)
 ├── .github/
 │   ├── workflows/ci.yml          Python lint/tests + Swift tests
 │   ├── dependabot.yml            Weekly pip and GitHub Actions updates
@@ -48,7 +49,7 @@ returns a character to automatic decoding.
 ├── docs/
 │   ├── ARCHITECTURE.md           This file: flow and file ownership
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
-│   └── SPEC.md                   Beta 0.20 product/wire specification
+│   └── SPEC.md                   Beta 0.21 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── paths.py                  Platform data directories
@@ -89,14 +90,14 @@ returns a character to automatic decoding.
 | `render.py` | Draws one cluster or a whole document to a PIL image; creates centred 64x64 crops for the model. |
 | `decode.py` | Candidate normalisation, beam-search decoding, soft word/trigram/case/class context model, automatic and manual locks (`LockStore`). |
 | `personalize.py` | Local correction memory: compact crop features, atomic JSON persistence, cosine matching, soft candidate reranking, clearable stats. |
-| `engine.py` | Whole-canvas contract: runs segmentation, renders crops, calls the classifier, applies correction memory and automatic/manual locks, learns from manual overrides, returns positioned `RecognitionResult`. |
+| `engine.py` | Whole-canvas contract: runs segmentation, renders crops, batches uncached crops through the classifier while reusing a bounded pixel-keyed prediction cache, applies correction memory and automatic/manual locks, learns from manual overrides, returns positioned `RecognitionResult`. |
 | `data/words.txt` | Bundled common-word list; `decode.load_context()` derives character trigram scores from it. |
 
 ### `ink2text/inknet/` — model and training
 
 | File | Responsibility |
 | --- | --- |
-| `model.py` | `InkNet` CNN with a 4x4 pooled classifier head, `TorchClassifier` safe checkpoint loader/inference, ONNX export with normalisation and softmax inside the graph. |
+| `model.py` | `InkNet` CNN with a 4x4 pooled classifier head, `TorchClassifier` safe checkpoint loader/inference (opting into prediction caching), ONNX export with normalisation and softmax inside the graph, and optional lazy-imported Core ML `mlprogram` export. |
 | `preprocess.py` | Torch-free shared glyph framing (`fit_glyph`), NumPy normalisation (`glyph_array`/`input_array`), and Pillow stroke-weight/affine augmentation. |
 | `synthetic.py` | Torch-free local-font renderer and balanced deterministic dataset for all 94 non-space printable ASCII glyphs; optional extra font paths. |
 | `train.py` | EMNIST ByClass download/IDX parsing and label mapping, per-worker RNG seeding, torch dataset wrappers (`_TorchSynthetic`), synthetic mix/`--synthetic-only`, rich evaluation metrics (macro/weighted precision/recall/F1, per-class metrics, unseen classes, confusion pairs, synthetic holdout), atomic primitive-metadata checkpoint saving, CLI (`python -m ink2text.inknet.train`). |
@@ -136,7 +137,7 @@ bridge do not require torch unless a checkpoint is configured.
 
 | File | Responsibility |
 | --- | --- |
-| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, stale-result rejection, text override editing/restore, manual and custom-character override actions, correction summary/clear, segmentation option reset, connection lifecycle, bridge configuration. |
+| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, generation-guarded stale-result rejection, text override editing/restore, manual and custom-character override actions, correction summary/clear, segmentation option reset, connection lifecycle, bridge configuration. |
 
 ### `Ink2Text` — SwiftUI + AppKit UI
 
@@ -144,12 +145,12 @@ bridge do not require torch unless a checkpoint is configured.
 | --- | --- |
 | `App/Ink2TextApp.swift` | App entry point, window, menu commands, lifecycle shutdown. |
 | `App/SupportLink.swift` | Reads optional `INK2TEXT_SUPPORT_URL` for the quiet Support button. |
-| `Canvas/DrawingCanvas.swift` | AppKit `NSViewRepresentable` canvas: drawing, pan, zoom, double-click fit. |
+| `Canvas/DrawingCanvas.swift` | AppKit `NSViewRepresentable` canvas: drawing, pan, zoom, double-click fit, VoiceOver group label/value/help. |
 | `Canvas/CanvasExporter.swift` | Renders strokes to PNG data for saving the canvas. |
-| `Views/StudioView.swift` | Main split layout, toolbar, copy text, save PNG. |
-| `Views/InspectorPanel.swift` | Editable text panel with Edited/Restore, character strip/chips, model card with clickable candidate locks, custom-character lock field and release, warnings, footer. |
-| `Views/CharacterCrop.swift` | 64x64 crop preview for the selected character. |
-| `Views/SettingsView.swift` | Engine status, connection controls, recognition and segmentation options with reset, correction-memory count/clear, about, support. |
+| `Views/StudioView.swift` | Main split layout, toolbar with accessibility labels, copy text, save PNG. |
+| `Views/InspectorPanel.swift` | Editable text panel with Edited/Restore, character strip/chips with spoken state, model card with clickable candidate locks, custom-character lock field and release, warnings, footer. |
+| `Views/CharacterCrop.swift` | Accessible 64x64 crop preview for the selected character. |
+| `Views/SettingsView.swift` | Accessible engine status, connection controls, recognition and segmentation options with reset, correction-memory count/clear, about, support. |
 
 The Swift wire format mirrors the Python JSON contract and must not invent
 fields. Manual character alternatives, text edits, and correction-memory
@@ -169,7 +170,7 @@ actions all stay local; corrections are cleared with `DELETE /v1/corrections`.
 | Whole-canvas response shape or warnings | `ink2text/recognition/engine.py` and `Ink2TextCore/Models/Recognition.swift` |
 | Bridge routes, auth, handshake, override payloads | `ink2text/bridge.py` and `Ink2TextCore/Bridge/BridgeClient.swift` / `BridgeProcess.swift` |
 | Bridge launch location or environment | `Ink2TextCore/Bridge/BridgeProcess.swift` (`BridgeLocator`) |
-| Model architecture or ONNX export | `ink2text/inknet/model.py` |
+| Model architecture, ONNX/Core ML export | `ink2text/inknet/model.py` |
 | Training data, synthetic glyphs, augmentation, metrics, checkpointing | `ink2text/inknet/train.py`, `synthetic.py`, `preprocess.py`, `tests/test_training.py`, `tests/test_synthetic.py` |
 | Canvas pan/zoom/drawing | `apps/Ink2Text/Sources/Ink2Text/Canvas/DrawingCanvas.swift` |
 | App layout or model card UI | `apps/Ink2Text/Sources/Ink2Text/Views/` |
@@ -186,18 +187,23 @@ actions all stay local; corrections are cleared with `DELETE /v1/corrections`.
 | `tests/test_render.py` | 64x64 cluster crops and full-document export |
 | `tests/test_decode.py` | Candidate normalisation, word/trigram/case context decoding, automatic and manual locks |
 | `tests/test_personalize.py` | Correction features, persistence, validation, and candidate reranking |
-| `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, correction learning, warnings, JSON shape |
+| `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, correction learning, warnings, crop prediction cache, JSON shape |
 | `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, corrections, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_support.py` | Optional donation link behaviour |
-| `tests/test_training.py` | IDX parsing, label mapping, glyph framing, rich metrics, synthetic mix/only training, worker seeding, compact model/ONNX contract, safe checkpoint loading, CLI validation |
+| `tests/test_training.py` | IDX parsing, label mapping, glyph framing, rich metrics, synthetic mix/only training, worker seeding, compact model/ONNX contract, optional Core ML contract, safe checkpoint loading, CLI validation |
 | `tests/test_package.py` | Lazy package exports, torch/torchvision import isolation, and torch-free preprocessing/synthetic imports |
 | `tests/test_synthetic.py` | Synthetic charset coverage, font discovery, glyph rendering, deterministic balanced dataset |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options and segmentation ratios, response and health decoding |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |
-| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, stale results, model-view state, override actions, text edits, correction summary, segmentation options |
+| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, old-document and superseded in-flight stale results, model-view state, override actions, text edits, correction summary, segmentation options |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake
 classifier; it is not a test file itself.
+
+Core ML conversion tests in `tests/test_training.py` are skipped when the
+optional `coremltools` package is absent from the test interpreter; install
+`requirements-coreml.txt` in a Python 3.12 environment on macOS to exercise
+them.
 
 ## Adding a feature
 

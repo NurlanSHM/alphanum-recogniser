@@ -5,17 +5,18 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.20.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.21.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. This release adds the
-UI-independent Python recognition core, a local JSON bridge, an InkNet
-training pipeline with synthetic full-ASCII glyph coverage and rich metrics,
-and a native macOS SwiftUI/AppKit shell. The iPad app is the
-eventual product target; Windows follows later.
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.21 builds on
+the UI-independent Python recognition core, local JSON bridge, full-ASCII
+InkNet training pipeline, and native macOS SwiftUI/AppKit shell with incremental
+crop-prediction caching, stale-result protection, optional Core ML export, and
+an accessibility pass. The iPad app is the eventual product target; Windows
+follows later.
 
 ## Features
 
@@ -23,6 +24,10 @@ eventual product target; Windows follows later.
   stroke document and returns lines, characters, bounding boxes, candidates,
   and confidence. Internally it segments strokes into lines and character
   clusters and classifies normalised 64x64 crops.
+- **Incremental recognition.** `Engine` caches predictions by rendered crop
+  pixels and batches only changed 64x64 crops, so earlier characters are not
+  re-classified while later ones are being drawn. The Swift shell also drops
+  in-flight results from superseded recognition passes in the same document.
 - **95 printable ASCII target.** The charset covers `0x20`-`0x7E`, case
   sensitive. Space is inferred from stroke geometry rather than predicted by
   the classifier; separate lines become newlines.
@@ -64,6 +69,13 @@ eventual product target; Windows follows later.
 - **Rich evaluation metrics.** Reports include top-1/top-5, macro and weighted
   precision/recall/F1, per-class precision/recall/F1/support, unseen classes,
   the most frequent confusion pairs, and a separate synthetic holdout score.
+- **Optional Core ML export.** `python -m ink2text.inknet.model --coreml`
+  converts a checkpoint to a fixed-batch Core ML `mlprogram` `.mlpackage` with
+  the same raw `[0, 1]` input, normalisation, softmax, and 95-class output as
+  the ONNX model, using the optional `requirements-coreml.txt` dependency.
+- **Accessible controls.** Icon-only toolbar actions, the drawing canvas,
+  character chips, crop preview, candidate locks, and sliders expose
+  VoiceOver labels, values, and help.
 
 ## Quick start
 
@@ -100,13 +112,25 @@ python -m ink2text.bridge --recognize request.json
 
 # Serve the model to the macOS app or any local HTTP client.
 python -m ink2text.bridge --serve --checkpoint inknet_byclass.pth
+
+# Export the checkpoint to ONNX (opset 17) or Core ML.
+python -m ink2text.inknet.model --checkpoint inknet_byclass.pth --onnx inknet_byclass.onnx
+python -m ink2text.inknet.model --checkpoint inknet_byclass.pth --coreml inknet_byclass.mlpackage
 ```
 
+Core ML export is optional and uses `coremltools`, which ships macOS wheels for
+Python 3.12; install `requirements-coreml.txt` in that environment, or run
+`make export-coreml PYTHON=/path/to/python3.12-venv/bin/python`. The exported
+`mlprogram` takes one `[1, 1, 64, 64]` crop named `image_0_1` and returns
+`probabilities` with shape `[1, 95]`. ONNX keeps its dynamic batch dimension;
+Core ML callers score one crop per `prediction` call.
+
 Training uses MPS automatically on Apple silicon and falls back to CUDA or CPU.
-Beta 0.20 uses a smaller 4x4 pooled classifier head (688,447 parameters), so
-checkpoints from earlier releases need to be retrained. No model weights or
-datasets are committed. See [`MODEL_CARD.md`](docs/MODEL_CARD.md)
-for the baseline setup and current limitations.
+InkNet has used the smaller 4x4 pooled classifier head (688,447 parameters)
+since Beta 0.20, so checkpoints from Beta 0.19 and earlier need to be
+retrained. No model weights or datasets are committed. See
+[`MODEL_CARD.md`](docs/MODEL_CARD.md) for the fresh mixed baseline metrics,
+training setup, and current limitations.
 
 ### Run the macOS app
 
@@ -118,8 +142,9 @@ make run
 The app launches the Python bridge itself and uses `inknet_byclass.pth` from the
 repository root when present. It can be pointed elsewhere with environment
 variables documented in [`apps/Ink2Text/README.md`](apps/Ink2Text/README.md).
-This is a development shell: there is no `.app` bundle, signing, Core ML model,
-or App Store build yet.
+This is a development shell: there is no `.app` bundle, signing, bundled Core
+ML model, or App Store build yet. Core ML export is available from Python as
+described above, and the app runs recognition through the local bridge.
 
 ## How it works
 
@@ -139,7 +164,7 @@ InkNet            CNN classifier -> 95-class softmax probabilities
 decode.py         candidate lattice, context, automatic and manual locks
       |
       v
-engine.py         lines, characters, bounding boxes, candidates, text
+engine.py        lines, characters, bounding boxes, candidates, text, crop cache
       |
       v
 bridge.py         JSON over stdio or 127.0.0.1 HTTP with a bearer token
@@ -147,16 +172,17 @@ bridge.py         JSON over stdio or 127.0.0.1 HTTP with a bearer token
 
 The `ink2text/inknet/` modules `model.py` and `train.py` are the only ones
 that import torch; `preprocess.py` and `synthetic.py` use NumPy and Pillow
-only. The recognition pipeline, decoding, engine, and bridge can run without a
-GUI or torch (unless a checkpoint is loaded). The public contract
-is intentionally whole-canvas, so a different internal detector or classifier
-can replace the current pipeline without changing clients.
+only. The `coremltools` import is lazy and optional inside `model.py`. The
+recognition pipeline, decoding, engine, and bridge can run without a GUI or
+torch (unless a checkpoint is loaded). The public contract is intentionally
+whole-canvas, so a different internal detector or classifier can replace the
+current pipeline without changing clients.
 
 Checkpoints are loaded with `torch.load(..., weights_only=True)` by default and
 must contain only tensors and primitive metadata; legacy pickle files require
-an explicit `allow_legacy=True` opt-in. Beta 0.20 shrinks the InkNet classifier
-head to 4x4 pooled features (688,447 parameters), so checkpoints trained with
-the earlier 8x8 head must be retrained.
+an explicit `allow_legacy=True` opt-in. InkNet uses a 4x4 pooled classifier
+head (688,447 parameters) since Beta 0.20; checkpoints trained with the earlier
+8x8 head must be retrained.
 
 For a file-by-file map of the Python package, Swift shell, tests, and "where to
 change what", see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The full wire
@@ -182,11 +208,14 @@ ruff check .
 # macOS shell tests, including opt-in live bridge integration
 make -C apps/Ink2Text test
 make -C apps/Ink2Text test-all
+make -C apps/Ink2Text smoke
 ```
 
-CI runs the Python lint and tests and the Swift tests on macOS. Contributions
-follow [`CONTRIBUTING.md`](CONTRIBUTING.md); medium and major code changes go
-through a pull request.
+Core ML conversion tests are skipped automatically when the optional
+`coremltools` package is not installed in the test interpreter. CI runs the
+Python lint and tests and the Swift tests on macOS. Contributions follow
+[`CONTRIBUTING.md`](CONTRIBUTING.md); medium and major code changes go through a
+pull request.
 
 ## Project structure
 
@@ -200,10 +229,10 @@ through a pull request.
 │   │   ├── render.py           # 64x64 crops and PNG export
 │   │   ├── decode.py           # Candidate lattice, context, auto/manual locks
 │   │   ├── personalize.py      # Local correction memory and crop reranking
-│   │   ├── engine.py           # Whole-canvas recognition contract
+│   │   ├── engine.py           # Whole-canvas contract and crop prediction cache
 │   │   └── data/words.txt      # Small bundled context word list
 │   ├── inknet/                 # Model and training (torch-importing modules)
-│   │   ├── model.py            # InkNet definition, checkpoints, ONNX export
+│   │   ├── model.py            # InkNet definition, checkpoints, ONNX/Core ML export
 │   │   ├── preprocess.py       # Shared crop framing, normalisation, augmentation
 │   │   ├── synthetic.py        # Offline 94-class printable-ASCII glyph dataset
 │   │   └── train.py            # EMNIST + synthetic training, metrics, CLI
@@ -222,13 +251,24 @@ through a pull request.
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
-│   └── SPEC.md                 # Beta 0.20 product and wire specification
+│   └── SPEC.md                 # Beta 0.21 product and wire specification
+├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
 ├── CONTRIBUTING.md
 ├── LICENSE                     # MIT
 └── README.md
 ```
+
+## Accessibility
+
+The macOS shell labels every icon-only toolbar action, exposes the drawing
+canvas with its stroke count and control help, announces each character chip's
+glyph, confidence, lock, and stale state, marks the chosen lock candidate as
+selected, describes the 64x64 model-input crop, and gives sliders accessible
+names and spoken values. Decorative icons and status dots are hidden from
+VoiceOver. See [`apps/Ink2Text/README.md`](apps/Ink2Text/README.md) for the
+VoiceOver checklist and screenshot guidance.
 
 ## Privacy
 

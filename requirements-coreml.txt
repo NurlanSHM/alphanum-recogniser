@@ -1,0 +1,4 @@
+# Optional Core ML export support. coremltools ships macOS wheels for Python
+# 3.12; install this file in that environment rather than the main runtime.
+-r requirements.txt
+coremltools>=9.0

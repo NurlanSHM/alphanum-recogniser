@@ -186,6 +186,82 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             RecognitionOptions.from_dict({"top_k": 0})
 
+    def test_crop_prediction_cache_reuses_unchanged_characters(self):
+        classifier = FakeClassifier([[("H", 0.99)]], [[("i", 0.98)]])
+        classifier.cache_predictions = True
+        engine = Engine(classifier, prediction_cache_size=8)
+        first = make_document(make_stroke("a", 10, 10, 10, 90))
+        second = make_document(
+            make_stroke("a", 10, 10, 10, 90),
+            make_stroke("b", 100, 10, 120, 90),
+        )
+
+        result = engine.recognize(first, RecognitionOptions(stable_frames=1))
+        self.assertEqual(result.text, "H")
+        self.assertEqual(classifier.image_counts, [1])
+
+        repeated = engine.recognize(first, RecognitionOptions(stable_frames=1))
+        self.assertEqual(repeated.text, "H")
+        self.assertEqual(classifier.image_counts, [1])
+
+        extended = engine.recognize(second, RecognitionOptions(stable_frames=1))
+        self.assertEqual(extended.text, "H i")
+        self.assertEqual(classifier.calls, 2)
+        self.assertEqual(classifier.image_counts, [1, 1])
+
+    def test_prediction_cache_is_opt_in_and_bounded(self):
+        plain = FakeClassifier([[("H", 0.99)]], [[("A", 0.99)]])
+        document = make_document(make_stroke("a", 10, 10, 10, 90))
+        engine = Engine(plain, lock_store=LockStore(stable_frames=10))
+
+        self.assertEqual(engine.recognize(document).text, "H")
+        self.assertEqual(engine.recognize(document).text, "A")
+        self.assertEqual(plain.calls, 2)
+
+        classifier = FakeClassifier(
+            [[("H", 0.99)]],
+            [[("i", 0.98)]],
+            [[("!", 0.97)]],
+        )
+        classifier.cache_predictions = True
+        bounded = Engine(
+            classifier,
+            lock_store=LockStore(stable_frames=10),
+            prediction_cache_size=1,
+        )
+        first = make_document(make_stroke("a", 10, 10, 10, 90))
+        second = make_document(make_stroke("b", 100, 10, 100, 50))
+        third = make_document(make_stroke("c", 200, 10, 230, 90))
+
+        self.assertEqual(bounded.recognize(first).text, "H")
+        self.assertEqual(bounded.recognize(second).text, "i")
+        self.assertEqual(bounded.recognize(third).text, "!")
+        self.assertEqual(bounded.recognize(first).text, "!")
+        self.assertEqual(classifier.image_counts, [1, 1, 1, 1])
+
+        disabled = FakeClassifier([[("H", 0.99)]], [[("A", 0.99)]])
+        disabled.cache_predictions = True
+        engine = Engine(
+            disabled,
+            lock_store=LockStore(stable_frames=10),
+            prediction_cache_size=0,
+        )
+        self.assertEqual(engine.recognize(document).text, "H")
+        self.assertEqual(engine.recognize(document).text, "A")
+        self.assertEqual(disabled.calls, 2)
+
+    def test_prediction_cache_tracks_a_replaced_classifier(self):
+        first = FakeClassifier([[("H", 0.99)]])
+        first.cache_predictions = True
+        replacement = FakeClassifier([[("A", 0.99)]])
+        replacement.cache_predictions = True
+        engine = Engine(first)
+        document = make_document(make_stroke("a", 10, 10, 10, 90))
+
+        self.assertEqual(engine.recognize(document).text, "H")
+        engine.classifier = replacement
+        self.assertEqual(engine.recognize(document).text, "A")
+
     def test_result_json_shape(self):
         engine = Engine(FakeClassifier([[("H", 0.99)]]))
         document = make_document(make_stroke("a", 10, 10, 10, 90))

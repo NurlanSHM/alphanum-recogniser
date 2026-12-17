@@ -6,7 +6,7 @@ else ifneq ($(wildcard $(XCODE_DEVELOPER)/usr/bin/xctest),)
 export DEVELOPER_DIR := $(XCODE_DEVELOPER)
 endif
 
-.PHONY: build test test-all run clean
+.PHONY: build test test-all smoke run clean
 
 build:
 	swift build
@@ -16,6 +16,9 @@ test:
 
 test-all:
 	INK2TEXT_INTEGRATION=1 swift test
+
+smoke:
+	INK2TEXT_INTEGRATION=1 swift test --filter BridgeIntegrationTests
 
 run:
 	swift run Ink2Text

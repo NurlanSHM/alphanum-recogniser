@@ -14,10 +14,10 @@ Swift-side mirror.
   - `render.py` — 64x64 crops and document PNGs
   - `decode.py` — candidate lattice, word/trigram/case context, auto/manual locks
   - `personalize.py` — local correction memory, crop features, soft reranking
-  - `engine.py` — whole-canvas recognition contract, correction learning
+  - `engine.py` — whole-canvas recognition contract, correction learning, crop prediction cache
   - `data/words.txt` — bundled word list (trigrams are derived from it)
 - `inknet/` — model and training; only `model.py` and `train.py` import torch:
-  - `model.py` — `InkNet` definition, checkpoint loader, ONNX export
+  - `model.py` — `InkNet` definition, checkpoint loader, ONNX/Core ML export
   - `preprocess.py` — shared Pillow/NumPy crop framing, normalisation, augmentation
   - `synthetic.py` — offline 94-class synthetic glyph renderer/dataset (Pillow/NumPy)
   - `train.py` — EMNIST + synthetic training, rich metrics, evaluation CLI
@@ -43,6 +43,10 @@ python -m ink2text.inknet.train --font /path/to/font.ttf --synthetic 12000
 # One-shot recognition from a JSON request file
 python -m ink2text.bridge --recognize request.json
 
+# Export a checkpoint to ONNX opset 17, or optionally Core ML (.mlpackage)
+python -m ink2text.inknet.model --checkpoint inknet_byclass.pth --onnx inknet_byclass.onnx
+python -m ink2text.inknet.model --checkpoint inknet_byclass.pth --coreml inknet_byclass.mlpackage
+
 # HTTP bridge for the macOS app or any local client
 python -m ink2text.bridge --serve --checkpoint inknet_byclass.pth
 
@@ -55,4 +59,6 @@ python -m ink2text.bridge --stdio
 
 The bridge accepts only loopback clients and prints one JSON handshake line
 with the port and bearer token. See [`docs/SPEC.md`](../docs/SPEC.md) for the
-request and response schema.
+request and response schema. Core ML export needs `coremltools` from the
+optional `requirements-coreml.txt`; install it in a Python 3.12 environment on
+macOS (the main interpreter is unchanged for runtime and ONNX).
