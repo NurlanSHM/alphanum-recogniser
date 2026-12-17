@@ -19,7 +19,8 @@ checkpoint. Test files are grouped by the module they cover:
 - `test_engine.py` — whole-canvas recognition, locking, and correction learning
 - `test_bridge.py` — loopback HTTP auth/routes, lock/unlock, corrections, stdio, one-shot CLI
 - `test_support.py` — optional donation link
-- `test_training.py` — EMNIST layout, synthetic mix, rich metrics, checkpoints, CLI validation
+- `test_training.py` — EMNIST layout, synthetic mix, rich metrics, worker seeding, model/ONNX contract, safe checkpoints, CLI validation
+- `test_package.py` — lazy top-level exports and torch-import isolation boundaries
 - `_helpers.py` — shared fixtures (not collected as a test)
 
 See [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) for what each source file

@@ -13,12 +13,10 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-import torch
 from PIL import Image, ImageDraw, ImageFont
-from torch.utils.data import Dataset
 
 from ..recognition.charset import INDEX, PRINTABLE_ASCII, SPACE, is_predictable
-from .preprocess import augment_glyph, fit_glyph, input_tensor
+from .preprocess import augment_glyph, fit_glyph, input_array
 
 SYNTHETIC_CLASSES: tuple[str, ...] = tuple(
     char for char in PRINTABLE_ASCII if char != SPACE
@@ -159,12 +157,13 @@ def render_glyph(
     )
 
 
-class SyntheticAscii(Dataset):
+class SyntheticAscii:
     """Deterministic dataset of rendered printable ASCII glyphs.
 
     Each index maps to a balanced class order, a seeded font/stroke variation,
     and (when training) a random affine/stroke-weight augmentation.  Samples
-    are generated on the fly so no dataset files are stored.
+    are generated on the fly as normalised NumPy arrays so this module stays
+    torch-free; ``train.py`` wraps it for PyTorch data loading.
     """
 
     def __init__(
@@ -202,7 +201,7 @@ class SyntheticAscii(Dataset):
     def char_at(self, index: int) -> str:
         return self.classes[int(self._order[int(index) % len(self._order)])]
 
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
+    def __getitem__(self, index: int) -> tuple[np.ndarray, int]:
         position = int(index)
         if position < 0:
             position += self.length
@@ -231,4 +230,4 @@ class SyntheticAscii(Dataset):
                 font_size=DEFAULT_FONT_SIZE,
                 stroke_width=0,
             )
-        return input_tensor(raw), INDEX[char]
+        return input_array(raw), INDEX[char]

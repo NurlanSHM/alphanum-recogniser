@@ -16,10 +16,10 @@ Swift-side mirror.
   - `personalize.py` — local correction memory, crop features, soft reranking
   - `engine.py` — whole-canvas recognition contract, correction learning
   - `data/words.txt` — bundled word list (trigrams are derived from it)
-- `inknet/` — model and training (the only torch-importing modules):
+- `inknet/` — model and training; only `model.py` and `train.py` import torch:
   - `model.py` — `InkNet` definition, checkpoint loader, ONNX export
-  - `preprocess.py` — shared crop framing, normalisation, augmentation
-  - `synthetic.py` — offline 94-class synthetic glyph renderer/dataset
+  - `preprocess.py` — shared Pillow/NumPy crop framing, normalisation, augmentation
+  - `synthetic.py` — offline 94-class synthetic glyph renderer/dataset (Pillow/NumPy)
   - `train.py` — EMNIST + synthetic training, rich metrics, evaluation CLI
 - Top level:
   - `bridge.py` — loopback HTTP and stdio JSON bridge (recognize, lock, unlock, corrections)

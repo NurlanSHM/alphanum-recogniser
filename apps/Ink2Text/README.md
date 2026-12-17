@@ -5,7 +5,7 @@ AppKit for the drawing surface, and the Python core behind the existing JSON
 bridge.
 
 It is a development shell, not a packaged release. There is no `.app`, no Core
-ML model, and no App Store build yet. Beta 0.19 ships the Python core and this
+ML model, and no App Store build yet. Beta 0.20 ships the Python core and this
 SwiftUI macOS foundation.
 
 ## What works
@@ -38,9 +38,10 @@ SwiftUI macOS foundation.
 
 - A published 95-class InkNet checkpoint. Train the default mixed baseline
   locally with `python -m ink2text.inknet.train` from the repository root and
-  the app will pick up `inknet_byclass.pth`. The default recipe supervises all
-  94 non-space classes with EMNIST plus synthetic glyphs; punctuation is not
-  validated on real handwriting yet.
+  the app will pick up `inknet_byclass.pth`. Retrain checkpoints created before
+  Beta 0.20 (the pooled classifier head is now 4x4 instead of 8x8). The
+  default recipe supervises all 94 non-space classes with EMNIST plus synthetic
+  glyphs; punctuation is not validated on real handwriting yet.
 - Character-level replacement of ranges inside the text editor. Text edits are
   currently a whole-text local override; per-character overrides use manual
   locks and the correction memory.

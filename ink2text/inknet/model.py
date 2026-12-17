@@ -17,10 +17,7 @@ from torch import nn
 
 from ..recognition.charset import CLASSES, NUM_CLASSES
 from ..recognition.decode import Candidate
-
-INPUT_SIZE = 64
-NORM_MEAN = 0.1307
-NORM_STD = 0.3081
+from .preprocess import INPUT_SIZE, NORM_MEAN, NORM_STD
 
 
 class InkNet(nn.Module):
@@ -47,11 +44,12 @@ class InkNet(nn.Module):
             nn.BatchNorm2d(128),
             nn.ReLU(inplace=True),
             nn.MaxPool2d(2),
+            nn.AdaptiveAvgPool2d((4, 4)),
         )
         self.classifier = nn.Sequential(
             nn.Flatten(),
             nn.Dropout(0.25),
-            nn.Linear(128 * 8 * 8, 256),
+            nn.Linear(128 * 4 * 4, 256),
             nn.ReLU(inplace=True),
             nn.Dropout(0.25),
             nn.Linear(256, num_classes),
@@ -95,6 +93,7 @@ class TorchClassifier:
         device: torch.device | str | None = None,
         top_k: int = 5,
         input_size: int = INPUT_SIZE,
+        allow_legacy: bool = False,
     ) -> None:
         if input_size != INPUT_SIZE:
             raise ValueError(f"InkNet expects a {INPUT_SIZE}x{INPUT_SIZE} input")
@@ -103,22 +102,33 @@ class TorchClassifier:
         self.top_k = max(1, top_k)
         self.charset: tuple[str, ...] = CLASSES
 
-        payload = torch.load(
+        payload = _load_checkpoint(
             Path(checkpoint).expanduser(),
-            map_location=self.device,
-            weights_only=False,
+            self.device,
+            allow_legacy=allow_legacy,
         )
         state = _extract_state_dict(payload)
 
         metadata_charset = payload.get("charset") if isinstance(payload, dict) else None
         if metadata_charset is not None:
-            charset = tuple(str(char) for char in metadata_charset)
+            if not isinstance(metadata_charset, (list, tuple)) or not all(
+                isinstance(char, str) for char in metadata_charset
+            ):
+                raise ValueError("checkpoint charset must be a list of characters")
+            charset = tuple(metadata_charset)
             if charset != CLASSES:
                 raise ValueError("checkpoint charset does not match the 95 ASCII classes")
             self.charset = charset
 
         self.model = InkNet(len(self.charset))
-        self.model.load_state_dict(state)
+        try:
+            self.model.load_state_dict(state)
+        except RuntimeError as error:
+            raise ValueError(
+                "checkpoint is incompatible with the current InkNet head "
+                "(4x4 pooled features, 2048 classifier inputs); retrain "
+                "checkpoints saved before Beta 0.20"
+            ) from error
         self.model.to(self.device)
         self.model.eval()
 
@@ -150,6 +160,54 @@ class TorchClassifier:
         return results
 
 
+def _load_checkpoint(
+    path: Path,
+    map_location: torch.device,
+    *,
+    allow_legacy: bool = False,
+) -> object:
+    """Load a checkpoint with ``weights_only=True`` by default.
+
+    Checkpoints written by ``ink2text.inknet.train`` contain only tensors and
+    primitive metadata, so the restricted loader is sufficient.  Foreign or
+    older files that pickle arbitrary objects are rejected unless the caller
+    explicitly opts in to ``allow_legacy`` for a trusted local file.
+    """
+    try:
+        return torch.load(
+            path,
+            map_location=map_location,
+            weights_only=True,
+        )
+    except FileNotFoundError:
+        raise
+    except Exception as error:
+        if allow_legacy:
+            warnings.warn(
+                "loading checkpoint with weights_only=False because allow_legacy=True; "
+                "only use trusted checkpoint files",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            try:
+                return torch.load(
+                    path,
+                    map_location=map_location,
+                    weights_only=False,
+                )
+            except FileNotFoundError:
+                raise
+            except Exception as legacy_error:
+                raise ValueError(
+                    f"could not load checkpoint {path}: {legacy_error}"
+                ) from legacy_error
+        raise ValueError(
+            f"could not safely load checkpoint {path} with weights_only=True; "
+            "use a checkpoint saved by ink2text.inknet.train, a plain state "
+            "dictionary, or allow_legacy=True for a trusted file"
+        ) from error
+
+
 def _extract_state_dict(payload: object) -> dict[str, torch.Tensor]:
     state: object = payload
     if isinstance(payload, dict):
@@ -158,12 +216,17 @@ def _extract_state_dict(payload: object) -> dict[str, torch.Tensor]:
             if isinstance(candidate, dict):
                 state = candidate
                 break
-    if not isinstance(state, dict):
+    if not isinstance(state, dict) or not state:
         raise ValueError("checkpoint does not contain a state dictionary")
-    return {
-        (key[7:] if key.startswith("module.") else key): value
-        for key, value in state.items()
-    }
+    extracted: dict[str, torch.Tensor] = {}
+    for key, value in state.items():
+        if not isinstance(key, str):
+            raise ValueError("checkpoint state keys must be strings")
+        if not isinstance(value, torch.Tensor):
+            raise ValueError("checkpoint state values must be tensors")
+        name = key[7:] if key.startswith("module.") else key
+        extracted[name] = value
+    return extracted
 
 
 def _to_tensor(image: Image.Image) -> torch.Tensor:

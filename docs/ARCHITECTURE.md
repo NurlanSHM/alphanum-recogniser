@@ -48,7 +48,7 @@ returns a character to automatic decoding.
 ├── docs/
 │   ├── ARCHITECTURE.md           This file: flow and file ownership
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
-│   └── SPEC.md                   Beta 0.19 product/wire specification
+│   └── SPEC.md                   Beta 0.20 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── paths.py                  Platform data directories
@@ -96,10 +96,10 @@ returns a character to automatic decoding.
 
 | File | Responsibility |
 | --- | --- |
-| `model.py` | `InkNet` CNN, `TorchClassifier` checkpoint loader/inference, ONNX export with normalisation and softmax inside the graph. |
-| `preprocess.py` | Shared glyph framing (`fit_glyph`), normalisation (`glyph_tensor`/`input_tensor`), and stroke-weight/affine augmentation. |
-| `synthetic.py` | Local-font renderer and balanced deterministic dataset for all 94 non-space printable ASCII glyphs; optional extra font paths. |
-| `train.py` | EMNIST ByClass download/IDX parsing and label mapping, synthetic mix/`--synthetic-only`, rich evaluation metrics (macro/weighted precision/recall/F1, per-class metrics, unseen classes, confusion pairs, synthetic holdout), atomic checkpoint saving, CLI (`python -m ink2text.inknet.train`). |
+| `model.py` | `InkNet` CNN with a 4x4 pooled classifier head, `TorchClassifier` safe checkpoint loader/inference, ONNX export with normalisation and softmax inside the graph. |
+| `preprocess.py` | Torch-free shared glyph framing (`fit_glyph`), NumPy normalisation (`glyph_array`/`input_array`), and Pillow stroke-weight/affine augmentation. |
+| `synthetic.py` | Torch-free local-font renderer and balanced deterministic dataset for all 94 non-space printable ASCII glyphs; optional extra font paths. |
+| `train.py` | EMNIST ByClass download/IDX parsing and label mapping, per-worker RNG seeding, torch dataset wrappers (`_TorchSynthetic`), synthetic mix/`--synthetic-only`, rich evaluation metrics (macro/weighted precision/recall/F1, per-class metrics, unseen classes, confusion pairs, synthetic holdout), atomic primitive-metadata checkpoint saving, CLI (`python -m ink2text.inknet.train`). |
 
 ### Top-level modules
 
@@ -110,9 +110,9 @@ returns a character to automatic decoding.
 | `support.py` | Optional `DONATE_URL` lookup and browser opener; no payment code. |
 | `version.py` | `__version__`, `DISPLAY_NAME`, `PROTOCOL_VERSION`. Mirrored by `Ink2TextCore/Models/Version.swift`. |
 
-Only the `inknet/` modules (`model.py`, `preprocess.py`, `synthetic.py`, and
-`train.py`) import torch. The recognition modules and bridge do not require
-torch unless a checkpoint is configured.
+Only `ink2text/inknet/model.py` and `ink2text/inknet/train.py` import torch (or
+torchvision). `preprocess.py`, `synthetic.py`, the recognition modules, and the
+bridge do not require torch unless a checkpoint is configured.
 
 ## Swift package: `apps/Ink2Text/`
 
@@ -189,7 +189,8 @@ actions all stay local; corrections are cleared with `DELETE /v1/corrections`.
 | `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, correction learning, warnings, JSON shape |
 | `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, corrections, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_support.py` | Optional donation link behaviour |
-| `tests/test_training.py` | IDX parsing, label mapping, glyph framing, rich metrics, synthetic mix/only training, checkpoint loading, CLI validation |
+| `tests/test_training.py` | IDX parsing, label mapping, glyph framing, rich metrics, synthetic mix/only training, worker seeding, compact model/ONNX contract, safe checkpoint loading, CLI validation |
+| `tests/test_package.py` | Lazy package exports, torch/torchvision import isolation, and torch-free preprocessing/synthetic imports |
 | `tests/test_synthetic.py` | Synthetic charset coverage, font discovery, glyph rendering, deterministic balanced dataset |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options and segmentation ratios, response and health decoding |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |

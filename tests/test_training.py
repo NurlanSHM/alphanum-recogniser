@@ -5,15 +5,36 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
+import onnx
 import torch
 from PIL import Image, ImageDraw
 from torch.utils.data import DataLoader, Dataset
 
+from ink2text.inknet import synthetic as synth
 from ink2text.inknet import train as trainer
-from ink2text.inknet.model import InkNet, TorchClassifier
+from ink2text.inknet.model import InkNet, TorchClassifier, export_onnx
 from ink2text.recognition.charset import CLASSES, INDEX, NUM_CLASSES
+
+
+class _OpaqueMetadata:
+    """Object that requires unsafe pickle loading and must not round-trip."""
+
+
+def _make_dataset_root(directory: str) -> Path:
+    root = Path(directory)
+    raw = root / "EMNIST" / "raw"
+    raw.mkdir(parents=True)
+    rng = np.random.default_rng(3)
+    for prefix, count in (("train", 16), ("test", 6)):
+        images = (rng.random((count, 28, 28)) > 0.82).astype(np.uint8) * 255
+        labels = [index % len(trainer.BYCLASS_CHARS) for index in range(count)]
+        _write_images(raw / f"emnist-byclass-{prefix}-images-idx3-ubyte", images)
+        _write_labels(raw / f"emnist-byclass-{prefix}-labels-idx1-ubyte", labels)
+    return root
 
 
 def _write_images(path: Path, images: np.ndarray) -> None:
@@ -119,16 +140,7 @@ class FitGlyphTests(unittest.TestCase):
 
 class DatasetTests(unittest.TestCase):
     def _make_root(self, directory: str) -> Path:
-        root = Path(directory)
-        raw = root / "EMNIST" / "raw"
-        raw.mkdir(parents=True)
-        rng = np.random.default_rng(3)
-        for prefix, count in (("train", 16), ("test", 6)):
-            images = (rng.random((count, 28, 28)) > 0.82).astype(np.uint8) * 255
-            labels = [index % len(trainer.BYCLASS_CHARS) for index in range(count)]
-            _write_images(raw / f"emnist-byclass-{prefix}-images-idx3-ubyte", images)
-            _write_labels(raw / f"emnist-byclass-{prefix}-labels-idx1-ubyte", labels)
-        return root
+        return _make_dataset_root(directory)
 
     def test_dataset_maps_targets_and_limits_deterministically(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -161,6 +173,98 @@ class DatasetTests(unittest.TestCase):
                 self.assertEqual(tuple(image.shape), (1, 64, 64))
                 self.assertGreater(float(image.max()), 0.0)
 
+    def test_synthetic_torch_wrapper_converts_arrays_for_loading(self) -> None:
+        source = synth.SyntheticAscii(
+            2, train=False, augment=False, classes=("!", "~")
+        )
+        wrapped = trainer._TorchSynthetic(source)
+
+        image, target = wrapped[0]
+
+        self.assertIsInstance(image, torch.Tensor)
+        self.assertEqual(tuple(image.shape), (1, 64, 64))
+        self.assertEqual(image.dtype, torch.float32)
+        self.assertEqual(target, source[0][1])
+
+    def test_worker_seeding_uses_worker_info(self) -> None:
+        info = SimpleNamespace(id=1, seed=12345)
+        with (
+            patch.object(trainer, "get_worker_info", return_value=info),
+            patch.object(trainer.random, "seed") as random_seed,
+            patch.object(trainer.np.random, "seed") as numpy_seed,
+            patch.object(trainer.torch, "manual_seed") as torch_seed,
+        ):
+            trainer._seed_worker(1)
+
+        random_seed.assert_called_once_with(12345)
+        numpy_seed.assert_called_once_with(12345)
+        torch_seed.assert_called_once_with(12345)
+
+        with (
+            patch.object(trainer, "get_worker_info", return_value=None),
+            patch.object(trainer.torch, "manual_seed") as torch_seed,
+        ):
+            trainer._seed_worker(0)
+        torch_seed.assert_not_called()
+
+    def test_emnist_worker_rng_is_worker_specific_and_repeatable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = _make_dataset_root(directory)
+
+            def draws(worker_id: int, seed: int) -> list[float]:
+                info = SimpleNamespace(id=worker_id, seed=seed)
+                with patch.object(trainer, "get_worker_info", return_value=info):
+                    dataset = trainer.EmnistByClass(
+                        root, train=True, augment=True, seed=5
+                    )
+                    rng = dataset._worker_rng()
+                    return [float(rng.random()) for _ in range(4)]
+
+            first = draws(0, 1000)
+            second = draws(1, 1001)
+            repeat = draws(0, 1000)
+
+        self.assertNotEqual(first, second)
+        self.assertEqual(first, repeat)
+
+
+class ModelArchitectureTests(unittest.TestCase):
+    def test_classifier_head_is_compact_and_has_expected_parameter_count(self) -> None:
+        model = InkNet(NUM_CLASSES)
+
+        parameters = sum(parameter.numel() for parameter in model.parameters())
+        self.assertEqual(parameters, 688_447)
+        self.assertIsInstance(model.features[-1], torch.nn.AdaptiveAvgPool2d)
+        self.assertEqual(tuple(model.classifier[2].weight.shape), (256, 2048))
+        with torch.inference_mode():
+            output = model(torch.zeros(2, 1, 64, 64))
+        self.assertEqual(tuple(output.shape), (2, NUM_CLASSES))
+
+    def test_onnx_export_preserves_contract_and_opset(self) -> None:
+        model = InkNet(NUM_CLASSES)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "inknet.onnx"
+            exported = export_onnx(model, path)
+            graph = onnx.load(str(exported))
+            onnx.checker.check_model(graph)
+
+        self.assertEqual(exported, path)
+        default_opsets = [
+            operator.version
+            for operator in graph.opset_import
+            if operator.domain in ("", "ai.onnx")
+        ]
+        self.assertEqual(default_opsets, [17])
+        input_shape = graph.graph.input[0].type.tensor_type.shape.dim
+        self.assertEqual(input_shape[0].dim_param, "batch")
+        self.assertEqual(
+            [dimension.dim_value for dimension in input_shape[1:]],
+            [1, 64, 64],
+        )
+        output_shape = graph.graph.output[0].type.tensor_type.shape.dim
+        self.assertEqual(output_shape[0].dim_param, "batch")
+        self.assertEqual(output_shape[1].dim_value, NUM_CLASSES)
+
 
 class CheckpointTests(unittest.TestCase):
     def test_saved_checkpoint_loads_in_classifier(self) -> None:
@@ -185,6 +289,56 @@ class CheckpointTests(unittest.TestCase):
             with torch.inference_mode():
                 output = classifier.model(torch.zeros(2, 1, 64, 64))
             self.assertEqual(tuple(output.shape), (2, NUM_CLASSES))
+
+    def test_unsafe_pickle_requires_explicit_legacy_opt_in(self) -> None:
+        torch.manual_seed(0)
+        model = InkNet(NUM_CLASSES)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "unsafe.pth"
+            torch.save(
+                {
+                    "model_state_dict": model.state_dict(),
+                    "charset": list(CLASSES),
+                    "metadata": _OpaqueMetadata(),
+                },
+                path,
+            )
+
+            with self.assertRaises(ValueError):
+                TorchClassifier(path, device="cpu")
+            with self.assertWarns(RuntimeWarning):
+                classifier = TorchClassifier(path, device="cpu", allow_legacy=True)
+            self.assertEqual(classifier.charset, CLASSES)
+            with torch.inference_mode():
+                output = classifier.model(torch.zeros(1, 1, 64, 64))
+            self.assertEqual(tuple(output.shape), (1, NUM_CLASSES))
+
+    def test_save_rejects_non_primitive_metadata(self) -> None:
+        model = InkNet(NUM_CLASSES)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "unsafe.pth"
+            with self.assertRaises(ValueError):
+                trainer.save_checkpoint(path, model, {"bad": _OpaqueMetadata()})
+            with self.assertRaises(ValueError):
+                trainer.save_checkpoint(path, model, {1: "bad-key"})
+            self.assertFalse(path.exists())
+
+    def test_previous_head_checkpoint_reports_architecture_change(self) -> None:
+        model = InkNet(NUM_CLASSES)
+        state = model.state_dict()
+        state["classifier.2.weight"] = torch.zeros(256, 128 * 8 * 8)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "old_head.pth"
+            torch.save(
+                {
+                    "model_state_dict": state,
+                    "charset": list(CLASSES),
+                    "metadata": {"architecture": "InkNet-v1"},
+                },
+                path,
+            )
+            with self.assertRaisesRegex(ValueError, "incompatible"):
+                TorchClassifier(path, device="cpu")
 
     def test_cli_rejects_invalid_arguments(self) -> None:
         parser = trainer.build_parser()
@@ -370,6 +524,7 @@ class TrainingPipelineTests(unittest.TestCase):
             payload = torch.load(output, map_location="cpu", weights_only=False)
             metadata = payload["metadata"]
             self.assertTrue(metadata["synthetic_only"])
+            self.assertIn("InkNet-v2", metadata["architecture"])
             self.assertEqual(metadata["emnist_train_samples"], 0)
             self.assertEqual(metadata["synthetic_train_samples"], 12)
             self.assertEqual(metadata["synthetic_test_samples"], 2)

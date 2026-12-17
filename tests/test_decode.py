@@ -109,6 +109,26 @@ class DecodeTests(unittest.TestCase):
 
         self.assertEqual(result, ["h", "e", "l", "l", "o"])
 
+    def test_decode_scores_each_expansion_once(self):
+        class CountingContext:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def score_sequence(
+                self, chars: list[str], spaces_before: list[bool] | None = None
+            ) -> float:
+                self.calls += 1
+                return 0.0
+
+        context = CountingContext()
+        result = decode(
+            [[("A", 0.9), ("B", 0.1)], [("C", 0.8)]],
+            context=context,  # type: ignore[arg-type]
+        )
+
+        self.assertEqual(result, ["A", "C"])
+        self.assertEqual(context.calls, 4)
+
     def test_locked_candidate_is_forced(self):
         result = decode([[("O", 0.99)]], locked={0: "0"})
 

@@ -5,7 +5,7 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.19.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.20.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
@@ -103,7 +103,9 @@ python -m ink2text.bridge --serve --checkpoint inknet_byclass.pth
 ```
 
 Training uses MPS automatically on Apple silicon and falls back to CUDA or CPU.
-No model weights or datasets are committed. See [`MODEL_CARD.md`](docs/MODEL_CARD.md)
+Beta 0.20 uses a smaller 4x4 pooled classifier head (688,447 parameters), so
+checkpoints from earlier releases need to be retrained. No model weights or
+datasets are committed. See [`MODEL_CARD.md`](docs/MODEL_CARD.md)
 for the baseline setup and current limitations.
 
 ### Run the macOS app
@@ -143,12 +145,18 @@ engine.py         lines, characters, bounding boxes, candidates, text
 bridge.py         JSON over stdio or 127.0.0.1 HTTP with a bearer token
 ```
 
-The `ink2text/inknet/` modules (`model.py`, `preprocess.py`, `synthetic.py`,
-and `train.py`) are the only ones that import torch. The recognition pipeline,
-decoding, engine, and bridge can run without a GUI or torch (unless a
-checkpoint is loaded). The public contract
+The `ink2text/inknet/` modules `model.py` and `train.py` are the only ones
+that import torch; `preprocess.py` and `synthetic.py` use NumPy and Pillow
+only. The recognition pipeline, decoding, engine, and bridge can run without a
+GUI or torch (unless a checkpoint is loaded). The public contract
 is intentionally whole-canvas, so a different internal detector or classifier
 can replace the current pipeline without changing clients.
+
+Checkpoints are loaded with `torch.load(..., weights_only=True)` by default and
+must contain only tensors and primitive metadata; legacy pickle files require
+an explicit `allow_legacy=True` opt-in. Beta 0.20 shrinks the InkNet classifier
+head to 4x4 pooled features (688,447 parameters), so checkpoints trained with
+the earlier 8x8 head must be retrained.
 
 For a file-by-file map of the Python package, Swift shell, tests, and "where to
 change what", see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The full wire
@@ -214,7 +222,7 @@ through a pull request.
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
-│   └── SPEC.md                 # Beta 0.19 product and wire specification
+│   └── SPEC.md                 # Beta 0.20 product and wire specification
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
 ├── CONTRIBUTING.md
@@ -249,5 +257,4 @@ assets may carry their own terms; see [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md)
 
 - [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset) for
   the handwritten-character dataset.
-- [PyTorch](https://pytorch.org/) and
-  [torchvision](https://pytorch.org/vision/) for the training stack.
+- [PyTorch](https://pytorch.org/) for the training stack.
