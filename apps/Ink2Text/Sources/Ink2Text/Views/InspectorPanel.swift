@@ -34,6 +34,14 @@ private struct TextPanel: View {
             HStack {
                 Text("Text")
                     .font(.headline)
+                if studio.isTextEdited {
+                    Label("Edited", systemImage: "pencil")
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.16), in: Capsule())
+                        .foregroundStyle(.orange)
+                }
                 Spacer()
                 if !studio.text.isEmpty {
                     Text("\(studio.text.count) character\(studio.text.count == 1 ? "" : "s")")
@@ -42,19 +50,49 @@ private struct TextPanel: View {
                 }
             }
 
-            ScrollView {
-                Text(studio.text.isEmpty ? "Nothing recognised yet." : studio.text)
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(studio.text.isEmpty ? .secondary : .primary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
+            ZStack(alignment: .topLeading) {
+                if studio.text.isEmpty {
+                    Text("Nothing recognised yet. Type here to write or correct text.")
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 14)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(
+                    text: Binding(
+                        get: { studio.text },
+                        set: { studio.setTextOverride($0) }
+                    )
+                )
+                .font(.system(.body, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .accessibilityLabel("Recognised text")
             }
             .frame(minHeight: 112, maxHeight: 210)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
             .overlay {
                 RoundedRectangle(cornerRadius: 10)
                     .strokeBorder(Color(nsColor: .separatorColor))
+            }
+
+            HStack(spacing: 8) {
+                if studio.isTextEdited {
+                    Text("Local edit overrides live recognition until restored.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Restore") {
+                        studio.restoreRecognisedText()
+                    }
+                    .controlSize(.small)
+                    .help("Return to the live recognised text")
+                } else {
+                    Text("Type directly in the box to make a free-form edit.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -152,6 +190,7 @@ private struct CharacterChip: View {
 
 private struct ModelCard: View {
     @Environment(StudioModel.self) private var studio
+    @State private var customCharacter = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -195,6 +234,25 @@ private struct ModelCard: View {
                 }
 
                 HStack(spacing: 8) {
+                    Text("Other")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("Char", text: $customCharacter)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body.monospaced())
+                        .frame(width: 52)
+                        .onSubmit { applyCustomCharacter() }
+                        .accessibilityLabel("Custom character")
+                    Button("Lock") {
+                        applyCustomCharacter()
+                    }
+                    .controlSize(.small)
+                    .disabled(!studio.canApplyOverrides || customCharacter.count != 1)
+                    .help("Lock this character to any printable non-space ASCII glyph")
+                    Spacer()
+                }
+
+                HStack(spacing: 8) {
                     if view.character.locked {
                         Button {
                             Task { await studio.releaseLock() }
@@ -205,7 +263,7 @@ private struct ModelCard: View {
                         .disabled(!studio.canApplyOverrides)
                         .help("Return this character to automatic recognition")
                     } else if !view.character.candidates.isEmpty {
-                        Text("Click a guess to lock it.")
+                        Text("Click a guess or enter a custom character to lock it.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -250,6 +308,16 @@ private struct ModelCard: View {
         .overlay {
             RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(Color(nsColor: .separatorColor))
+        }
+    }
+
+    private func applyCustomCharacter() {
+        let value = customCharacter
+        Task {
+            await studio.chooseCharacter(value)
+            if studio.lastError == nil {
+                customCharacter = ""
+            }
         }
     }
 }

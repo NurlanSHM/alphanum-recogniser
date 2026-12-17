@@ -79,6 +79,8 @@ public protocol InkRecognitionEngine: Sendable {
         char: String
     ) async throws
     func unlockCharacter(documentID: String, characterID: String) async throws
+    func corrections() async throws -> CorrectionSummary
+    func clearCorrections() async throws
 }
 
 /// HTTP client for the loopback bridge.
@@ -141,6 +143,17 @@ public actor LoopbackBridgeClient: InkRecognitionEngine {
             UnlockRequest(documentID: documentID, characterID: characterID)
         )
         _ = try await send(path: "/v1/unlock", method: "POST", body: body)
+    }
+
+    public func corrections() async throws -> CorrectionSummary {
+        try decode(
+            CorrectionSummary.self,
+            from: await send(path: "/v1/corrections", method: "GET")
+        )
+    }
+
+    public func clearCorrections() async throws {
+        _ = try await send(path: "/v1/corrections", method: "DELETE")
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {

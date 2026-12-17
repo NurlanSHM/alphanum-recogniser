@@ -1,0 +1,191 @@
+"""Local correction memory: feature extraction, persistence, and reranking."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+from ink2text.recognition.personalize import (
+    FEATURE_SIZE,
+    CorrectionMemory,
+    cosine_similarity,
+    extract_feature,
+)
+
+
+def _feature(active: int = 0) -> list[float]:
+    values = [0.0] * FEATURE_SIZE
+    values[active % FEATURE_SIZE] = 1.0
+    return values
+
+
+class FeatureTests(unittest.TestCase):
+    def test_extract_feature_is_compact_and_unit_range(self):
+        image = Image.new("L", (64, 64), 0)
+        ImageDraw.Draw(image).rectangle((12, 8, 50, 56), fill=255)
+        feature = extract_feature(image)
+
+        self.assertEqual(len(feature), FEATURE_SIZE)
+        self.assertGreater(max(feature), 0.5)
+        self.assertGreaterEqual(min(feature), 0.0)
+        self.assertLessEqual(max(feature), 1.0)
+
+    def test_extract_feature_tracks_shape_changes(self):
+        left = Image.new("L", (64, 64), 0)
+        ImageDraw.Draw(left).rectangle((8, 10, 24, 54), fill=255)
+        right = Image.new("L", (64, 64), 0)
+        ImageDraw.Draw(right).rectangle((34, 10, 50, 54), fill=255)
+        blank = Image.new("L", (64, 64), 0)
+
+        self.assertGreater(cosine_similarity(extract_feature(left), extract_feature(left)), 0.999)
+        self.assertEqual(cosine_similarity(extract_feature(left), extract_feature(blank)), 0.0)
+        self.assertLess(
+            cosine_similarity(extract_feature(left), extract_feature(right)),
+            0.99,
+        )
+
+    def test_cosine_similarity_validates_lengths(self):
+        self.assertAlmostEqual(cosine_similarity([1.0, 0.0], [1.0, 0.0]), 1.0)
+        self.assertEqual(cosine_similarity([1.0, 0.0], [0.0, 1.0]), 0.0)
+        self.assertEqual(cosine_similarity([0.0, 0.0], [1.0, 0.0]), 0.0)
+        with self.assertRaises(ValueError):
+            cosine_similarity([1.0], [1.0, 0.0])
+
+
+class CorrectionMemoryTests(unittest.TestCase):
+    def test_record_stats_remove_and_clear(self):
+        memory = CorrectionMemory()
+        memory.record("doc:c1", _feature(0), "0", created=10.0)
+        memory.record("doc:c2", _feature(1), "0", created=11.0)
+        memory.record("doc:c3", _feature(2), "O", created=12.0)
+
+        self.assertEqual(len(memory), 3)
+        self.assertEqual(
+            memory.stats(),
+            {
+                "count": 3,
+                "characters": [
+                    {"char": "0", "count": 2},
+                    {"char": "O", "count": 1},
+                ],
+            },
+        )
+
+        self.assertTrue(memory.remove("doc:c1"))
+        self.assertFalse(memory.remove("doc:missing"))
+        self.assertEqual(memory.stats()["count"], 2)
+
+        memory.clear()
+        self.assertEqual(len(memory), 0)
+        self.assertEqual(memory.stats(), {"count": 0, "characters": []})
+
+    def test_record_validates_values(self):
+        memory = CorrectionMemory()
+        invalid = [
+            ("", _feature(0), "0"),
+            ("doc:c", _feature(0), " "),
+            ("doc:c", _feature(0), "AB"),
+            ("doc:c", [0.0] * FEATURE_SIZE, "0"),
+            ("doc:c", [0.5] * (FEATURE_SIZE - 1), "0"),
+            ("doc:c", [2.0] + [0.0] * (FEATURE_SIZE - 1), "0"),
+            ("doc:c", [True] + [0.0] * (FEATURE_SIZE - 1), "0"),
+        ]
+        for source, feature, char in invalid:
+            with self.subTest(source=source, char=char):
+                with self.assertRaises(ValueError):
+                    memory.record(source, feature, char)
+        with self.assertRaises(ValueError):
+            memory.record("doc:c", _feature(0), "0", created=float("nan"))
+        self.assertEqual(len(memory), 0)
+
+    def test_replaces_same_source_and_prunes_oldest(self):
+        memory = CorrectionMemory(max_prototypes=2)
+        memory.record("doc:c1", _feature(0), "O")
+        memory.record("doc:c2", _feature(1), "O")
+        memory.record("doc:c1", _feature(2), "0")
+
+        self.assertEqual(len(memory), 2)
+        self.assertEqual(memory.rerank([("O", 0.9)], _feature(2), top_k=3)[0][0], "0")
+        self.assertEqual(memory.rerank([("O", 0.9)], _feature(0), top_k=3)[0][0], "O")
+
+        memory.record("doc:c3", _feature(3), "8")
+        self.assertEqual(memory.rerank([("O", 0.9)], _feature(1), top_k=3)[0][0], "O")
+        self.assertEqual(memory.rerank([("O", 0.9)], _feature(0), top_k=3)[0][0], "O")
+
+    def test_persists_and_reloads_atomically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "nested" / "corrections.json"
+            memory = CorrectionMemory(path)
+            memory.record("doc-1:c:a", _feature(5), "0", created=123.0)
+
+            self.assertTrue(path.is_file())
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(raw["version"], 1)
+            self.assertEqual(raw["prototypes"][0]["source"], "doc-1:c:a")
+            self.assertEqual(raw["prototypes"][0]["feature"][5], 255)
+
+            reloaded = CorrectionMemory(path)
+            self.assertEqual(len(reloaded), 1)
+            ranked = reloaded.rerank([("O", 0.55)], _feature(5), top_k=3)
+            self.assertEqual(ranked[0][0], "0")
+            self.assertGreater(ranked[0][1], 0.9)
+
+            reloaded.remove("doc-1:c:a")
+            self.assertEqual(CorrectionMemory(path).stats()["count"], 0)
+
+    def test_corrupt_file_is_ignored_without_crashing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "corrections.json"
+            path.write_text("{not json", encoding="utf-8")
+            memory = CorrectionMemory(path)
+            self.assertEqual(len(memory), 0)
+            self.assertIsNotNone(memory.load_error)
+
+            path.write_text(json.dumps({"version": 99, "prototypes": []}), encoding="utf-8")
+            self.assertEqual(len(CorrectionMemory(path)), 0)
+
+    def test_rerank_boosts_matching_prototype_and_honours_top_k(self):
+        memory = CorrectionMemory()
+        memory.record("doc:c", _feature(7), "0")
+        candidates = [("O", 0.55), ("Q", 0.20), ("o", 0.10)]
+
+        ranked = memory.rerank(candidates, _feature(7), top_k=3)
+
+        self.assertEqual(ranked[0][0], "0")
+        self.assertGreater(ranked[0][1], 0.9)
+        self.assertEqual([char for char, _ in ranked], ["0", "O", "Q"])
+        truncated = memory.rerank(candidates, _feature(7), top_k=2)
+        self.assertEqual(len(truncated), 2)
+        self.assertEqual(truncated[0][0], "0")
+
+    def test_rerank_keeps_stronger_model_evidence(self):
+        memory = CorrectionMemory()
+        memory.record("doc:c", _feature(7), "0")
+
+        ranked = memory.rerank([("0", 0.995), ("O", 0.004)], _feature(7), top_k=3)
+
+        self.assertEqual(ranked[0], ("0", 0.995))
+
+    def test_rerank_ignores_unmatched_features_and_empty_memory(self):
+        empty = CorrectionMemory()
+        candidates = [("O", 0.55), ("Q", 0.20)]
+        self.assertEqual(empty.rerank(candidates, _feature(0), top_k=5), candidates)
+
+        memory = CorrectionMemory()
+        memory.record("doc:c", _feature(0), "0")
+        self.assertEqual(memory.rerank(candidates, _feature(10), top_k=5), candidates)
+        self.assertEqual(memory.rerank(candidates, None, top_k=5), candidates)
+
+    def test_constructor_validation(self):
+        with self.assertRaises(ValueError):
+            CorrectionMemory(min_similarity=1.5)
+        with self.assertRaises(ValueError):
+            CorrectionMemory(max_prototypes=0)
+
+
+if __name__ == "__main__":
+    unittest.main()

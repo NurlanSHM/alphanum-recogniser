@@ -25,6 +25,7 @@ from .recognition.engine import (
     RecognitionOptions,
     UnavailableClassifier,
 )
+from .recognition.personalize import CorrectionMemory
 from .paths import ensure_app_data_dir
 from .recognition.strokes import DocumentError, InkDocument
 from .version import DISPLAY_NAME, PROTOCOL_VERSION, __version__
@@ -69,6 +70,20 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "protocol": PROTOCOL_VERSION,
                 },
             )
+        elif path == "/v1/corrections":
+            self._send_json(200, self.engine.correction_stats())
+        else:
+            self._send_json(404, {"error": "not found"})
+
+    def do_DELETE(self) -> None:  # noqa: N802 - http.server API
+        if not self._authorized():
+            self._send_json(401, {"error": "unauthorized"})
+            return
+
+        path = urlsplit(self.path).path
+        if path == "/v1/corrections":
+            self.engine.clear_corrections()
+            self._send_json(200, self.engine.correction_stats())
         else:
             self._send_json(404, {"error": "not found"})
 
@@ -257,6 +272,11 @@ def _handle_stdio_payload(engine: Engine, payload: object) -> dict:
             "version": __version__,
             "protocol": PROTOCOL_VERSION,
         }
+    if command == "corrections":
+        return engine.correction_stats()
+    if command == "clear_corrections":
+        engine.clear_corrections()
+        return engine.correction_stats()
     if command in ("lock", "unlock"):
         return _lock_response(engine, payload, lock=command == "lock")
 
@@ -298,14 +318,27 @@ def _lock_response(engine: Engine, payload: dict, *, lock: bool) -> dict:
     }
 
 
-def build_engine(checkpoint: str | Path | None = None) -> Engine:
+def build_engine(
+    checkpoint: str | Path | None = None,
+    *,
+    corrections_path: str | Path | None = None,
+) -> Engine:
     if checkpoint:
         from .inknet.model import TorchClassifier
 
         classifier = TorchClassifier(checkpoint)
     else:
         classifier = UnavailableClassifier()
-    return Engine(classifier, context=load_context())
+    path = (
+        Path(corrections_path).expanduser()
+        if corrections_path
+        else ensure_app_data_dir() / "corrections.json"
+    )
+    return Engine(
+        classifier,
+        context=load_context(),
+        corrections=CorrectionMemory(path),
+    )
 
 
 def _write_token_file(path: Path, token: str) -> None:
@@ -324,13 +357,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stdio", action="store_true", help="serve JSON lines on stdin/stdout")
     parser.add_argument("--recognize", metavar="PATH", help="recognise one JSON document and exit")
     parser.add_argument("--checkpoint", help="InkNet checkpoint to load")
+    parser.add_argument(
+        "--corrections",
+        help="local correction memory JSON path (default: app data directory)",
+    )
     parser.add_argument("--host", default="127.0.0.1", help="loopback address to bind")
     parser.add_argument("--port", type=int, default=0, help="port (0 chooses a free port)")
     parser.add_argument("--token-file", help="write the bearer token here")
     parser.add_argument("--quiet", action="store_true", help="suppress per-request logs")
     args = parser.parse_args(argv)
 
-    engine = build_engine(args.checkpoint)
+    engine = build_engine(args.checkpoint, corrections_path=args.corrections)
 
     if args.recognize:
         return _recognize_once(engine, args.recognize)

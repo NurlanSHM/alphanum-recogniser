@@ -86,6 +86,7 @@ public final class StudioModel {
         }
     }
     public private(set) var recognition: InkRecognition?
+    public private(set) var textOverride: String?
     public private(set) var phase: Phase = .idle
     public private(set) var lastError: String?
     public var selectedCharacterID: String?
@@ -93,6 +94,7 @@ public final class StudioModel {
     // MARK: Connection
 
     public private(set) var connection: Connection = .offline
+    public private(set) var correctionSummary: CorrectionSummary?
     #if os(macOS)
     public private(set) var bridgeConfiguration: BridgeProcess.Configuration?
     #endif
@@ -124,7 +126,20 @@ public final class StudioModel {
 
     // MARK: Derived state
 
-    public var text: String { recognition?.text ?? "" }
+    /// Text shown to the user: an explicit edit wins over live recognition.
+    public var text: String { textOverride ?? recognition?.text ?? "" }
+
+    public var isTextEdited: Bool { textOverride != nil }
+
+    /// Replace the displayed text with a local, free-form correction.
+    public func setTextOverride(_ value: String) {
+        textOverride = value
+    }
+
+    /// Return to the live recognised text.
+    public func restoreRecognisedText() {
+        textOverride = nil
+    }
 
     public var characters: [InkCharacter] { recognition?.characters ?? [] }
 
@@ -155,6 +170,8 @@ public final class StudioModel {
     public var canRedo: Bool { !redoStack.isEmpty }
     public var isBusy: Bool { phase != .idle }
     public var canApplyOverrides: Bool { engine != nil }
+    public var learnedCorrectionCount: Int { correctionSummary?.count ?? 0 }
+    public var hasLearnedCorrections: Bool { learnedCorrectionCount > 0 }
 
     public var hasCustomSegmentation: Bool {
         options.spaceRatio != nil
@@ -220,6 +237,7 @@ public final class StudioModel {
         redoStack.removeAll()
         strokes = []
         recognition = nil
+        textOverride = nil
         selectedCharacterID = nil
         cancelRecognition()
         phase = .idle
@@ -227,6 +245,7 @@ public final class StudioModel {
 
     public func clearText() {
         recognition = nil
+        textOverride = nil
         selectedCharacterID = nil
         cancelRecognition()
         phase = .idle
@@ -240,6 +259,7 @@ public final class StudioModel {
         undoStack.removeAll()
         redoStack.removeAll()
         recognition = nil
+        textOverride = nil
         selectedCharacterID = nil
         lastError = nil
         phase = .idle
@@ -326,17 +346,33 @@ public final class StudioModel {
     /// Lock the selected character to one of the model's guesses on the
     /// Python side, then refresh recognition so the new text is shown.
     public func chooseAlternative(_ candidate: InkCandidate) async {
+        await lockSelectedCharacter(candidate.char)
+    }
+
+    /// Lock the selected character to any printable non-space ASCII glyph,
+    /// including one the model did not propose.
+    public func chooseCharacter(_ raw: String) async {
+        guard raw.count == 1, let scalar = raw.unicodeScalars.first,
+              (0x21...0x7E).contains(scalar.value) else {
+            lastError = "Enter one printable ASCII character (not a space)."
+            return
+        }
+        await lockSelectedCharacter(raw)
+    }
+
+    private func lockSelectedCharacter(_ char: String) async {
         guard let engine, let character = selectedCharacter else { return }
         let targetDocument = documentID
         do {
             try await engine.lockCharacter(
                 documentID: targetDocument,
                 characterID: character.id,
-                char: candidate.char
+                char: char
             )
             guard documentID == targetDocument else { return }
             lastError = nil
             selectedCharacterID = character.id
+            await refreshCorrections()
             scheduleRecognition(immediately: true)
         } catch {
             guard documentID == targetDocument else { return }
@@ -356,7 +392,43 @@ public final class StudioModel {
             guard documentID == targetDocument else { return }
             lastError = nil
             selectedCharacterID = character.id
+            await refreshCorrections()
             scheduleRecognition(immediately: true)
+        } catch {
+            guard documentID == targetDocument else { return }
+            lastError = error.localizedDescription
+        }
+    }
+
+    /// Replace the local correction statistics with the engine's latest view.
+    public func refreshCorrections() async {
+        guard let engine else {
+            correctionSummary = nil
+            return
+        }
+        do {
+            correctionSummary = try await engine.corrections()
+        } catch {
+            // Statistics are diagnostic; a transient failure should not
+            // interrupt recognition or erase the last known summary.
+        }
+    }
+
+    /// Forget every correction prototype learned from manual overrides.
+    public func clearLearnedCorrections() async {
+        guard let engine else { return }
+        let targetDocument = documentID
+        do {
+            try await engine.clearCorrections()
+            guard documentID == targetDocument else {
+                await refreshCorrections()
+                return
+            }
+            lastError = nil
+            await refreshCorrections()
+            if !strokes.isEmpty {
+                scheduleRecognition(immediately: true)
+            }
         } catch {
             guard documentID == targetDocument else { return }
             lastError = error.localizedDescription
@@ -394,10 +466,14 @@ public final class StudioModel {
             let client = LoopbackBridgeClient(handshake: handshake)
             async let health = client.health()
             async let info = client.version()
-            let (loadedHealth, versionInfo) = try await (health, info)
+            async let summary = client.corrections()
+            let (loadedHealth, versionInfo, correctionSnapshot) = try await (
+                health, info, summary
+            )
             bridge = process
             engine = client
             remoteDisplayName = versionInfo.display
+            correctionSummary = correctionSnapshot
             connection = .ready(loadedHealth)
             if !strokes.isEmpty { scheduleRecognition(immediately: true) }
         } catch {
@@ -422,6 +498,7 @@ public final class StudioModel {
         bridge = nil
         engine = nil
         connection = .offline
+        correctionSummary = nil
     }
     #else
     public func reconnect() async {
@@ -432,6 +509,7 @@ public final class StudioModel {
         cancelRecognition()
         engine = nil
         connection = .offline
+        correctionSummary = nil
     }
     #endif
 

@@ -98,6 +98,31 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("Corrections") {
+                LabeledContent(
+                    "Learned samples",
+                    value: "\(studio.learnedCorrectionCount)"
+                )
+                if let summary = studio.correctionSummary, !summary.characters.isEmpty {
+                    Text(correctionBreakdown(summary))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Manual overrides teach the recogniser on this Mac only. Features never leave the machine.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Clear Learned Corrections") {
+                        Task { await studio.clearLearnedCorrections() }
+                    }
+                    .controlSize(.small)
+                    .disabled(!studio.hasLearnedCorrections || !studio.canApplyOverrides)
+                }
+            }
+
             Section("Segmentation") {
                 RatioControl(
                     title: "Space threshold",
@@ -172,10 +197,20 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 640)
+        .frame(width: 500, height: 720)
         .onChange(of: studio.options) { _, _ in
             studio.scheduleRecognition()
         }
+        .task {
+            await studio.refreshCorrections()
+        }
+    }
+
+    private func correctionBreakdown(_ summary: CorrectionSummary) -> String {
+        summary.characters
+            .prefix(12)
+            .map { "'\($0.char)' ×\($0.count)" }
+            .joined(separator: "  ")
     }
 
     private var statusColor: Color {

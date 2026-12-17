@@ -150,6 +150,30 @@ public struct InkRecognition: Codable, Equatable, Sendable {
     }
 }
 
+/// One corrected character and how many local prototypes use that label.
+public struct CorrectionCount: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var char: String
+    public var count: Int
+
+    public init(char: String, count: Int) {
+        self.char = char
+        self.count = count
+    }
+
+    public var id: String { char }
+}
+
+/// Response from `GET /v1/corrections` and `DELETE /v1/corrections`.
+public struct CorrectionSummary: Codable, Equatable, Sendable {
+    public var count: Int
+    public var characters: [CorrectionCount]
+
+    public init(count: Int = 0, characters: [CorrectionCount] = []) {
+        self.count = count
+        self.characters = characters
+    }
+}
+
 /// Response from `/v1/health`.
 public struct BridgeHealth: Codable, Equatable, Sendable {
     public var status: String
