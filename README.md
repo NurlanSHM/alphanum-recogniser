@@ -5,7 +5,7 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.14.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.15.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
@@ -28,6 +28,10 @@ eventual product target; Windows follows later.
 - **Confidence locking.** A character is locked once it is decoded with at
   least 95% confidence and is stable across frames. Locked characters are
   reported as stale instead of silently rewritten when later evidence differs.
+- **Manual character corrections.** Select a character chip, then click one of
+  the model's top guesses to lock that character as an override. Release the
+  lock to return to automatic decoding; manual overrides are never marked
+  stale.
 - **Context disambiguation.** A candidate lattice combines look-alike priors,
   an optional word list, and letter/digit class priors for characters such as
   `O/0`, `l/1/I`, `S/5`, `Z/2`, and `B/8`.
@@ -35,8 +39,8 @@ eventual product target; Windows follows later.
   a zoomable, pannable canvas with undo/redo, new drawing, copy text, and save
   canvas as PNG.
 - **Model view.** A card shows a 64x64 crop of the selected character, its top
-  guesses, confidence bars, and whether the signal is confident, unsure, or
-  empty.
+  guesses with clickable lock actions, confidence bars, lock/stale state, and
+  whether the signal is confident, unsure, or empty.
 - **Local bridge.** The Swift shell and any other local client talk to the
   Python core over loopback HTTP with a one-time bearer token, or over stdio.
 - **Training pipeline.** `python -m ink2text.inknet.train` trains InkNet from EMNIST
@@ -105,7 +109,7 @@ render.py         64x64 grayscale crops, ink-cropped and centred by mass
 InkNet            CNN classifier -> 95-class softmax probabilities
       |
       v
-decode.py         candidate lattice + context + confidence locking
+decode.py         candidate lattice, context, automatic and manual locks
       |
       v
 engine.py         lines, characters, bounding boxes, candidates, text
@@ -124,7 +128,7 @@ For a file-by-file map of the Python package, Swift shell, tests, and "where to
 change what", see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The full wire
 schema and product decisions are in [`docs/SPEC.md`](docs/SPEC.md).
 
-The output layer has slots for all 95 printable ASCII characters. The Beta 0.14
+The output layer has slots for all 95 printable ASCII characters. The current
 baseline is supervised on EMNIST ByClass: 62 classes covering digits, upper-case
 letters, and lower-case letters. The remaining 33 punctuation and symbol slots
 have no training labels yet, so punctuation is not reliable in this release.
@@ -158,7 +162,7 @@ through a pull request.
 │   │   ├── strokes.py          # Vector strokes and JSON validation
 │   │   ├── segment.py          # Lines, characters, and inferred spaces
 │   │   ├── render.py           # 64x64 crops and PNG export
-│   │   ├── decode.py           # Candidate lattice, context, locking
+│   │   ├── decode.py           # Candidate lattice, context, auto/manual locks
 │   │   ├── engine.py           # Whole-canvas recognition contract
 │   │   └── data/words.txt      # Small bundled context word list
 │   ├── inknet/                 # Model and training (torch-importing modules)
@@ -179,7 +183,7 @@ through a pull request.
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
-│   └── SPEC.md                 # Beta 0.14 product and wire specification
+│   └── SPEC.md                 # Beta 0.15 product and wire specification
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
 ├── CONTRIBUTING.md

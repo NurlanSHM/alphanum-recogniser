@@ -73,6 +73,12 @@ public protocol InkRecognitionEngine: Sendable {
         _ document: InkCanvasDocument,
         options: InkRecognitionOptions
     ) async throws -> InkRecognition
+    func lockCharacter(
+        documentID: String,
+        characterID: String,
+        char: String
+    ) async throws
+    func unlockCharacter(documentID: String, characterID: String) async throws
 }
 
 /// HTTP client for the loopback bridge.
@@ -119,6 +125,24 @@ public actor LoopbackBridgeClient: InkRecognitionEngine {
         return try decode(InkRecognition.self, from: data)
     }
 
+    public func lockCharacter(
+        documentID: String,
+        characterID: String,
+        char: String
+    ) async throws {
+        let body = try JSONEncoder().encode(
+            LockRequest(documentID: documentID, characterID: characterID, char: char)
+        )
+        _ = try await send(path: "/v1/lock", method: "POST", body: body)
+    }
+
+    public func unlockCharacter(documentID: String, characterID: String) async throws {
+        let body = try JSONEncoder().encode(
+            UnlockRequest(documentID: documentID, characterID: characterID)
+        )
+        _ = try await send(path: "/v1/unlock", method: "POST", body: body)
+    }
+
     private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         do {
             return try JSONDecoder().decode(type, from: data)
@@ -162,5 +186,27 @@ public actor LoopbackBridgeClient: InkRecognitionEngine {
             let error: String
         }
         return (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error ?? ""
+    }
+}
+
+private struct LockRequest: Encodable {
+    let documentID: String
+    let characterID: String
+    let char: String
+
+    private enum CodingKeys: String, CodingKey {
+        case documentID = "document_id"
+        case characterID = "character_id"
+        case char
+    }
+}
+
+private struct UnlockRequest: Encodable {
+    let documentID: String
+    let characterID: String
+
+    private enum CodingKeys: String, CodingKey {
+        case documentID = "document_id"
+        case characterID = "character_id"
     }
 }

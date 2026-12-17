@@ -23,7 +23,9 @@ recognition pipeline (ink2text/recognition/)
 
 Drawings stay as vector strokes until the recogniser renders one 64x64 crop per
 character cluster. Space and newline are derived from stroke geometry, never
-from the classifier. Character locks are keyed by `document_id` + cluster id.
+from the classifier. Characters are locked automatically at high confidence or
+manually through `/v1/lock`, keyed by `document_id` + cluster id; `/v1/unlock`
+returns a character to automatic decoding.
 
 ## Repository map
 
@@ -46,7 +48,7 @@ from the classifier. Character locks are keyed by `document_id` + cluster id.
 ├── docs/
 │   ├── ARCHITECTURE.md           This file: flow and file ownership
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
-│   └── SPEC.md                   Beta 0.14 product/wire specification
+│   └── SPEC.md                   Beta 0.15 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── paths.py                  Platform data directories
@@ -85,8 +87,8 @@ from the classifier. Character locks are keyed by `document_id` + cluster id.
 | `strokes.py` | `Point`, `Stroke`, `BBox`, `InkDocument`, and strict JSON validation/limits. |
 | `segment.py` | Groups strokes into line bands, merges strokes into characters, infers spaces and line breaks. |
 | `render.py` | Draws one cluster or a whole document to a PIL image; creates centred 64x64 crops for the model. |
-| `decode.py` | Candidate normalisation, beam-search decoding, soft context model, word list loading, and `LockStore`. |
-| `engine.py` | Whole-canvas contract: runs segmentation, renders crops, calls the classifier, locks characters, returns positioned `RecognitionResult`. |
+| `decode.py` | Candidate normalisation, beam-search decoding, soft context model, word list loading, automatic and manual locks (`LockStore`). |
+| `engine.py` | Whole-canvas contract: runs segmentation, renders crops, calls the classifier, applies automatic and manual locks, returns positioned `RecognitionResult`. |
 | `data/words.txt` | Optional context word list used by `decode.load_context()`. |
 
 ### `ink2text/inknet/` — model and training
@@ -100,7 +102,7 @@ from the classifier. Character locks are keyed by `document_id` + cluster id.
 
 | File | Responsibility |
 | --- | --- |
-| `bridge.py` | Loopback HTTP server (`--serve`) and stdio loop (`--stdio`), bearer-token handshake, `/v1/health`, `/v1/version`, `/v1/recognize`, one-shot `--recognize`. |
+| `bridge.py` | Loopback HTTP server (`--serve`) and stdio loop (`--stdio`), bearer-token handshake, `/v1/health`, `/v1/version`, `/v1/recognize`, `/v1/lock`, `/v1/unlock`, one-shot `--recognize`. |
 | `paths.py` | OS-appropriate data/settings directories and bridge token files. |
 | `support.py` | Optional `DONATE_URL` lookup and browser opener; no payment code. |
 | `version.py` | `__version__`, `DISPLAY_NAME`, `PROTOCOL_VERSION`. Mirrored by `Ink2TextCore/Models/Version.swift`. |
@@ -123,14 +125,14 @@ modules and bridge do not require torch unless a checkpoint is configured.
 
 | File | Responsibility |
 | --- | --- |
-| `BridgeClient.swift` | Authenticated HTTP calls to the loopback bridge. |
+| `BridgeClient.swift` | Authenticated HTTP calls to the loopback bridge, including recognize, lock, and unlock. |
 | `BridgeProcess.swift` | Launches/stops the Python bridge, reads the handshake, finds Python/repo/checkpoint (`BridgeLocator`), cleans up on termination. |
 
 ### `Ink2TextStudio` — observable state
 
 | File | Responsibility |
 | --- | --- |
-| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, stale-result rejection, connection lifecycle, bridge configuration. |
+| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, stale-result rejection, manual override actions, connection lifecycle, bridge configuration. |
 
 ### `Ink2Text` — SwiftUI + AppKit UI
 
@@ -141,12 +143,13 @@ modules and bridge do not require torch unless a checkpoint is configured.
 | `Canvas/DrawingCanvas.swift` | AppKit `NSViewRepresentable` canvas: drawing, pan, zoom, double-click fit. |
 | `Canvas/CanvasExporter.swift` | Renders strokes to PNG data for saving the canvas. |
 | `Views/StudioView.swift` | Main split layout, toolbar, copy text, save PNG. |
-| `Views/InspectorPanel.swift` | Text panel, character strip/chips, model card, warnings, footer. |
+| `Views/InspectorPanel.swift` | Text panel, character strip/chips, model card with clickable candidate locks and release, warnings, footer. |
 | `Views/CharacterCrop.swift` | 64x64 crop preview for the selected character. |
 | `Views/SettingsView.swift` | Engine status, connection controls, recognition options, about, support. |
 
 The Swift wire format mirrors the Python JSON contract and must not invent
-fields. Editable text and manual alternatives are not implemented yet.
+fields. Manual character alternatives use the bridge's lock/unlock payloads;
+free-form editing of recognised text is not implemented yet.
 
 ## Where to change what
 
@@ -156,9 +159,9 @@ fields. Editable text and manual alternatives are not implemented yet.
 | Stroke JSON shape, validation, or limits | `ink2text/recognition/strokes.py` and `apps/Ink2Text/Sources/Ink2TextCore/Models/Document.swift` |
 | Line/character merging or space threshold | `ink2text/recognition/segment.py` (and `RecognitionOptions` if exposed) |
 | Crop framing for the classifier | `ink2text/recognition/render.py`; keep `fit_glyph` in `inknet/train.py` in sync |
-| Candidate ranking, context, locking | `ink2text/recognition/decode.py` |
+| Candidate ranking, context, locking, and manual overrides | `ink2text/recognition/decode.py` and `engine.py` |
 | Whole-canvas response shape or warnings | `ink2text/recognition/engine.py` and `Ink2TextCore/Models/Recognition.swift` |
-| Bridge routes, auth, handshake | `ink2text/bridge.py` and `Ink2TextCore/Bridge/BridgeClient.swift` / `BridgeProcess.swift` |
+| Bridge routes, auth, handshake, override payloads | `ink2text/bridge.py` and `Ink2TextCore/Bridge/BridgeClient.swift` / `BridgeProcess.swift` |
 | Bridge launch location or environment | `Ink2TextCore/Bridge/BridgeProcess.swift` (`BridgeLocator`) |
 | Model architecture or ONNX export | `ink2text/inknet/model.py` |
 | Training data, augmentation, metrics, checkpointing | `ink2text/inknet/train.py` |
@@ -175,14 +178,14 @@ fields. Editable text and manual alternatives are not implemented yet.
 | `tests/test_strokes.py` | Document JSON round trip and validation errors |
 | `tests/test_segment.py` | Characters, spaces, dots/crossbars, line bands |
 | `tests/test_render.py` | 64x64 cluster crops and full-document export |
-| `tests/test_decode.py` | Candidate normalisation, context decoding, lock store |
-| `tests/test_engine.py` | Whole-canvas engine, locking isolation, warnings, JSON shape |
-| `tests/test_bridge.py` | Token auth, health/version, recognize, error responses, non-loopback bind, stdio mode, one-shot CLI |
+| `tests/test_decode.py` | Candidate normalisation, context decoding, automatic and manual locks |
+| `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, warnings, JSON shape |
+| `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_support.py` | Optional donation link behaviour |
 | `tests/test_training.py` | IDX parsing, label mapping, glyph framing, checkpoint loading, CLI validation |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options, response and health decoding |
-| `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live integration |
-| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, stale results, model-view state |
+| `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock |
+| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, stale results, model-view state, override actions |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake
 classifier; it is not a test file itself.

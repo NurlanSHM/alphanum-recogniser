@@ -38,7 +38,7 @@ final class BridgeContractTests: XCTestCase {
     }
 
     func testIPv6HandshakeIsBracketed() {
-        let handshake = BridgeHandshake(host: "::1", port: 9000, token: "t", version: "0.14.0")
+        let handshake = BridgeHandshake(host: "::1", port: 9000, token: "t", version: "0.15.0")
         XCTAssertEqual(handshake.baseURL.absoluteString, "http://[::1]:9000")
     }
 }
@@ -89,6 +89,24 @@ final class BridgeIntegrationTests: XCTestCase {
         XCTAssertEqual(result.protocolVersion, 1)
         XCTAssertEqual(result.lines.count, 1)
         XCTAssertTrue(result.warnings.contains { $0.contains("model is not loaded") })
+
+        try await client.lockCharacter(
+            documentID: "swift-integration",
+            characterID: "c:s1",
+            char: "A"
+        )
+        let locked = try await client.recognize(sampleDocument(), options: .studio)
+        XCTAssertEqual(locked.text, "A")
+        XCTAssertTrue(locked.lines[0].characters[0].locked)
+        XCTAssertFalse(locked.lines[0].characters[0].stale)
+
+        try await client.unlockCharacter(
+            documentID: "swift-integration",
+            characterID: "c:s1"
+        )
+        let unlocked = try await client.recognize(sampleDocument(), options: .studio)
+        XCTAssertEqual(unlocked.text, "?")
+        XCTAssertFalse(unlocked.lines[0].characters[0].locked)
     }
 
     func testBridgeWithCheckpointLoadsModel() async throws {

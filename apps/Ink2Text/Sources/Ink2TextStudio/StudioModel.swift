@@ -154,6 +154,7 @@ public final class StudioModel {
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
     public var isBusy: Bool { phase != .idle }
+    public var canApplyOverrides: Bool { engine != nil }
 
     public var engineVersion: String? {
         if case let .ready(health) = connection { return health.version }
@@ -307,6 +308,46 @@ public final class StudioModel {
 
     public func selectCharacter(id: String?) {
         selectedCharacterID = id
+    }
+
+    /// Lock the selected character to one of the model's guesses on the
+    /// Python side, then refresh recognition so the new text is shown.
+    public func chooseAlternative(_ candidate: InkCandidate) async {
+        guard let engine, let character = selectedCharacter else { return }
+        let targetDocument = documentID
+        do {
+            try await engine.lockCharacter(
+                documentID: targetDocument,
+                characterID: character.id,
+                char: candidate.char
+            )
+            guard documentID == targetDocument else { return }
+            lastError = nil
+            selectedCharacterID = character.id
+            scheduleRecognition(immediately: true)
+        } catch {
+            guard documentID == targetDocument else { return }
+            lastError = error.localizedDescription
+        }
+    }
+
+    /// Drop a lock so the character is decoded and locked automatically again.
+    public func releaseLock() async {
+        guard let engine, let character = selectedCharacter else { return }
+        let targetDocument = documentID
+        do {
+            try await engine.unlockCharacter(
+                documentID: targetDocument,
+                characterID: character.id
+            )
+            guard documentID == targetDocument else { return }
+            lastError = nil
+            selectedCharacterID = character.id
+            scheduleRecognition(immediately: true)
+        } catch {
+            guard documentID == targetDocument else { return }
+            lastError = error.localizedDescription
+        }
     }
 
     // MARK: Connection lifecycle

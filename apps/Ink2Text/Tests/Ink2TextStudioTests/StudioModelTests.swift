@@ -4,6 +4,9 @@ import Ink2TextCore
 
 private actor StubEngine: InkRecognitionEngine {
     private(set) var calls = 0
+    private(set) var lockCalls = 0
+    private(set) var unlockCalls = 0
+    private(set) var locks: [String: String] = [:]
     var result: InkRecognition
     var delay: Duration
 
@@ -13,11 +16,25 @@ private actor StubEngine: InkRecognitionEngine {
     }
 
     func health() async throws -> BridgeHealth {
-        BridgeHealth(status: "ok", version: "0.14.0", protocolVersion: 1, modelLoaded: true)
+        BridgeHealth(status: "ok", version: "0.15.0", protocolVersion: 1, modelLoaded: true)
     }
 
     func version() async throws -> BridgeVersionInfo {
-        BridgeVersionInfo(display: "Ink2Text - Beta 0.14", version: "0.14.0", protocolVersion: 1)
+        BridgeVersionInfo(display: "Ink2Text - Beta 0.15", version: "0.15.0", protocolVersion: 1)
+    }
+
+    func lockCharacter(
+        documentID: String,
+        characterID: String,
+        char: String
+    ) async throws {
+        lockCalls += 1
+        locks[characterID] = char
+    }
+
+    func unlockCharacter(documentID: String, characterID: String) async throws {
+        unlockCalls += 1
+        locks.removeValue(forKey: characterID)
     }
 
     func recognize(
@@ -28,7 +45,26 @@ private actor StubEngine: InkRecognitionEngine {
         if delay > .zero {
             try await Task.sleep(for: delay)
         }
-        return result
+        return applyingLocks(to: result)
+    }
+
+    private func applyingLocks(to recognition: InkRecognition) -> InkRecognition {
+        guard !locks.isEmpty else { return recognition }
+        var updated = recognition
+        for lineIndex in updated.lines.indices {
+            for characterIndex in updated.lines[lineIndex].characters.indices {
+                let id = updated.lines[lineIndex].characters[characterIndex].id
+                if let char = locks[id] {
+                    updated.lines[lineIndex].characters[characterIndex].char = char
+                    updated.lines[lineIndex].characters[characterIndex].locked = true
+                    updated.lines[lineIndex].characters[characterIndex].stale = false
+                }
+            }
+        }
+        updated.text = updated.lines
+            .map { line in line.characters.map(\.char).joined() }
+            .joined(separator: "\n")
+        return updated
     }
 
     static let sample = InkRecognition(
@@ -171,6 +207,58 @@ final class StudioModelTests: XCTestCase {
         XCTAssertEqual(model.clampedBrushWidth, 1)
     }
 
+    func testChoosingAlternativeLocksCharacterAndRefreshesText() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.selectedCharacter?.char, "A")
+        XCTAssertTrue(model.canApplyOverrides)
+
+        await model.chooseAlternative(InkCandidate(char: "4", confidence: 0.01))
+        try await Task.sleep(for: .milliseconds(180))
+
+        let lockCalls = await engine.lockCalls
+        XCTAssertEqual(lockCalls, 1)
+        XCTAssertEqual(model.text, "4")
+        XCTAssertEqual(model.selectedCharacter?.char, "4")
+        XCTAssertTrue(model.selectedCharacter?.locked == true)
+        XCTAssertFalse(model.selectedCharacter?.stale == true)
+    }
+
+    func testReleaseLockReturnsCharacterToAutomaticDecoding() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+        await model.chooseAlternative(InkCandidate(char: "4", confidence: 0.01))
+        try await Task.sleep(for: .milliseconds(180))
+
+        await model.releaseLock()
+        try await Task.sleep(for: .milliseconds(180))
+
+        let unlockCalls = await engine.unlockCalls
+        XCTAssertEqual(unlockCalls, 1)
+        XCTAssertEqual(model.text, "A")
+        XCTAssertEqual(model.selectedCharacter?.char, "A")
+        XCTAssertFalse(model.selectedCharacter?.locked == true)
+    }
+
+    func testOverrideRequiresAConnectedEngine() async {
+        let model = StudioModel()
+        model.addStroke(points: stroke())
+        XCTAssertFalse(model.canApplyOverrides)
+
+        await model.chooseAlternative(InkCandidate(char: "A", confidence: 0.99))
+        await model.releaseLock()
+        XCTAssertNil(model.recognition)
+        XCTAssertNil(model.lastError)
+    }
+
     func testRecognizesThroughTheRealBridgeWhenEnabled() async throws {
         guard ProcessInfo.processInfo.environment["INK2TEXT_INTEGRATION"] == "1" else {
             throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the Python bridge test.")
@@ -214,7 +302,7 @@ final class StudioModelTests: XCTestCase {
             return XCTFail("expected a ready connection, got \(model.connection)")
         }
         XCTAssertEqual(health.status, "ok")
-        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.14")
+        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.15")
 
         model.disconnect()
         XCTAssertEqual(model.connection, .offline)

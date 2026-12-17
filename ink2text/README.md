@@ -12,14 +12,14 @@ Swift-side mirror.
   - `strokes.py` — vector strokes and JSON validation
   - `segment.py` — lines, character clusters, inferred spaces
   - `render.py` — 64x64 crops and document PNGs
-  - `decode.py` — candidate lattice, context, confidence locking
+  - `decode.py` — candidate lattice, context, automatic/manual locks
   - `engine.py` — whole-canvas recognition contract
   - `data/words.txt` — optional context word list
 - `inknet/` — model and training (the only torch-importing modules):
   - `model.py` — `InkNet` definition, checkpoint loader, ONNX export
   - `train.py` — EMNIST ByClass loader, augmentation, training/evaluation CLI
 - Top level:
-  - `bridge.py` — loopback HTTP and stdio JSON bridge
+  - `bridge.py` — loopback HTTP and stdio JSON bridge (recognize, lock, unlock)
   - `paths.py` — platform data/token directories
   - `support.py` — optional donation link
   - `version.py` — version constants
