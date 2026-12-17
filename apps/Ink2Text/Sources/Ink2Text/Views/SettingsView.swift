@@ -93,9 +93,51 @@ struct SettingsView: View {
                     )
                 )
 
-                Text("Options apply to the next recognition.")
+                Text("Option changes trigger a fresh recognition.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            Section("Segmentation") {
+                RatioControl(
+                    title: "Space threshold",
+                    value: Binding(
+                        get: { studio.options.spaceRatio ?? InkRecognitionOptions.defaultSpaceRatio },
+                        set: { studio.options.spaceRatio = $0 }
+                    ),
+                    range: 0.20...1.20,
+                    defaultValue: InkRecognitionOptions.defaultSpaceRatio
+                )
+                RatioControl(
+                    title: "Character gap",
+                    value: Binding(
+                        get: { studio.options.charGapRatio ?? InkRecognitionOptions.defaultCharGapRatio },
+                        set: { studio.options.charGapRatio = $0 }
+                    ),
+                    range: 0.05...0.60,
+                    defaultValue: InkRecognitionOptions.defaultCharGapRatio
+                )
+                RatioControl(
+                    title: "Line gap",
+                    value: Binding(
+                        get: { studio.options.lineGapRatio ?? InkRecognitionOptions.defaultLineGapRatio },
+                        set: { studio.options.lineGapRatio = $0 }
+                    ),
+                    range: 0.15...0.90,
+                    defaultValue: InkRecognitionOptions.defaultLineGapRatio
+                )
+
+                HStack {
+                    Text("Ratios are fractions of line height; lower values merge more.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Reset") {
+                        studio.resetSegmentationOptions()
+                    }
+                    .controlSize(.small)
+                    .disabled(!studio.hasCustomSegmentation)
+                }
             }
 
             Section("Canvas") {
@@ -130,7 +172,10 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 580)
+        .frame(width: 500, height: 640)
+        .onChange(of: studio.options) { _, _ in
+            studio.scheduleRecognition()
+        }
     }
 
     private var statusColor: Color {
@@ -149,5 +194,29 @@ struct SettingsView: View {
         guard let base else { return }
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         NSWorkspace.shared.open(base)
+    }
+}
+
+private struct RatioControl: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let defaultValue: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(value, format: .number.precision(.fractionLength(2)))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(
+                        abs(value - defaultValue) < 0.005 ? .secondary : .primary
+                    )
+            }
+            Slider(value: $value, in: range, step: 0.05)
+                .accessibilityLabel(title)
+                .accessibilityValue(String(format: "%.2f", value))
+        }
     }
 }

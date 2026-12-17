@@ -156,6 +156,19 @@ public final class StudioModel {
     public var isBusy: Bool { phase != .idle }
     public var canApplyOverrides: Bool { engine != nil }
 
+    public var hasCustomSegmentation: Bool {
+        options.spaceRatio != nil
+            || options.charGapRatio != nil
+            || options.lineGapRatio != nil
+    }
+
+    /// Remove all segmentation overrides so the bridge defaults apply again.
+    public func resetSegmentationOptions() {
+        options.spaceRatio = nil
+        options.charGapRatio = nil
+        options.lineGapRatio = nil
+    }
+
     public var engineVersion: String? {
         if case let .ready(health) = connection { return health.version }
         return nil

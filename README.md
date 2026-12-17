@@ -5,7 +5,7 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.16.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.17.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
@@ -36,6 +36,9 @@ eventual product target; Windows follows later.
   list and its derived character trigram scores with letter/digit and
   case-consistency priors for look-alikes such as `O/0`, `l/1/I`, `S/5`,
   `Z/2`, and `B/8`.
+- **Segmentation controls.** Settings exposes space, character-gap, and
+  line-gap thresholds with a reset; changing an option triggers a fresh
+  recognition pass.
 - **Pannable canvas.** The macOS shell draws with an adjustable black brush on
   a zoomable, pannable canvas with undo/redo, new drawing, copy text, and save
   canvas as PNG.
@@ -184,7 +187,7 @@ through a pull request.
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
-│   └── SPEC.md                 # Beta 0.16 product and wire specification
+│   └── SPEC.md                 # Beta 0.17 product and wire specification
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
 ├── CONTRIBUTING.md

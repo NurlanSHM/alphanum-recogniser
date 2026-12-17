@@ -7,6 +7,7 @@ private actor StubEngine: InkRecognitionEngine {
     private(set) var lockCalls = 0
     private(set) var unlockCalls = 0
     private(set) var locks: [String: String] = [:]
+    private(set) var lastOptions: InkRecognitionOptions?
     var result: InkRecognition
     var delay: Duration
 
@@ -16,11 +17,11 @@ private actor StubEngine: InkRecognitionEngine {
     }
 
     func health() async throws -> BridgeHealth {
-        BridgeHealth(status: "ok", version: "0.16.0", protocolVersion: 1, modelLoaded: true)
+        BridgeHealth(status: "ok", version: "0.17.0", protocolVersion: 1, modelLoaded: true)
     }
 
     func version() async throws -> BridgeVersionInfo {
-        BridgeVersionInfo(display: "Ink2Text - Beta 0.16", version: "0.16.0", protocolVersion: 1)
+        BridgeVersionInfo(display: "Ink2Text - Beta 0.17", version: "0.17.0", protocolVersion: 1)
     }
 
     func lockCharacter(
@@ -42,6 +43,7 @@ private actor StubEngine: InkRecognitionEngine {
         options: InkRecognitionOptions
     ) async throws -> InkRecognition {
         calls += 1
+        lastOptions = options
         if delay > .zero {
             try await Task.sleep(for: delay)
         }
@@ -248,6 +250,36 @@ final class StudioModelTests: XCTestCase {
         XCTAssertFalse(model.selectedCharacter?.locked == true)
     }
 
+    func testSegmentationOptionsAreSentAndCanBeReset() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+        XCTAssertFalse(model.hasCustomSegmentation)
+
+        model.options.spaceRatio = 0.8
+        model.options.lineGapRatio = 0.7
+        XCTAssertTrue(model.hasCustomSegmentation)
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+
+        let customOptions = await engine.lastOptions
+        XCTAssertEqual(customOptions?.spaceRatio, 0.8)
+        XCTAssertNil(customOptions?.charGapRatio)
+        XCTAssertEqual(customOptions?.lineGapRatio, 0.7)
+        XCTAssertEqual(customOptions?.topK, 5)
+
+        model.resetSegmentationOptions()
+        XCTAssertFalse(model.hasCustomSegmentation)
+        model.scheduleRecognition()
+        try await Task.sleep(for: .milliseconds(180))
+
+        let defaultOptions = await engine.lastOptions
+        XCTAssertNil(defaultOptions?.spaceRatio)
+        XCTAssertNil(defaultOptions?.charGapRatio)
+        XCTAssertNil(defaultOptions?.lineGapRatio)
+        XCTAssertEqual(defaultOptions?.topK, 5)
+    }
+
     func testOverrideRequiresAConnectedEngine() async {
         let model = StudioModel()
         model.addStroke(points: stroke())
@@ -302,7 +334,7 @@ final class StudioModelTests: XCTestCase {
             return XCTFail("expected a ready connection, got \(model.connection)")
         }
         XCTAssertEqual(health.status, "ok")
-        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.16")
+        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.17")
 
         model.disconnect()
         XCTAssertEqual(model.connection, .offline)
