@@ -19,19 +19,26 @@ struct DrawingCanvas: NSViewRepresentable {
     }
 
     func updateNSView(_ view: InkCanvasView, context: Context) {
-        view.canvasSize = CGSize(width: canvasWidth, height: canvasHeight)
-        view.strokes = strokes
-        view.brushWidth = brushWidth
+        let size = CGSize(width: canvasWidth, height: canvasHeight)
+        if view.canvasSize != size {
+            view.canvasSize = size
+        }
+        if view.strokes != strokes {
+            view.strokes = strokes
+        }
+        if view.brushWidth != brushWidth {
+            view.brushWidth = brushWidth
+        }
         view.onStrokeFinished = onStroke
     }
 }
 
 final class InkCanvasView: NSView {
     var strokes: [InkStroke] = [] {
-        didSet { needsDisplay = true }
+        didSet { if oldValue != strokes { needsDisplay = true } }
     }
     var brushWidth: Double = 6 {
-        didSet { needsDisplay = true }
+        didSet { if oldValue != brushWidth { needsDisplay = true } }
     }
     var canvasSize = CGSize(width: 2400, height: 1600) {
         didSet { if !didFit { zoomToFit() } }
@@ -50,9 +57,47 @@ final class InkCanvasView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        NotificationCenter.default.removeObserver(self)
+        super.viewWillMove(toWindow: newWindow)
+        resetInteractionState()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        window?.makeFirstResponder(self)
+        resetInteractionState()
+        guard let window else { return }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowDidResignKey(_:)),
+            name: NSWindow.didResignKeyNotification,
+            object: window
+        )
+        window.makeFirstResponder(self)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        resetInteractionState()
+        return super.resignFirstResponder()
+    }
+
+    @objc private func windowDidResignKey(_ notification: Notification) {
+        resetInteractionState()
+    }
+
+    private func resetInteractionState() {
+        let hadLivePoints = !livePoints.isEmpty
+        let hadCursorOverride = spaceDown || isPanning
+        spaceDown = false
+        isPanning = false
+        isDrawing = false
+        livePoints = []
+        if hadCursorOverride {
+            NSCursor.crosshair.set()
+        }
+        if hadLivePoints {
+            needsDisplay = true
+        }
     }
 
     override func layout() {

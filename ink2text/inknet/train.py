@@ -26,14 +26,15 @@ import numpy as np
 import torch
 from PIL import Image
 from torch import nn
-from torch.utils.data import ConcatDataset, DataLoader, Dataset
+from torch.utils.data import ConcatDataset, DataLoader, Dataset, get_worker_info
 
 from ..recognition.charset import CLASSES, INDEX, NUM_CLASSES
 from .model import INPUT_SIZE, NORM_MEAN, NORM_STD, InkNet, default_device
 from .preprocess import (
     augment_glyph,
     fit_glyph as fit_glyph,
-    input_tensor as input_tensor,
+    glyph_array,
+    input_array,
 )
 from .synthetic import (
     DEFAULT_SYNTHETIC_SAMPLES,
@@ -41,6 +42,17 @@ from .synthetic import (
     SyntheticAscii,
     available_fonts,
 )
+
+
+def glyph_tensor(image: Image.Image) -> torch.Tensor:
+    """Convert an already-framed grayscale crop into a torch tensor."""
+    return torch.from_numpy(glyph_array(image))
+
+
+def input_tensor(image: Image.Image) -> torch.Tensor:
+    """Fit and normalise a crop into an InkNet input tensor."""
+    return torch.from_numpy(input_array(image))
+
 
 EMNIST_MIRROR = "https://huggingface.co/datasets/Heliosoph/EMNIST/resolve/main"
 
@@ -222,7 +234,9 @@ class EmnistByClass(Dataset):
         self.images = images
         self.targets = mapped
         self.augment = augment
-        self._rng = np.random.default_rng(seed + (7 if train else 11))
+        self._base_seed = seed + (7 if train else 11)
+        self._rng = np.random.default_rng(self._base_seed)
+        self._rng_identity: tuple[int | None, int | None] = (None, None)
 
     def __len__(self) -> int:
         return len(self.images)
@@ -236,7 +250,50 @@ class EmnistByClass(Dataset):
     def _augment(self, image: Image.Image) -> Image.Image:
         # Kept as a method so tests and callers can exercise the loader's
         # deterministic RNG stream directly.
-        return augment_glyph(image, self._rng)
+        return augment_glyph(image, self._worker_rng())
+
+    def _worker_rng(self) -> np.random.Generator:
+        """Return a per-worker generator seeded from DataLoader's worker info."""
+        info = get_worker_info()
+        if info is None:
+            identity: tuple[int | None, int | None] = (None, None)
+            if self._rng_identity != identity:
+                self._rng = np.random.default_rng(self._base_seed)
+                self._rng_identity = identity
+            return self._rng
+
+        seed_value = int(info.seed)
+        identity = (int(info.id), seed_value)
+        if self._rng_identity != identity:
+            seed = (self._base_seed + seed_value + 1009 * int(info.id)) % (2**64)
+            self._rng = np.random.default_rng(seed)
+            self._rng_identity = identity
+        return self._rng
+
+
+class _TorchSynthetic(Dataset):
+    """Wrap the torch-free synthetic dataset for PyTorch data loading."""
+
+    def __init__(self, source: SyntheticAscii) -> None:
+        self.source = source
+
+    def __len__(self) -> int:
+        return len(self.source)
+
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
+        image, target = self.source[index]
+        return torch.from_numpy(image), target
+
+
+def _seed_worker(worker_id: int) -> None:
+    """Seed global RNGs deterministically for each DataLoader worker."""
+    info = get_worker_info()
+    if info is None:
+        return
+    seed = int(info.seed) % (2**32)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
 
 
 # ---------------------------------------------------------------------------
@@ -374,6 +431,7 @@ def save_checkpoint(
     model: nn.Module,
     metadata: dict[str, object],
 ) -> None:
+    _validate_metadata(metadata)
     payload = {
         "model_state_dict": model.state_dict(),
         "charset": list(CLASSES),
@@ -383,6 +441,30 @@ def save_checkpoint(
     temporary = path.with_name(path.name + ".tmp")
     torch.save(payload, temporary)
     os.replace(temporary, path)
+
+
+def _validate_metadata(value: object, field: str = "metadata") -> None:
+    """Reject metadata that would require unsafe pickle loading later.
+
+    Checkpoints written by the trainer must be loadable with
+    ``torch.load(..., weights_only=True)``, which accepts only tensors and
+    primitive Python containers/values.
+    """
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            _validate_metadata(item, f"{field}[{index}]")
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError(f"{field} keys must be strings for safe checkpoints")
+            _validate_metadata(item, f"{field}.{key}")
+        return
+    raise ValueError(
+        f"{field} must contain only primitive values for safe checkpoint loading"
+    )
 
 
 def _format_duration(seconds: float) -> str:
@@ -438,8 +520,8 @@ def train(args: argparse.Namespace) -> Path:
             fonts=fonts,
         )
         synthetic_test_count = len(synthetic_test)
-        train_data: Dataset = synthetic_train
-        test_data: Dataset = synthetic_test
+        train_data: Dataset = _TorchSynthetic(synthetic_train)
+        test_data: Dataset = _TorchSynthetic(synthetic_test)
         dataset_name = "Synthetic printable ASCII (94 non-space classes)"
         emnist_train_count = 0
         synthetic_train_count = len(synthetic_train)
@@ -460,7 +542,9 @@ def train(args: argparse.Namespace) -> Path:
         )
         emnist_train_count = len(emnist_train)
         if synthetic_train is not None:
-            train_data = ConcatDataset([emnist_train, synthetic_train])
+            train_data = ConcatDataset(
+                [emnist_train, _TorchSynthetic(synthetic_train)]
+            )
             synthetic_train_count = len(synthetic_train)
             synthetic_test = SyntheticAscii(
                 max(1, min(5000, synthetic_size // 5)),
@@ -488,31 +572,36 @@ def train(args: argparse.Namespace) -> Path:
     if synthetic_test_count and not synthetic_only:
         print(f"Synthetic holdout: {synthetic_test_count:,}", flush=True)
 
+    worker_init = _seed_worker if args.workers > 0 else None
     train_loader = DataLoader(
         train_data,
         batch_size=args.batch_size,
         shuffle=True,
         num_workers=args.workers,
         drop_last=False,
+        worker_init_fn=worker_init,
     )
     test_loader = DataLoader(
         test_data,
         batch_size=args.batch_size,
         shuffle=False,
         num_workers=args.workers,
+        worker_init_fn=worker_init,
     )
     synthetic_test_loader = (
         DataLoader(
-            synthetic_test,
+            _TorchSynthetic(synthetic_test),
             batch_size=args.batch_size,
             shuffle=False,
             num_workers=args.workers,
+            worker_init_fn=worker_init,
         )
         if synthetic_test is not None and not synthetic_only
         else None
     )
 
     model = InkNet(NUM_CLASSES).to(device)
+    parameter_count = sum(parameter.numel() for parameter in model.parameters())
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=args.lr, weight_decay=args.weight_decay
     )
@@ -599,6 +688,9 @@ def train(args: argparse.Namespace) -> Path:
             best_synthetic_test = synthetic_metrics
             metadata: dict[str, object] = {
                 "dataset": dataset_name,
+                "architecture": (
+                    f"InkNet-v2 (4x4 pooled head, {parameter_count} parameters)"
+                ),
                 "input_size": INPUT_SIZE,
                 "normalization": {"mean": NORM_MEAN, "std": NORM_STD},
                 "epochs_completed": epoch,

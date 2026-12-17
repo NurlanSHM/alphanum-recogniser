@@ -175,7 +175,7 @@ def decode(
 
     locked = locked or {}
     spaces = spaces_before or [False] * len(candidates)
-    beams: list[tuple[list[str], float]] = [([], 0.0)]
+    beams: list[tuple[list[str], float, float]] = [([], 0.0, 0.0)]
 
     for index, options in enumerate(candidates):
         chosen: list[Candidate]
@@ -186,35 +186,24 @@ def decode(
         if not chosen:
             chosen = [("?", 1e-9)]
 
-        expanded: list[tuple[list[str], float]] = []
-        for chars, log_probability in beams:
+        prefix_spaces = spaces[: index + 1]
+        expanded: list[tuple[float, list[str], float]] = []
+        for chars, log_probability, _ in beams:
             for char, probability in chosen:
                 new_chars = [*chars, char]
                 new_log = log_probability + math.log(max(probability, 1e-9))
-                total = new_log
+                score = new_log
                 if context is not None:
-                    total += context.score_sequence(new_chars, spaces[: len(new_chars)])
-                expanded.append((new_chars, new_log))
+                    score += context.score_sequence(new_chars, prefix_spaces)
+                expanded.append((score, new_chars, new_log))
 
-        expanded.sort(key=lambda item: _beam_score(item, context, spaces), reverse=True)
-        beams = expanded[: max(1, beam_width)]
+        expanded.sort(key=lambda item: item[0], reverse=True)
+        beams = [
+            (chars, log_probability, score)
+            for score, chars, log_probability in expanded[: max(1, beam_width)]
+        ]
 
-    best_chars = max(
-        beams,
-        key=lambda item: _beam_score(item, context, spaces),
-    )[0]
-    return best_chars
-
-
-def _beam_score(
-    beam: tuple[list[str], float],
-    context: ContextModel | None,
-    spaces: list[bool],
-) -> float:
-    chars, log_probability = beam
-    if context is None:
-        return log_probability
-    return log_probability + context.score_sequence(chars, spaces[: len(chars)])
+    return max(beams, key=lambda item: item[2])[0]
 
 
 @dataclass

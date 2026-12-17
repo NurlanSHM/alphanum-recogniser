@@ -2,18 +2,20 @@
 
 Both the EMNIST loader and the synthetic ASCII glyph dataset route their
 images through these helpers so real and rendered samples reach InkNet with
-the same framing as the live renderer.
+the same framing as the live renderer.  This module uses NumPy and Pillow
+only; torch stays in ``model.py`` and ``train.py``.
 """
 
 from __future__ import annotations
 
-import numpy as np
-import torch
-from PIL import Image, ImageFilter
-from torchvision.transforms import InterpolationMode
-from torchvision.transforms import functional as TF
+import math
 
-from .model import INPUT_SIZE, NORM_MEAN, NORM_STD
+import numpy as np
+from PIL import Image, ImageFilter
+
+INPUT_SIZE = 64
+NORM_MEAN = 0.1307
+NORM_STD = 0.3081
 
 
 def fit_glyph(image: Image.Image, size: int = INPUT_SIZE, padding: int = 2) -> Image.Image:
@@ -57,16 +59,16 @@ def fit_glyph(image: Image.Image, size: int = INPUT_SIZE, padding: int = 2) -> I
     return canvas
 
 
-def glyph_tensor(image: Image.Image) -> torch.Tensor:
-    """Normalise an already-framed grayscale crop to an InkNet input tensor."""
+def glyph_array(image: Image.Image) -> np.ndarray:
+    """Normalise an already-framed grayscale crop to a (1, 64, 64) array."""
     array = np.asarray(image.convert("L"), dtype=np.float32) / 255.0
     array = (array - NORM_MEAN) / NORM_STD
-    return torch.from_numpy(array).unsqueeze(0)
+    return np.asarray(array, dtype=np.float32)[np.newaxis, :, :]
 
 
-def input_tensor(image: Image.Image) -> torch.Tensor:
+def input_array(image: Image.Image) -> np.ndarray:
     """Fit an arbitrary grayscale glyph to 64x64 and normalise it."""
-    return glyph_tensor(fit_glyph(image))
+    return glyph_array(fit_glyph(image))
 
 
 def augment_glyph(image: Image.Image, rng: np.random.Generator) -> Image.Image:
@@ -86,12 +88,59 @@ def augment_glyph(image: Image.Image, rng: np.random.Generator) -> Image.Image:
 
     translate_x = float(rng.uniform(-0.07, 0.07)) * image.width
     translate_y = float(rng.uniform(-0.07, 0.07)) * image.height
-    return TF.affine(
+    angle = float(rng.uniform(-8.0, 8.0))
+    scale = float(rng.uniform(0.9, 1.1))
+    shear_x = float(rng.uniform(-5.0, 5.0))
+    return _affine_glyph(
         image,
-        angle=float(rng.uniform(-8.0, 8.0)),
-        translate=[translate_x, translate_y],
-        scale=float(rng.uniform(0.9, 1.1)),
-        shear=[float(rng.uniform(-5.0, 5.0)), 0.0],
-        interpolation=InterpolationMode.BILINEAR,
-        fill=0,
+        angle=angle,
+        translate_x=translate_x,
+        translate_y=translate_y,
+        scale=scale,
+        shear_x=shear_x,
+    )
+
+
+def _affine_glyph(
+    image: Image.Image,
+    *,
+    angle: float,
+    translate_x: float,
+    translate_y: float,
+    scale: float,
+    shear_x: float,
+) -> Image.Image:
+    """Rotate, shear, scale, and shift a grayscale crop with Pillow."""
+    source = image.convert("L")
+    width, height = source.size
+    centre_x = width / 2.0
+    centre_y = height / 2.0
+
+    radians = math.radians(angle)
+    cos_angle = math.cos(radians)
+    sin_angle = math.sin(radians)
+    rotation = np.array(
+        [[cos_angle, -sin_angle], [sin_angle, cos_angle]],
+        dtype=np.float64,
+    )
+    shear = np.array(
+        [[1.0, -math.tan(math.radians(shear_x))], [0.0, 1.0]],
+        dtype=np.float64,
+    )
+    forward = scale * rotation @ shear
+    inverse = np.linalg.inv(forward)
+
+    offset_x = centre_x + translate_x
+    offset_y = centre_y + translate_y
+    a, b = float(inverse[0, 0]), float(inverse[0, 1])
+    d, e = float(inverse[1, 0]), float(inverse[1, 1])
+    c = centre_x - a * offset_x - b * offset_y
+    f = centre_y - d * offset_x - e * offset_y
+
+    return source.transform(
+        (width, height),
+        Image.Transform.AFFINE,
+        (a, b, c, d, e, f),
+        resample=Image.Resampling.BILINEAR,
+        fillcolor=0,
     )

@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.19)
+# Model Card: InkNet (Beta 0.20)
 
 ## Model details
 
@@ -11,9 +11,15 @@
 - **Output:** 95 probabilities, one per printable ASCII character
   (`0x20`-`0x7E`), after softmax
 - **Architecture:** Convolutional feature extractor (three stride-2 pooling
-  stages, channels 32 -> 64 -> 128, batch norm, ReLU) followed by dropout,
-  a 256-unit hidden layer, and the 95-class linear output. About 2.26 million
-  parameters.
+  stages, channels 32 -> 64 -> 128, batch norm, ReLU) followed by a fixed
+  4x4 average pool (`AdaptiveAvgPool2d((4, 4))`), dropout, a 256-unit hidden
+  layer, and the 95-class linear output. 688,447 parameters total.
+- **Checkpoint compatibility:** Beta 0.20 shrinks the classifier input from
+  128 x 8 x 8 = 8192 (Beta 0.19's 2,261,311-parameter model) to
+  128 x 4 x 4 = 2048; checkpoints from Beta 0.19 and earlier have incompatible
+  classifier shapes and must be retrained. Checkpoints store only tensors and
+  primitive metadata and are loaded with `weights_only=True` by default;
+  legacy pickle files require an explicit `allow_legacy=True` opt-in.
 - **Framework:** PyTorch for training and local inference; ONNX export with
   normalisation and softmax in the graph (opset 17, input `image_0_1`
   `[N, 1, 64, 64]`, output `probabilities` `[N, 95]`).
@@ -49,12 +55,14 @@ confidence.
 - **Unsupervised output slot:** space is never a training target; it is
   inferred from stroke geometry and stays in the fixed 95-way output layer
   for wire compatibility.
-- **Preprocessing:** both sources share `inknet/preprocess.py`: crop to ink,
-  scale to fit with 2 px padding, Lanczos resample, centre by pixel mass, and
-  normalise to `[0, 1]`. This mirrors the renderer's crop framing.
+- **Preprocessing:** both sources share the torch-free `inknet/preprocess.py`:
+  crop to ink, scale to fit with 2 px padding, Lanczos resample, centre by
+  pixel mass, and normalise to `[0, 1]`. This mirrors the renderer's crop
+  framing; `train.py` converts the resulting NumPy arrays to tensors.
 - **Augmentation:** shared random affine rotation, translation, scale,
   shear, and stroke-weight variation (max/min filter or light Gaussian
-  blur). No horizontal flips.
+  blur), implemented with Pillow/NumPy without torchvision. No horizontal
+  flips.
 - **Split:** EMNIST ByClass published train/test splits. Synthetic training
   glyphs are deterministic by seed; a separate synthetic holdout (20% of
   `--synthetic`, capped at 5,000) is reported alongside EMNIST metrics when
@@ -72,8 +80,10 @@ confidence.
   `--synthetic-only --synthetic N` for an offline run with no download.
 - **Checkpoint selection:** best primary test top-1 epoch (EMNIST test in
   mixed mode, synthetic holdout in synthetic-only mode); written atomically
-  with model state, charset, and metadata including data-source counts,
-  supervised classes, fonts, and synthetic holdout accuracy. A JSON report
+  with model state, charset, and primitive metadata including the architecture
+  label, data-source counts, supervised classes, fonts, and synthetic holdout
+  accuracy. DataLoader workers seed their NumPy/PyTorch RNGs deterministically
+  from `get_worker_info()`. A JSON report
   next to the checkpoint records overall top-1/top-5, training loss, macro
   and weighted precision/recall/F1, per-class precision/recall/F1/support,
   unseen class characters, the top confusion pairs, and synthetic holdout
@@ -104,9 +114,10 @@ weighted precision/recall/F1, per-class precision/recall/F1/support, unseen
 class characters, and the most frequent non-diagonal confusion pairs
 (`expected`, `predicted`, `count`).
 
-No checkpoint is distributed in the repository. For reference, a local 4-epoch
-EMNIST-only run (`--synthetic 0`, `batch_size=256`, `lr=1e-3`,
-`weight_decay=1e-4`, seed 0, MPS) produced:
+No checkpoint is distributed in the repository. For reference, a local
+4-epoch EMNIST-only run on the **Beta 0.19 architecture** (`--synthetic 0`,
+`batch_size=256`, `lr=1e-3`, `weight_decay=1e-4`, seed 0, MPS; the older
+2,261,311-parameter 8x8 pooled head) produced:
 
 | Epoch | Train loss | Test top-1 | Test top-5 |
 | --- | --- | --- | --- |
@@ -116,11 +127,14 @@ EMNIST-only run (`--synthetic 0`, `batch_size=256`, `lr=1e-3`,
 | 4 | 0.3921 | 86.25% | 99.73% |
 
 Best checkpoint: epoch 3, evaluated on 116,323 test samples. Training took about
-25 minutes. These numbers cover the 62 EMNIST classes only and are not a claim
-about punctuation, symbols, synthetic-to-real transfer, or end-to-end
-multi-character accuracy on real handwriting. No reference metrics have been
-published yet for a mixed 94-class run; sequence character error rate on real
-multi-character drawings remains a later milestone.
+25 minutes. These numbers cover the 62 EMNIST classes only, were measured
+before the Beta 0.20 4x4 pooled head change, and are not a claim about
+punctuation, symbols, synthetic-to-real transfer, end-to-end multi-character
+accuracy on real handwriting, or the shrunk model. No new metrics have been
+published yet for the Beta 0.20 head or a mixed 94-class run; retrain with the
+current trainer and update this section when publishing a checkpoint. Sequence
+character error rate on real multi-character drawings remains a later
+milestone.
 
 ## Intended use
 
@@ -162,7 +176,7 @@ This model is not intended for:
   run the training command to create one locally, or train your own and compare
   with the reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
-  0.19, 0.20, and later versions.
+  0.20, 0.21, and later versions.
 
 ## Data licensing and privacy
 
@@ -177,7 +191,7 @@ This model is not intended for:
 
 ## Maintenance
 
-This card describes the Beta 0.19 InkNet baseline and training pipeline.
+This card describes the Beta 0.20 InkNet baseline and training pipeline.
 Update the evaluation section with concrete mixed-class metrics whenever a
 checkpoint distribution process exists, and record font and dataset
 licence/provenance details before shipping trained weights.

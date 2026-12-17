@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.19 specification
+# Ink2Text — Beta 0.20 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.19**
+Version display: **Ink2Text - Beta 0.20**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -12,8 +12,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 `ink2text` core is the executable specification. The native macOS SwiftUI shell
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
-The beta line is deliberately versioned as `0.19`, `0.20`, `0.21`, with patch
-releases such as `0.19.1` for fixes. The product stays in beta until a signed,
+The beta line is deliberately versioned as `0.20`, `0.21`, `0.22`, with patch
+releases such as `0.20.1` for fixes. The product stays in beta until a signed,
 packaged app exists.
 
 ## 2. Locked decisions
@@ -45,7 +45,7 @@ packaged app exists.
 - **Support:** one small button beside Settings, no prompts, no nagging.
   One-time and monthly options are added once a donation account exists.
 - **Platforms:** macOS foundation now; Windows later; iPad is the eventual
-  target. No `.app` or `.exe` is produced in 0.19.
+  target. No `.app` or `.exe` is produced in 0.20.
 - **Versioning:** feature pull request → minor bump; bug fix → patch bump.
 
 ## 3. Architecture
@@ -63,10 +63,10 @@ ink2text/
     engine.py        whole-canvas recognition contract
     data/words.txt   optional context word list
   inknet/
-    model.py         InkNet definition, checkpoint loader, ONNX export
-    preprocess.py    shared crop framing, normalisation, augmentation
-    synthetic.py     offline 94-class printable-ASCII glyph dataset
-    train.py         EMNIST + synthetic training, metrics, evaluation CLI
+    model.py         InkNet definition, safe checkpoint loader, ONNX export
+    preprocess.py    torch-free crop framing, normalisation, augmentation
+    synthetic.py     torch-free 94-class printable-ASCII glyph dataset
+    train.py         EMNIST + synthetic training, worker seeding, metrics, CLI
   bridge.py          JSON over stdio and loopback HTTP
   paths.py           platform-aware data directories
   support.py         donation link foundation
@@ -83,8 +83,8 @@ tests/
 Rules:
 
 - `recognition/` modules do not import torch or platform UI modules.
-- Only the `inknet/` modules (`model.py`, `preprocess.py`, `synthetic.py`,
-  and `train.py`) import torch.
+- Only `inknet/model.py` and `inknet/train.py` import torch; `preprocess.py`,
+  `synthetic.py`, and all recognition/bridge modules are torch-free.
 - The bridge and the SwiftUI app use the same JSON contract.
 - The model uses only ONNX- and Core ML-friendly operations.
 - `Ink2TextCore` has no UI imports, so it ports to iPad; `Ink2TextStudio`
@@ -117,7 +117,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.19.0",
+  "version": "0.20.0",
   "text": "Hi",
   "lines": [
     {
@@ -185,9 +185,16 @@ instead of pretending certainty.
 - Working model name: **InkNet**.
 - Input: `1×64×64` grayscale, values in `[0, 1]`.
 - Output: 95 logits; softmax is applied before export.
-- Compact CNN with batch norm and dropout, under roughly 3 million parameters.
-- Checkpoints are plain state dictionaries with optional metadata.
-- Export: ONNX with input `image_0_1` and output `probabilities`; Core ML later.
+- Compact CNN with batch norm and dropout: three stride-2 pooling stages,
+  `AdaptiveAvgPool2d((4, 4))`, and a 2048 -> 256 -> 95 classifier head
+  (688,447 parameters total since Beta 0.20).
+- Checkpoints are plain state dictionaries with primitive metadata, loaded with
+  `torch.load(..., weights_only=True)` by default; legacy pickle files require an
+  explicit `allow_legacy=True` opt-in. The 4x4 pooled head is incompatible with
+  checkpoints from Beta 0.19 and earlier (8x8 head, 2,261,311 parameters), so
+  retrain them with the current trainer.
+- Export: ONNX opset 17 with input `image_0_1` `[N, 1, 64, 64]` and output
+  `probabilities` `[N, 95]`; Core ML later.
 
 Data plan:
 
@@ -196,7 +203,7 @@ Data plan:
   fonts, with affine jitter and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
-- Local corrections stay on the device. No sample upload in 0.19.
+- Local corrections stay on the device. No sample upload in 0.20.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
@@ -264,7 +271,7 @@ the system browser.
 The SwiftUI shell now lives in `apps/Ink2Text` as an unshipped development
 target. It launches the bridge itself, draws on an AppKit canvas, and shows
 text, character confidence, and a model-view crop. It does not change the
-protocol, and no `.app` is produced in 0.19.
+protocol, and no `.app` is produced in 0.20.
 
 App Store note: external donation links are not allowed in the iPad App Store
 build. The Support button is for the macOS build; the iPad build uses an
@@ -319,7 +326,25 @@ build. The Support button is for the macOS build; the iPad build uses an
 - Rich reports: macro/weighted precision, recall, and F1, per-class metrics,
   unseen classes, top confusion pairs, and a synthetic holdout score.
 
-### 0.20 — Product polish and tuning
+### 0.20 — Engineering review hardening
+
+- Segmentation rejects tiny slanted-stroke x-overlap merges while preserving
+  touching multi-stroke joins, and prevents line bands from chaining across
+  closely spaced lines or ascender/descender near-misses.
+- Correction-memory reranking caps learned boosts strictly below the 95%
+  automatic-lock threshold (0.94) and votes across matching prototypes.
+- Beam decoding scores each expansion once; top-level package exports load
+  lazily so `ink2text.recognition.charset` imports without Pillow or torch.
+- The AppKit canvas resets stuck pan/space state on focus/window/view changes
+  and skips redundant redraws when strokes or brush width are unchanged.
+- InkNet uses a 4x4 pooled classifier head (688,447 parameters, down from
+  2,261,311); checkpoints are loaded with `weights_only=True` by default,
+  primitive-only metadata is enforced on save, training seeds per-worker RNGs
+  via `get_worker_info()`, and `preprocess.py`/`synthetic.py` are torch-free.
+  Synthetic supervision still covers all 94 non-space printable ASCII classes
+  and ONNX opset-17 export is preserved.
+
+### 0.21 — Product polish and tuning
 
 - Multi-line and space thresholds tuned on real drawings.
 - Ink2Text canvas and text UI; rename the entry point.

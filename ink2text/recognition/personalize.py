@@ -28,6 +28,8 @@ FEATURE_SIZE = FEATURE_GRID * FEATURE_GRID
 MEMORY_VERSION = 1
 DEFAULT_MIN_SIMILARITY = 0.78
 DEFAULT_MAX_PROTOTYPES = 500
+MAX_RERANK_CONFIDENCE = 0.94
+VOTE_TOLERANCE = 0.02
 
 Candidate = tuple[str, float]
 
@@ -184,21 +186,34 @@ class CorrectionMemory:
         if not prototypes:
             return baseline
 
-        best_char = ""
-        best_similarity = 0.0
+        matches: dict[str, list[float]] = {}
         for prototype in prototypes:
             similarity = cosine_similarity(feature, prototype.feature)
-            if similarity > best_similarity:
-                best_similarity = similarity
-                best_char = prototype.char
-        if not best_char or best_similarity < self.min_similarity:
+            if similarity >= self.min_similarity:
+                matches.setdefault(prototype.char, []).append(similarity)
+        if not matches:
             return baseline
+
+        top_similarity = max(max(scores) for scores in matches.values())
+        contenders = [
+            (char, scores)
+            for char, scores in matches.items()
+            if max(scores) >= top_similarity - VOTE_TOLERANCE
+        ]
+        best_char, best_scores = max(
+            contenders,
+            key=lambda item: (len(item[1]), max(item[1])),
+        )
+        best_similarity = max(best_scores)
 
         weight = (best_similarity - self.min_similarity) / max(
             1e-9, 1.0 - self.min_similarity
         )
         weight = min(1.0, max(0.0, weight))
-        memory_confidence = min(0.995, weight * (0.80 + 0.19 * best_similarity))
+        memory_confidence = min(
+            MAX_RERANK_CONFIDENCE,
+            weight * (0.80 + 0.19 * best_similarity),
+        )
 
         scores: dict[str, float] = {}
         for char, confidence in baseline:

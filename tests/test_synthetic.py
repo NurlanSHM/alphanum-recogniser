@@ -93,6 +93,17 @@ class SyntheticRenderTests(unittest.TestCase):
 
 
 class SyntheticDatasetTests(unittest.TestCase):
+    def test_default_order_supervises_every_synthetic_class(self) -> None:
+        dataset = synth.SyntheticAscii(synth.DEFAULT_SYNTHETIC_SAMPLES)
+        counts = Counter(
+            INDEX[dataset.char_at(index)]
+            for index in range(synth.DEFAULT_SYNTHETIC_SAMPLES)
+        )
+
+        expected = {INDEX[char] for char in synth.SYNTHETIC_CLASSES}
+        self.assertEqual(set(counts), expected)
+        self.assertLessEqual(max(counts.values()) - min(counts.values()), 1)
+
     def test_balanced_deterministic_and_normalised(self) -> None:
         dataset = synth.SyntheticAscii(188, train=True, augment=True, seed=5)
         self.assertEqual(len(dataset), 188)
@@ -100,8 +111,9 @@ class SyntheticDatasetTests(unittest.TestCase):
         labels: list[int] = []
         for index in range(len(dataset)):
             image, target = dataset[index]
+            self.assertIsInstance(image, np.ndarray)
             self.assertEqual(tuple(image.shape), (1, 64, 64))
-            self.assertEqual(str(image.dtype), "torch.float32")
+            self.assertEqual(image.dtype, np.float32)
             labels.append(target)
         self.assertEqual(
             Counter(labels),
@@ -112,7 +124,7 @@ class SyntheticDatasetTests(unittest.TestCase):
         first_image, first_target = dataset[7]
         second_image, second_target = again[7]
         self.assertEqual(first_target, second_target)
-        self.assertTrue(np.array_equal(first_image.numpy(), second_image.numpy()))
+        self.assertTrue(np.array_equal(first_image, second_image))
         self.assertGreater(float(first_image.max()), 0.5)
 
         # Negative indices follow Python sequence semantics.

@@ -162,6 +162,28 @@ class CorrectionMemoryTests(unittest.TestCase):
         self.assertEqual(len(truncated), 2)
         self.assertEqual(truncated[0][0], "0")
 
+    def test_rerank_confidence_is_capped_below_auto_lock_threshold(self):
+        memory = CorrectionMemory()
+        memory.record("doc:c", _feature(7), "0")
+
+        ranked = memory.rerank([("O", 0.55)], _feature(7), top_k=3)
+
+        self.assertEqual(ranked[0][0], "0")
+        self.assertGreater(ranked[0][1], 0.90)
+        self.assertLess(ranked[0][1], 0.95)
+
+    def test_rerank_prefers_repeated_matching_prototypes(self):
+        memory = CorrectionMemory()
+        memory.record("doc:other", _feature(7), "O")
+        memory.record("doc:c1", _feature(7), "0")
+        memory.record("doc:c2", _feature(7), "0")
+
+        ranked = memory.rerank([("O", 0.55), ("0", 0.40)], _feature(7), top_k=3)
+
+        self.assertEqual(ranked[0][0], "0")
+        self.assertGreater(ranked[0][1], 0.90)
+        self.assertLess(ranked[0][1], 0.95)
+
     def test_rerank_keeps_stronger_model_evidence(self):
         memory = CorrectionMemory()
         memory.record("doc:c", _feature(7), "0")
