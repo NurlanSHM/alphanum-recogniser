@@ -25,6 +25,8 @@ dist/
 *.pth
 *.pt
 *.onnx
+*.mlmodel
+*.mlpackage/
 *.tmp
 
 # Generated web assets

@@ -57,6 +57,7 @@ struct StudioView: View {
             }
             .disabled(!studio.canUndo)
             .help("Undo (⌘Z)")
+            .accessibilityLabel("Undo")
 
             Button {
                 studio.redo()
@@ -65,6 +66,7 @@ struct StudioView: View {
             }
             .disabled(!studio.canRedo)
             .help("Redo (⇧⌘Z)")
+            .accessibilityLabel("Redo")
 
             Button {
                 studio.clearCanvas()
@@ -73,6 +75,7 @@ struct StudioView: View {
             }
             .disabled(studio.strokes.isEmpty)
             .help("Clear canvas")
+            .accessibilityLabel("Clear canvas")
         }
 
         ToolbarItem(placement: .principal) {
@@ -87,6 +90,7 @@ struct StudioView: View {
             }
             .disabled(studio.strokes.isEmpty)
             .help("Recognise now (⌘R)")
+            .accessibilityLabel("Recognise now")
 
             Button {
                 copyText()
@@ -95,6 +99,7 @@ struct StudioView: View {
             }
             .disabled(studio.text.isEmpty)
             .help("Copy text")
+            .accessibilityLabel("Copy text")
 
             Button {
                 saveImage()
@@ -103,6 +108,7 @@ struct StudioView: View {
             }
             .disabled(studio.strokes.isEmpty)
             .help("Save canvas as PNG")
+            .accessibilityLabel("Save canvas as PNG")
         }
     }
 
@@ -135,12 +141,16 @@ private struct BrushControl: View {
         HStack(spacing: 8) {
             Image(systemName: "pencil.tip")
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             Slider(value: $studio.brushWidth, in: 1...30)
                 .frame(width: 132)
+                .accessibilityLabel("Brush size")
+                .accessibilityValue("\(Int(studio.clampedBrushWidth)) points")
             Text("\(Int(studio.clampedBrushWidth))")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 20, alignment: .trailing)
+                .accessibilityHidden(true)
         }
         .help("Brush size")
     }
@@ -153,6 +163,7 @@ private struct ConnectionBanner: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(studio.connection.summary)
                     .font(.callout.weight(.medium))

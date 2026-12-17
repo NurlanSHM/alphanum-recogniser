@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.20)
+# Model Card: InkNet (Beta 0.21)
 
 ## Model details
 
@@ -14,15 +14,19 @@
   stages, channels 32 -> 64 -> 128, batch norm, ReLU) followed by a fixed
   4x4 average pool (`AdaptiveAvgPool2d((4, 4))`), dropout, a 256-unit hidden
   layer, and the 95-class linear output. 688,447 parameters total.
-- **Checkpoint compatibility:** Beta 0.20 shrinks the classifier input from
+- **Checkpoint compatibility:** Beta 0.20 shrank the classifier input from
   128 x 8 x 8 = 8192 (Beta 0.19's 2,261,311-parameter model) to
-  128 x 4 x 4 = 2048; checkpoints from Beta 0.19 and earlier have incompatible
-  classifier shapes and must be retrained. Checkpoints store only tensors and
-  primitive metadata and are loaded with `weights_only=True` by default;
-  legacy pickle files require an explicit `allow_legacy=True` opt-in.
-- **Framework:** PyTorch for training and local inference; ONNX export with
+  128 x 4 x 4 = 2048; Beta 0.21 keeps that 4x4 pooled head. Checkpoints from
+  Beta 0.19 and earlier have incompatible classifier shapes and must be
+  retrained. Checkpoints store only tensors and primitive metadata and are
+  loaded with `weights_only=True` by default; legacy pickle files require an
+  explicit `allow_legacy=True` opt-in.
+- **Framework:** PyTorch for training and local inference. ONNX export includes
   normalisation and softmax in the graph (opset 17, input `image_0_1`
-  `[N, 1, 64, 64]`, output `probabilities` `[N, 95]`).
+  `[N, 1, 64, 64]`, output `probabilities` `[N, 95]`). Optional Core ML export
+  (`requirements-coreml.txt`, `coremltools` on Python 3.12) writes an mlprogram
+  `.mlpackage` with input `image_0_1` `[1, 1, 64, 64]`, output `probabilities`
+  `[1, 95]`, and the same normalisation and softmax in the graph.
 - **Source:** [`ink2text/inknet/model.py`](../ink2text/inknet/model.py),
   [`preprocess.py`](../ink2text/inknet/preprocess.py),
   [`synthetic.py`](../ink2text/inknet/synthetic.py), and
@@ -99,9 +103,21 @@ python -m ink2text.inknet.train --epochs 4 --batch-size 256 --output inknet_bycl
 # Fast offline synthetic-only run over all 94 non-space classes
 python -m ink2text.inknet.train --synthetic-only --synthetic 1880 --epochs 2
 
-# Reference EMNIST-only run used for the baseline below
+# Reference EMNIST-only run used for the older Beta 0.19 baseline
 python -m ink2text.inknet.train --synthetic 0 --epochs 4 --batch-size 256 --output inknet_byclass.pth
 ```
+
+Exports use the same checkpoint:
+
+```bash
+python -m ink2text.inknet.model --checkpoint inknet_byclass.pth --onnx inknet_byclass.onnx
+# Optional: run in a Python 3.12 environment with requirements-coreml.txt
+python -m ink2text.inknet.model --checkpoint inknet_byclass.pth --coreml inknet_byclass.mlpackage
+```
+
+The Core ML package was checked on macOS with coremltools 9.0: its
+`probabilities` output matched PyTorch softmax within `1e-6` on a seeded sample
+and summed to 1.0 within float32 rounding.
 
 ## Evaluation
 
@@ -114,27 +130,41 @@ weighted precision/recall/F1, per-class precision/recall/F1/support, unseen
 class characters, and the most frequent non-diagonal confusion pairs
 (`expected`, `predicted`, `count`).
 
-No checkpoint is distributed in the repository. For reference, a local
-4-epoch EMNIST-only run on the **Beta 0.19 architecture** (`--synthetic 0`,
-`batch_size=256`, `lr=1e-3`, `weight_decay=1e-4`, seed 0, MPS; the older
-2,261,311-parameter 8x8 pooled head) produced:
+No checkpoint is distributed in the repository. A fresh local 4-epoch mixed
+run on the **current Beta 0.21 4x4 architecture** (`--epochs 4 --batch-size
+256 --workers 2 --device mps`, 12,000 default synthetic glyphs, seed 0; 709,932
+training samples made of 697,932 EMNIST and 12,000 synthetic, 116,323 EMNIST
+test samples, 2,400 synthetic holdout samples) produced:
 
-| Epoch | Train loss | Test top-1 | Test top-5 |
-| --- | --- | --- | --- |
-| 1 | 0.5999 | 84.59% | 99.51% |
-| 2 | 0.4560 | 85.82% | 99.62% |
-| 3 | 0.4180 | **86.65%** | **99.73%** |
-| 4 | 0.3921 | 86.25% | 99.73% |
+| Epoch | Train loss | EMNIST top-1 | EMNIST top-5 | Synthetic top-1 | Synthetic top-5 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0.5697 | 85.55% | 99.60% | 84.83% | 99.92% |
+| 2 | 0.4362 | 85.75% | 99.69% | 90.29% | 100.00% |
+| 3 | 0.4034 | 86.55% | 99.73% | 90.00% | 100.00% |
+| 4 | 0.3802 | **86.60%** | **99.75%** | **90.79%** | **100.00%** |
 
-Best checkpoint: epoch 3, evaluated on 116,323 test samples. Training took about
-25 minutes. These numbers cover the 62 EMNIST classes only, were measured
-before the Beta 0.20 4x4 pooled head change, and are not a claim about
-punctuation, symbols, synthetic-to-real transfer, end-to-end multi-character
-accuracy on real handwriting, or the shrunk model. No new metrics have been
-published yet for the Beta 0.20 head or a mixed 94-class run; retrain with the
-current trainer and update this section when publishing a checkpoint. Sequence
-character error rate on real multi-character drawings remains a later
-milestone.
+Best checkpoint: epoch 4, selected on EMNIST test top-1. Final report figures:
+
+- **EMNIST ByClass (62 classes, 116,323 samples):** top-1 86.60%, top-5
+  99.75%, macro precision 80.39%, macro recall 73.25%, macro F1 72.65%,
+  weighted F1 85.08%. The 32 non-space punctuation/symbol classes plus space
+  are unseen in this test split.
+- **Synthetic holdout (94 non-space classes, 2,400 samples):** top-1 90.79%,
+  top-5 100.00%, macro precision 89.77%, macro recall 90.75%, macro F1 88.80%,
+  weighted F1 88.82%. Space remains geometry-only and unseen.
+- **Top EMNIST confusions:** `O→0` (2,263), `l→1` (1,368), `1→l` (1,084),
+  `I→1` (988), `0→O` (588), `u→U` (425), `c→C` (422), `m→M` (411), `v→V`
+  (405), `s→S` (390). Case mismatches and narrow look-alikes dominate errors.
+- **Top synthetic holdout confusions:** case pairs on the rendered fonts
+  (`c→C` 26, `s→S` 26, `o→O` 25, `x→X` 25, `z→Z` 22, `v→V` 18, `w→W` 14)
+  plus `I→|` (12), `-→_` (14), and `l→/` (8).
+
+Training took about 17m51s on MPS; the report is written next to the
+checkpoint as `inknet_byclass.report.json` and is ignored by git. The synthetic
+holdout measures rendered-font generalisation, not real handwritten punctuation
+or end-to-end multi-character accuracy. Sequence character error rate on real
+multi-character drawings remains a later milestone. The older Beta 0.19
+8x8-head baseline is superseded and not directly comparable.
 
 ## Intended use
 
@@ -167,16 +197,17 @@ This model is not intended for:
   thickness, letter spacing, and canvas zoom. Training augmentation covers only
   modest affine and stroke-weight variation.
 - **Ambiguity:** characters such as `O/0`, `l/1/I`, `S/5`, and `Z/2` are
-  inherently ambiguous in isolation. Context scoring is a soft prior, not a
-  guarantee.
+  inherently ambiguous in isolation. The fresh mixed baseline additionally
+  confuses lowercase and uppercase forms (`u/U`, `c/C`, `m/M`, `v/V`, `s/S`,
+  and similar pairs). Context scoring is a soft prior, not a guarantee.
 - **Geometry thresholds:** spaces, line breaks, and character merging depend on
   gap ratios tuned to the renderer's coordinate system and need validation on
   real drawings.
 - **No published weights:** the repository does not ship a trained checkpoint;
   run the training command to create one locally, or train your own and compare
-  with the reference metrics above.
+  with the fresh mixed reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
-  0.20, 0.21, and later versions.
+  0.21, 0.22, and later versions.
 
 ## Data licensing and privacy
 
@@ -188,10 +219,12 @@ This model is not intended for:
   `127.0.0.1`, uses a per-launch bearer token, and sends no telemetry.
 - No personal drawings are collected or uploaded by the app. Manual overrides
   store only compact downsampled features in the local correction memory.
+- ONNX and Core ML export convert a local checkpoint on disk without network
+  access.
 
 ## Maintenance
 
-This card describes the Beta 0.20 InkNet baseline and training pipeline.
+This card describes the Beta 0.21 InkNet baseline and training pipeline.
 Update the evaluation section with concrete mixed-class metrics whenever a
 checkpoint distribution process exists, and record font and dataset
 licence/provenance details before shipping trained weights.

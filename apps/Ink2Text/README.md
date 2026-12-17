@@ -4,9 +4,9 @@ This folder is the start of the native Ink2Text app: SwiftUI for the shell,
 AppKit for the drawing surface, and the Python core behind the existing JSON
 bridge.
 
-It is a development shell, not a packaged release. There is no `.app`, no Core
-ML model, and no App Store build yet. Beta 0.20 ships the Python core and this
-SwiftUI macOS foundation.
+It is a development shell, not a packaged release. There is no `.app`, no
+bundled Core ML model, and no App Store build yet. Beta 0.21 ships the Python
+core (including optional Core ML export) and this SwiftUI macOS foundation.
 
 ## What works
 
@@ -16,6 +16,8 @@ SwiftUI macOS foundation.
 - Debounced whole-canvas recognition against the live Python bridge, launched
   and stopped by the app. If `inknet_byclass.pth` exists in the repository the
   bridge loads it automatically.
+- Stale-result protection: recognition passes carry a generation token and
+  results from superseded passes are discarded, even inside the same document.
 - Live text panel with direct free-form editing: typing stores a local edit,
   an Edited badge tracks it, and Restore returns to live recognition.
 - Character strip with confidence, lock and stale markers.
@@ -32,6 +34,8 @@ SwiftUI macOS foundation.
 - Settings for the engine, debounce, candidate count, context, corrections,
   segmentation thresholds with reset, brush, and the quiet support link.
   Recognition option changes trigger a fresh pass.
+- VoiceOver labels, values, help, and selected traits for the canvas, toolbar,
+  slider controls, character chips, candidate locks, and crop preview.
 - Clean shutdown of the bridge on quit and on `SIGTERM`/`SIGINT`/`SIGHUP`.
 
 ## What is deliberately missing
@@ -41,12 +45,15 @@ SwiftUI macOS foundation.
   the app will pick up `inknet_byclass.pth`. Retrain checkpoints created before
   Beta 0.20 (the pooled classifier head is now 4x4 instead of 8x8). The
   default recipe supervises all 94 non-space classes with EMNIST plus synthetic
-  glyphs; punctuation is not validated on real handwriting yet.
+  glyphs; punctuation is not validated on real handwriting yet. Fresh mixed
+  baseline metrics are in [`MODEL_CARD.md`](../../docs/MODEL_CARD.md).
 - Character-level replacement of ranges inside the text editor. Text edits are
   currently a whole-text local override; per-character overrides use manual
   locks and the correction memory.
-- Core ML. The `InkRecognitionEngine` protocol is the seam where a native
-  classifier will plug in.
+- Core ML inference inside the app. The Python package can already export an
+  `.mlpackage` (`python -m ink2text.inknet.model --checkpoint ... --coreml ...`),
+  and the `InkRecognitionEngine` protocol is the seam where a native Core ML
+  engine will plug in.
 - App packaging, signing, notarisation, and an app icon.
 
 ## Requirements
@@ -64,6 +71,7 @@ From this folder:
 make run          # build and launch the app
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
+make smoke        # live bridge integration tests only
 ```
 
 or directly:
@@ -100,10 +108,11 @@ to `127.0.0.1` only. Override discovery when needed:
 Ink2TextCore      Foundation only: Models/ (JSON models, options, response
                   shapes, version) and Bridge/ (client, process, locator).
 Ink2TextStudio    StudioModel.swift: @Observable drawing, undo/redo, debounce,
-                  selection, model-view state, connection lifecycle.
+                  generation-guarded recognition, selection, model-view state,
+                  connection lifecycle.
 Ink2Text          App/ entry point + support link; Canvas/ AppKit drawing +
-                  PNG export; Views/ window, inspector, settings, character
-                  crop.
+                  VoiceOver canvas + PNG export; Views/ window, inspector,
+                  settings, character crop.
 ```
 
 See [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md) for the file-by-file
@@ -129,21 +138,70 @@ Rules worth keeping:
 validation limits, option ranges, handshake and correction decoding, and (opt-in)
 a real bridge round trip including lock/unlock overrides and correction memory.
 `Tests/Ink2TextStudioTests` covers undo/redo, debounce coalescing,
-stale-result rejection after `New Drawing`, brush clamping, model-view status,
-text editing/restore, custom character locks, correction summary actions, and
-segmentation option handoff/reset.
+stale-result rejection after `New Drawing` and for superseded in-flight passes
+in the same document, brush clamping, model-view status, text editing/restore,
+custom character locks, correction summary actions, and segmentation option
+handoff/reset.
 
 ```bash
+make test
 make test-all
+make smoke
 ```
+
+## Accessibility
+
+The macOS shell targets VoiceOver and keyboard use across the drawing and
+inspection flow:
+
+- Toolbar buttons are icon-only visually but carry explicit accessibility
+  labels such as “Recognise now”, “Copy text”, and “Save canvas as PNG”.
+- The AppKit canvas is an accessibility group labelled “Handwriting canvas”
+  whose value reports the stroke count (or “Empty canvas”) and whose help text
+  describes the current brush size plus pan, zoom, and fit gestures.
+- Character chips announce the character (with “space” for gaps), rounded
+  confidence, and locked/stale state, and expose the selected trait.
+- Model-view candidate rows announce “Lock as …” and mark the chosen guess as
+  selected; the crop preview is described as a 64 by 64 character crop.
+- Sliders for brush size, recognition debounce, and segmentation ratios expose
+  names and spoken values; decorative icons, progress indicators, and status
+  dots are hidden from assistive technology.
+- The recognised text editor is labelled “Recognised text”; all other actions
+  use visible text labels.
+
+Manual checklist before a UI release:
+
+1. Turn on VoiceOver (`⌘F5`) and tab through the toolbar, canvas, inspector,
+   and Settings without using the pointer.
+2. Confirm the canvas announces stroke-count changes after drawing and Undo.
+3. Select character chips and confirm glyph, confidence, lock/stale state, and
+   selection are spoken; confirm candidate locks announce the selected guess.
+4. Check that the brush, debounce, and segmentation sliders speak their labels
+   and current values.
+
+## Screenshots
+
+No binary screenshots are committed yet. When preparing documentation images:
+
+1. Run `make run` with a locally trained `inknet_byclass.pth` and draw a short
+   two-line sample that exercises lowercase, uppercase, digits, and punctuation.
+2. Capture the full window at 2x on a Retina display (about 2360×1520 pixels)
+   with the inspector visible, using `⌘⇧4` then Space, or from the repository
+   root `screencapture -w -o docs/screenshots/studio.png`.
+3. Capture Settings with the Engine/Recognition sections visible at a 1000×1440
+   window size.
+4. Use only synthetic or non-private drawings; never include personal notes,
+   paths, or tokens. Optimise PNGs before adding them to the repository and
+   reference them from the README.
 
 ## Next steps
 
-1. Decide how to distribute the mixed 94-class baseline; reference metrics are
-   in [`MODEL_CARD.md`](../../docs/MODEL_CARD.md), and you can train locally
-   meanwhile with `python -m ink2text.inknet.train`.
-2. Validate synthetic symbol training against real handwriting, then tune
+1. Validate synthetic symbol training against real handwriting, then tune
    context decoding and multi-line/space thresholds on real drawings.
-3. Move segmentation and inference to Core ML for the iPad build; the JSON
-   contract stays as the reference.
-4. Package, sign, and notarise the macOS app after the 0.20 UI polish.
+2. Decide how to distribute the mixed 94-class baseline; fresh metrics are in
+   [`MODEL_CARD.md`](../../docs/MODEL_CARD.md), and you can train locally
+   meanwhile with `python -m ink2text.inknet.train`.
+3. Load the exported Core ML `.mlpackage` behind the `InkRecognitionEngine`
+   protocol for the iPad and native macOS builds; the JSON contract stays as the
+   reference.
+4. Package, sign, and notarise the macOS app after the Beta 0.21 polish pass.

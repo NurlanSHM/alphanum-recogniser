@@ -171,7 +171,10 @@ class Engine:
         context: ContextModel | None = None,
         lock_store: LockStore | None = None,
         corrections: CorrectionMemory | None = None,
+        prediction_cache_size: int = 512,
     ) -> None:
+        if prediction_cache_size < 0:
+            raise ValueError("prediction_cache_size must not be negative")
         self.classifier = classifier
         self.context = context
         self.locks = lock_store or LockStore()
@@ -179,6 +182,11 @@ class Engine:
             corrections if corrections is not None else CorrectionMemory()
         )
         self._features: OrderedDict[str, dict[str, tuple[float, ...]]] = OrderedDict()
+        self._prediction_cache_size = prediction_cache_size
+        self._predicted_classifier = classifier
+        self._predictions: OrderedDict[
+            tuple[tuple[int, int], bytes], tuple[Candidate, ...]
+        ] = OrderedDict()
         self._mutex = threading.RLock()
 
     def lock_character(self, document_id: str, character_id: str, char: str) -> None:
@@ -215,6 +223,56 @@ class Engine:
         while len(self._features) > 8:
             self._features.popitem(last=False)
 
+    def _predict(self, images: list[Image.Image]) -> list[list[Candidate]]:
+        """Classify crops, reusing predictions for unchanged rendered pixels.
+
+        Whole-canvas recognition sends every character crop on each frame. A
+        deterministic classifier can skip the model for crops whose rendered
+        pixels have not changed since the previous frame (for example, earlier
+        characters while the user is still writing). Classifiers opt in with
+        ``cache_predictions = True`` so stateful test or experimental backends
+        keep their existing per-call behaviour.
+        """
+        if not images:
+            return []
+        cache_enabled = self._prediction_cache_size > 0 and bool(
+            getattr(self.classifier, "cache_predictions", False)
+        )
+        if not cache_enabled:
+            return self.classifier.predict(images)
+
+        if self._predicted_classifier is not self.classifier:
+            self._predictions.clear()
+            self._predicted_classifier = self.classifier
+
+        keys = [(image.size, image.tobytes()) for image in images]
+        missing: list[tuple[tuple[tuple[int, int], bytes], Image.Image]] = []
+        seen: set[tuple[tuple[int, int], bytes]] = set()
+        for image, key in zip(images, keys):
+            if key in self._predictions or key in seen:
+                continue
+            seen.add(key)
+            missing.append((key, image))
+
+        if missing:
+            raw = self.classifier.predict([image for _, image in missing])
+            if len(raw) != len(missing):
+                raise RuntimeError(
+                    f"classifier returned {len(raw)} results for {len(missing)} crops"
+                )
+            for (key, _), row in zip(missing, raw):
+                self._predictions[key] = tuple(row)
+                self._predictions.move_to_end(key)
+                while len(self._predictions) > self._prediction_cache_size:
+                    self._predictions.popitem(last=False)
+
+        results: list[list[Candidate]] = []
+        for key in keys:
+            row = self._predictions[key]
+            self._predictions.move_to_end(key)
+            results.append(list(row))
+        return results
+
     def recognize(
         self,
         document: InkDocument,
@@ -250,7 +308,7 @@ class Engine:
                     for cluster, feature in zip(clusters, features)
                 },
             )
-            raw = self.classifier.predict(images) if images else []
+            raw = self._predict(images)
             if len(raw) != len(images):
                 raise RuntimeError(
                     f"classifier returned {len(raw)} results for {len(images)} crops"

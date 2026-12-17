@@ -1,6 +1,8 @@
+import importlib.util
 import io
 import json
 import struct
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -16,7 +18,13 @@ from torch.utils.data import DataLoader, Dataset
 
 from ink2text.inknet import synthetic as synth
 from ink2text.inknet import train as trainer
-from ink2text.inknet.model import InkNet, TorchClassifier, export_onnx
+from ink2text.inknet.model import (
+    InkNet,
+    TorchClassifier,
+    export_coreml,
+    export_main,
+    export_onnx,
+)
 from ink2text.recognition.charset import CLASSES, INDEX, NUM_CLASSES
 
 
@@ -265,6 +273,121 @@ class ModelArchitectureTests(unittest.TestCase):
         self.assertEqual(output_shape[0].dim_param, "batch")
         self.assertEqual(output_shape[1].dim_value, NUM_CLASSES)
 
+    def test_coreml_export_reports_missing_optional_dependency(self) -> None:
+        model = InkNet(NUM_CLASSES)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "inknet.mlpackage"
+            with (
+                patch.dict(sys.modules, {"coremltools": None}),
+                self.assertRaisesRegex(RuntimeError, "coremltools"),
+            ):
+                export_coreml(model, path)
+
+    def test_coreml_export_validates_path_and_target(self) -> None:
+        model = InkNet(NUM_CLASSES)
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "mlpackage"):
+                export_coreml(model, Path(directory) / "inknet.onnx")
+        if importlib.util.find_spec("coremltools") is not None:
+            with tempfile.TemporaryDirectory() as directory:
+                with self.assertRaisesRegex(ValueError, "deployment target"):
+                    export_coreml(
+                        model,
+                        Path(directory) / "inknet.mlpackage",
+                        minimum_deployment_target="NotATarget",
+                    )
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("coremltools") is not None,
+        "coremltools is an optional export dependency",
+    )
+    def test_coreml_export_has_expected_contract(self) -> None:
+        import coremltools as ct
+
+        torch.manual_seed(0)
+        model = InkNet(NUM_CLASSES).eval()
+        with tempfile.TemporaryDirectory() as directory:
+            path = export_coreml(model, Path(directory) / "inknet.mlpackage")
+            loaded = ct.models.MLModel(str(path))
+            spec = loaded.get_spec()
+
+            input_spec = spec.description.input[0]
+            output_spec = spec.description.output[0]
+            self.assertEqual(input_spec.name, "image_0_1")
+            self.assertEqual(
+                list(input_spec.type.multiArrayType.shape), [1, 1, 64, 64]
+            )
+            self.assertEqual(output_spec.name, "probabilities")
+            self.assertEqual(list(output_spec.type.multiArrayType.shape), [1, 95])
+            self.assertIn("95", spec.description.metadata.shortDescription)
+            self.assertEqual(input_spec.type.multiArrayType.dataType, 65568)
+
+            sample = np.random.default_rng(0).random(
+                (1, 1, 64, 64), dtype=np.float32
+            )
+            prediction = loaded.predict({"image_0_1": sample})
+            probabilities = np.asarray(prediction["probabilities"])
+            self.assertEqual(probabilities.shape, (1, 95))
+            self.assertAlmostEqual(float(probabilities.sum()), 1.0, places=4)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("coremltools") is not None,
+        "coremltools is an optional export dependency",
+    )
+    def test_export_cli_writes_coreml_from_checkpoint(self) -> None:
+        import coremltools as ct
+
+        torch.manual_seed(0)
+        model = InkNet(NUM_CLASSES)
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "inknet_test.pth"
+            output = Path(directory) / "inknet.mlpackage"
+            trainer.save_checkpoint(
+                checkpoint,
+                model,
+                {"dataset": "unit-test", "epochs_completed": 1},
+            )
+            with redirect_stdout(io.StringIO()):
+                code = export_main(
+                    [
+                        "--checkpoint",
+                        str(checkpoint),
+                        "--coreml",
+                        str(output),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            spec = ct.models.MLModel(str(output)).get_spec()
+            self.assertEqual(spec.description.input[0].name, "image_0_1")
+            self.assertEqual(
+                list(spec.description.output[0].type.multiArrayType.shape), [1, 95]
+            )
+
+    def test_export_cli_writes_onnx_from_checkpoint(self) -> None:
+        torch.manual_seed(0)
+        model = InkNet(NUM_CLASSES)
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "inknet_test.pth"
+            output = Path(directory) / "inknet.onnx"
+            trainer.save_checkpoint(
+                checkpoint,
+                model,
+                {"dataset": "unit-test", "epochs_completed": 1},
+            )
+            with redirect_stdout(io.StringIO()):
+                code = export_main(
+                    [
+                        "--checkpoint",
+                        str(checkpoint),
+                        "--onnx",
+                        str(output),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            graph = onnx.load(str(output))
+            onnx.checker.check_model(graph)
+            self.assertEqual(graph.graph.input[0].name, "image_0_1")
+
 
 class CheckpointTests(unittest.TestCase):
     def test_saved_checkpoint_loads_in_classifier(self) -> None:
@@ -284,6 +407,7 @@ class CheckpointTests(unittest.TestCase):
 
             classifier = TorchClassifier(path, device="cpu")
             self.assertTrue(classifier.available)
+            self.assertTrue(classifier.cache_predictions)
             self.assertEqual(classifier.charset, CLASSES)
             self.assertEqual(len(classifier.charset), 95)
             with torch.inference_mode():

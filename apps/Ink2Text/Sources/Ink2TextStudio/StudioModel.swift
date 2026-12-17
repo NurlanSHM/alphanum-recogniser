@@ -109,6 +109,7 @@ public final class StudioModel {
     private var undoStack: [[InkStroke]] = []
     private var redoStack: [[InkStroke]] = []
     private var recognizerTask: Task<Void, Never>?
+    private var recognitionGeneration = 0
 
     public init(engine: (any InkRecognitionEngine)? = nil) {
         self.engine = engine
@@ -299,6 +300,7 @@ public final class StudioModel {
 
         let document = makeDocument()
         let delay = debounce
+        let generation = recognitionGeneration
         phase = .waiting
 
         recognizerTask = Task { @MainActor [weak self] in
@@ -310,21 +312,29 @@ public final class StudioModel {
                 }
             }
             guard !Task.isCancelled else { return }
-            await self?.performRecognition(document)
+            await self?.performRecognition(document, generation: generation)
         }
     }
 
     private func cancelRecognition() {
+        recognitionGeneration &+= 1
         recognizerTask?.cancel()
         recognizerTask = nil
+        phase = .idle
     }
 
-    private func performRecognition(_ document: InkCanvasDocument) async {
-        guard let engine, document.documentID == documentID else { return }
+    private func performRecognition(
+        _ document: InkCanvasDocument,
+        generation: Int
+    ) async {
+        guard let engine,
+              document.documentID == documentID,
+              generation == recognitionGeneration else { return }
         phase = .recognizing
         do {
             let result = try await engine.recognize(document, options: options)
-            guard document.documentID == documentID else { return }
+            guard document.documentID == documentID,
+                  generation == recognitionGeneration else { return }
             recognition = result
             lastError = nil
             phase = .idle
@@ -333,7 +343,8 @@ public final class StudioModel {
                 selectedCharacterID = result.characters.last?.id
             }
         } catch {
-            guard document.documentID == documentID else { return }
+            guard document.documentID == documentID,
+                  generation == recognitionGeneration else { return }
             phase = .idle
             lastError = error.localizedDescription
         }

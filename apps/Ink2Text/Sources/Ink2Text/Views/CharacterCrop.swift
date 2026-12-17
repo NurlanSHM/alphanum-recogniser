@@ -79,6 +79,9 @@ struct CharacterCrop: View {
                 .font(.system(size: 8, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.45))
                 .padding(4)
+                .accessibilityHidden(true)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("64 by 64 character crop preview")
     }
 }

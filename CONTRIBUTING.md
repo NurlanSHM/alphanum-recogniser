@@ -38,7 +38,9 @@ python -m unittest discover -s tests -v
 ```
 
 The Python test suite is display-free and uses synthetic tensors, so it does not
-require EMNIST or pretrained weights. The macOS shell has its own tests:
+require EMNIST or pretrained weights. Core ML conversion tests are skipped
+unless `coremltools` is installed (optional `requirements-coreml.txt` in a
+Python 3.12 environment on macOS). The macOS shell has its own tests:
 
 ```bash
 make -C apps/Ink2Text test       # contract and state tests, no Python needed
@@ -72,6 +74,8 @@ a pull request.
 - Keep `Ink2TextCore` free of SwiftUI and AppKit imports so it ports to iPad.
   The Swift wire format mirrors the Python JSON contract and must not invent
   fields.
+- Keep icon-only controls accessibility-labelled, give stateful controls spoken
+  values, and hide decorative icons from assistive technology.
 - Keep paths relative to the project directory so entry points work from any
   working directory.
 - Prefer standard-library `unittest` for Python tests; the suite must run
@@ -82,7 +86,7 @@ a pull request.
 
 Do not commit:
 
-- `*.pth`, `*.pt`, or `*.onnx` files
+- `*.pth`, `*.pt`, `*.onnx`, or `*.mlpackage` files (or report files)
 - EMNIST data under `data/`
 - generated training reports (`*.report.json`)
 - Swift build products under `apps/Ink2Text/.build/`

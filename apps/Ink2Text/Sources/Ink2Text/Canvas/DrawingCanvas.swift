@@ -35,10 +35,20 @@ struct DrawingCanvas: NSViewRepresentable {
 
 final class InkCanvasView: NSView {
     var strokes: [InkStroke] = [] {
-        didSet { if oldValue != strokes { needsDisplay = true } }
+        didSet {
+            if oldValue != strokes {
+                needsDisplay = true
+                updateAccessibilityValue()
+            }
+        }
     }
     var brushWidth: Double = 6 {
-        didSet { if oldValue != brushWidth { needsDisplay = true } }
+        didSet {
+            if oldValue != brushWidth {
+                needsDisplay = true
+                updateAccessibilityValue()
+            }
+        }
     }
     var canvasSize = CGSize(width: 2400, height: 1600) {
         didSet { if !didFit { zoomToFit() } }
@@ -52,6 +62,34 @@ final class InkCanvasView: NSView {
     private var isPanning = false
     private var spaceDown = false
     private var didFit = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        configureAccessibility()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configureAccessibility()
+    }
+
+    private func configureAccessibility() {
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Handwriting canvas")
+        updateAccessibilityValue()
+    }
+
+    private func updateAccessibilityValue() {
+        let strokeCount = strokes.count
+        let countText = strokeCount == 1 ? "1 stroke" : "\(strokeCount) strokes"
+        setAccessibilityValue(strokeCount == 0 ? "Empty canvas" : countText)
+        setAccessibilityHelp(
+            "Draw with the pointer using a \(Int(brushWidth.rounded())) point brush. "
+            + "Scroll or Option-drag to pan, pinch or Command-scroll to zoom, "
+            + "double-click to fit the page."
+        )
+    }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
