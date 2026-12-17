@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import io
 import json
+import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
 
-from ink2text.bridge import create_server
+from ink2text import bridge
+from ink2text.bridge import create_server, stdio_serve
 from ink2text.recognition.engine import Engine
+from ink2text.version import DISPLAY_NAME, PROTOCOL_VERSION, __version__
 
 from _helpers import FakeClassifier, make_document, make_stroke
 
@@ -48,7 +55,24 @@ class BridgeTests(unittest.TestCase):
 
         with self._request("/v1/version") as response:
             payload = json.load(response)
-        self.assertEqual(payload["protocol"], 1)
+        self.assertEqual(payload["protocol"], PROTOCOL_VERSION)
+        self.assertEqual(payload["display"], DISPLAY_NAME)
+        self.assertEqual(payload["version"], __version__)
+
+    def test_unknown_routes_return_404(self):
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self._request("/v1/missing")
+        self.assertEqual(caught.exception.code, 404)
+        caught.exception.close()
+
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self._request("/v1/missing", data=b"{}")
+        self.assertEqual(caught.exception.code, 404)
+        caught.exception.close()
+
+    def test_rejects_non_loopback_bind(self):
+        with self.assertRaises(ValueError):
+            create_server(self.engine, host="0.0.0.0")
 
     def test_requires_token(self):
         with self.assertRaises(urllib.error.HTTPError) as caught:
@@ -80,6 +104,60 @@ class BridgeTests(unittest.TestCase):
 
         self.assertEqual(caught.exception.code, 400)
         caught.exception.close()
+
+    def test_stdio_health_version_and_recognition(self):
+        document = make_document(make_stroke("a", 10, 10, 10, 90)).to_json()
+        requests = [
+            json.dumps({"command": "health"}),
+            json.dumps({"command": "version"}),
+            json.dumps(document),
+            "{not json",
+        ]
+        output = io.StringIO()
+
+        with mock.patch("sys.stdin", io.StringIO("\n".join(requests) + "\n")):
+            with redirect_stdout(output):
+                stdio_serve(self.engine)
+
+        responses = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(len(responses), 4)
+        self.assertEqual(responses[0]["status"], "ok")
+        self.assertTrue(responses[0]["model"])
+        self.assertEqual(responses[1]["display"], DISPLAY_NAME)
+        self.assertEqual(responses[1]["version"], __version__)
+        self.assertEqual(responses[2]["text"], "H")
+        self.assertEqual(responses[3]["protocol"], PROTOCOL_VERSION)
+        self.assertIn("error", responses[3])
+
+    def test_recognize_command_line_reads_json_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            request_path = Path(directory) / "request.json"
+            request_path.write_text(
+                json.dumps(make_document(make_stroke("a", 10, 10, 10, 90)).to_json()),
+                encoding="utf-8",
+            )
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch.object(bridge, "build_engine", return_value=self.engine):
+                with redirect_stdout(stdout), redirect_stderr(stderr):
+                    code = bridge.main(["--recognize", str(request_path)])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(json.loads(stdout.getvalue())["text"], "H")
+
+    def test_recognize_command_line_reports_missing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "missing.json"
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch.object(bridge, "build_engine", return_value=self.engine):
+                with redirect_stdout(stdout), redirect_stderr(stderr):
+                    code = bridge.main(["--recognize", str(missing)])
+
+        self.assertEqual(code, 2)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("error", json.loads(stderr.getvalue()))
 
 
 if __name__ == "__main__":
