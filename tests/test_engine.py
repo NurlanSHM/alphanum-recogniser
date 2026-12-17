@@ -78,6 +78,52 @@ class EngineTests(unittest.TestCase):
         self.assertIn("no model candidates", " ".join(result.warnings))
         self.assertEqual(result.text, "?")
 
+    def test_manual_override_locks_and_releases(self):
+        document = make_document(
+            make_stroke("a", 10, 10, 10, 90), document_id="doc-1"
+        )
+        classifier = FakeClassifier([[("O", 0.99)]], [[("O", 0.99)]], [[("O", 0.99)]])
+        engine = Engine(classifier, lock_store=LockStore(threshold=0.95, stable_frames=2))
+
+        engine.lock_character("doc-1", "c:a", "0")
+        first = engine.recognize(document)
+        second = engine.recognize(document)
+
+        self.assertEqual(first.text, "0")
+        self.assertTrue(first.lines[0].characters[0].locked)
+        self.assertFalse(first.lines[0].characters[0].stale)
+        self.assertEqual(second.text, "0")
+        self.assertFalse(second.lines[0].characters[0].stale)
+
+        engine.unlock_character("doc-1", "c:a")
+        third = engine.recognize(document)
+        self.assertEqual(third.text, "O")
+        self.assertFalse(third.lines[0].characters[0].locked)
+
+    def test_manual_override_is_scoped_by_document_id(self):
+        document = make_document(
+            make_stroke("a", 10, 10, 10, 90), document_id="doc-2"
+        )
+        engine = Engine(
+            FakeClassifier([[("O", 0.99)]]),
+            lock_store=LockStore(threshold=0.95, stable_frames=1),
+        )
+        engine.lock_character("doc-1", "c:a", "0")
+
+        result = engine.recognize(document)
+
+        self.assertEqual(result.text, "O")
+        self.assertNotEqual(result.text, "0")
+
+    def test_manual_override_validates_characters(self):
+        engine = Engine(FakeClassifier())
+        with self.assertRaises(ValueError):
+            engine.lock_character("doc", "c:a", " ")
+        with self.assertRaises(ValueError):
+            engine.lock_character("doc", "", "A")
+        with self.assertRaises(ValueError):
+            engine.unlock_character("doc", "")
+
     def test_options_validation(self):
         with self.assertRaises(ValueError):
             RecognitionOptions(top_k=0)

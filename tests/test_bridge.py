@@ -90,6 +90,73 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(payload["text"], "H")
         self.assertEqual(payload["lines"][0]["characters"][0]["char"], "H")
 
+    def test_lock_and_unlock_override_recognition(self):
+        document = make_document(
+            make_stroke("a", 10, 10, 10, 90), document_id="doc-1"
+        ).to_json()
+        lock_body = json.dumps(
+            {"document_id": "doc-1", "character_id": "c:a", "char": "0"}
+        ).encode("utf-8")
+
+        with self._request("/v1/lock", data=lock_body) as response:
+            locked_payload = json.load(response)
+        self.assertEqual(locked_payload["locked"], True)
+        self.assertEqual(locked_payload["char"], "0")
+
+        with self._request("/v1/recognize", data=json.dumps(document).encode("utf-8")) as response:
+            updated = json.load(response)
+        self.assertEqual(updated["text"], "0")
+        self.assertTrue(updated["lines"][0]["characters"][0]["locked"])
+        self.assertFalse(updated["lines"][0]["characters"][0]["stale"])
+
+        unlock_body = json.dumps(
+            {"document_id": "doc-1", "character_id": "c:a"}
+        ).encode("utf-8")
+        with self._request("/v1/unlock", data=unlock_body) as response:
+            unlocked_payload = json.load(response)
+        self.assertEqual(unlocked_payload["locked"], False)
+
+        with self._request("/v1/recognize", data=json.dumps(document).encode("utf-8")) as response:
+            reverted = json.load(response)
+        self.assertEqual(reverted["text"], "H")
+        self.assertFalse(reverted["lines"][0]["characters"][0]["locked"])
+
+    def test_lock_rejects_invalid_payloads(self):
+        for body in (
+            {"character_id": "", "char": "0"},
+            {"character_id": "c:a", "char": " "},
+            {"character_id": "c:a", "char": "AB"},
+            {"character_id": "c:a", "char": 4},
+            {"document_id": 4, "character_id": "c:a", "char": "0"},
+        ):
+            with self.subTest(body=body):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    self._request("/v1/lock", data=json.dumps(body).encode("utf-8"))
+                self.assertEqual(caught.exception.code, 400)
+                caught.exception.close()
+
+    def test_unlock_rejects_invalid_payloads(self):
+        for body in (
+            {},
+            {"document_id": 4, "character_id": "c:a"},
+            {"document_id": "doc-1", "character_id": ""},
+            {"document_id": "doc-1", "character_id": 4},
+        ):
+            with self.subTest(body=body):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    self._request("/v1/unlock", data=json.dumps(body).encode("utf-8"))
+                self.assertEqual(caught.exception.code, 400)
+                caught.exception.close()
+
+    def test_lock_requires_token(self):
+        body = json.dumps(
+            {"character_id": "c:a", "char": "0"}
+        ).encode("utf-8")
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self._request("/v1/lock", token=None, data=body)
+        self.assertEqual(caught.exception.code, 401)
+        caught.exception.close()
+
     def test_rejects_invalid_json(self):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self._request("/v1/recognize", data=b"{not json")
@@ -127,6 +194,45 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(responses[1]["version"], __version__)
         self.assertEqual(responses[2]["text"], "H")
         self.assertEqual(responses[3]["protocol"], PROTOCOL_VERSION)
+        self.assertIn("error", responses[3])
+
+    def test_stdio_lock_and_unlock(self):
+        document = make_document(
+            make_stroke("a", 10, 10, 10, 90), document_id="doc-1"
+        ).to_json()
+        requests = [
+            json.dumps(
+                {
+                    "command": "lock",
+                    "document_id": "doc-1",
+                    "character_id": "c:a",
+                    "char": "0",
+                }
+            ),
+            json.dumps(document),
+            json.dumps(
+                {"command": "unlock", "document_id": "doc-1", "character_id": "c:a"}
+            ),
+            json.dumps(
+                {
+                    "command": "lock",
+                    "document_id": "doc-1",
+                    "character_id": "c:a",
+                    "char": " ",
+                }
+            ),
+        ]
+        output = io.StringIO()
+
+        with mock.patch("sys.stdin", io.StringIO("\n".join(requests) + "\n")):
+            with redirect_stdout(output):
+                stdio_serve(self.engine)
+
+        responses = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(len(responses), 4)
+        self.assertEqual(responses[0]["locked"], True)
+        self.assertEqual(responses[1]["text"], "0")
+        self.assertEqual(responses[2]["locked"], False)
         self.assertIn("error", responses[3])
 
     def test_recognize_command_line_reads_json_file(self):

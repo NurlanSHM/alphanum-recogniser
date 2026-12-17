@@ -179,6 +179,7 @@ class _LockState:
     char: str = ""
     hits: int = 0
     locked: bool = False
+    manual: bool = False
 
 
 class LockStore:
@@ -204,6 +205,22 @@ class LockStore:
     def is_locked(self, char_id: str) -> bool:
         return self.locked_char(char_id) is not None
 
+    def force_lock(self, char_id: str, char: str) -> None:
+        """Lock a character from an explicit user choice.
+
+        Manual locks are authoritative: model disagreement does not mark them
+        stale and later observations never rewrite them.  Call ``release`` to
+        return the character to automatic locking.
+        """
+        if not isinstance(char_id, str) or not char_id:
+            raise ValueError("character id must not be empty")
+        if not isinstance(char, str) or not is_predictable(char):
+            raise ValueError("char must be a single printable, non-space character")
+        with self._mutex:
+            self._state[char_id] = _LockState(
+                char=char, hits=1, locked=True, manual=True
+            )
+
     def observe(
         self,
         char_id: str,
@@ -226,6 +243,8 @@ class LockStore:
             state = self._state.setdefault(char_id, _LockState())
 
             if state.locked:
+                if state.manual:
+                    return state.char, True, False
                 stale = confidence < threshold_value
                 if evidence_char is not None and evidence_char != state.char:
                     stale = True
@@ -262,6 +281,11 @@ class LockStore:
     def snapshot(self) -> dict[str, dict[str, object]]:
         with self._mutex:
             return {
-                char_id: {"char": state.char, "locked": state.locked, "hits": state.hits}
+                char_id: {
+                    "char": state.char,
+                    "locked": state.locked,
+                    "hits": state.hits,
+                    "manual": state.manual,
+                }
                 for char_id, state in self._state.items()
             }

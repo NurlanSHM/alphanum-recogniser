@@ -176,7 +176,14 @@ private struct ModelCard: View {
 
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(view.character.candidates.prefix(3)) { candidate in
-                            CandidateRow(candidate: candidate)
+                            CandidateRow(
+                                candidate: candidate,
+                                isChosen: candidate.char == view.character.char,
+                                isEnabled: studio.canApplyOverrides,
+                                onChoose: {
+                                    Task { await studio.chooseAlternative(candidate) }
+                                }
+                            )
                         }
                         if view.character.candidates.isEmpty {
                             Text("No candidates for this crop.")
@@ -185,6 +192,29 @@ private struct ModelCard: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                HStack(spacing: 8) {
+                    if view.character.locked {
+                        Button {
+                            Task { await studio.releaseLock() }
+                        } label: {
+                            Label("Release lock", systemImage: "lock.open")
+                        }
+                        .controlSize(.small)
+                        .disabled(!studio.canApplyOverrides)
+                        .help("Return this character to automatic recognition")
+                    } else if !view.character.candidates.isEmpty {
+                        Text("Click a guess to lock it.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !studio.canApplyOverrides {
+                        Text("Engine offline")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 HStack(spacing: 10) {
@@ -226,29 +256,69 @@ private struct ModelCard: View {
 
 private struct CandidateRow: View {
     let candidate: InkCandidate
+    let isChosen: Bool
+    let isEnabled: Bool
+    let onChoose: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(candidate.char == " " ? "␣" : candidate.char)
-                .font(.system(.body, design: .monospaced).weight(.semibold))
-                .frame(width: 20, alignment: .leading)
+        Button(action: onChoose) {
+            HStack(spacing: 8) {
+                Text(display)
+                    .font(.system(.body, design: .monospaced).weight(.semibold))
+                    .foregroundStyle(isChosen ? Color.accentColor : Color.primary)
+                    .frame(width: 20, alignment: .leading)
 
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color(nsColor: .quaternaryLabelColor))
-                    Capsule()
-                        .fill(Color.accentColor)
-                        .frame(width: max(2, proxy.size.width * candidate.confidence))
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color(nsColor: .quaternaryLabelColor))
+                        Capsule()
+                            .fill(Color.accentColor)
+                            .frame(width: max(2, proxy.size.width * candidate.confidence))
+                    }
                 }
-            }
-            .frame(height: 6)
+                .frame(height: 6)
 
-            Text(candidate.confidence, format: .percent.precision(.fractionLength(0)))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 38, alignment: .trailing)
+                Text(candidate.confidence, format: .percent.precision(.fractionLength(0)))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 38, alignment: .trailing)
+
+                Image(systemName: "checkmark")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(Color.accentColor)
+                    .opacity(isChosen ? 1 : 0)
+                    .frame(width: 12)
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.75)
+        .help(helpText)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var display: String {
+        candidate.char == " " ? "␣" : candidate.char
+    }
+
+    private var percent: Int {
+        Int((candidate.confidence * 100).rounded())
+    }
+
+    private var helpText: String {
+        if !isEnabled {
+            return "'\(display)' · \(percent)% confidence · connect the engine to lock it"
+        }
+        if isChosen {
+            return "'\(display)' · \(percent)% confidence · lock this character as '\(display)'"
+        }
+        return "'\(display)' · \(percent)% confidence · choose and lock"
+    }
+
+    private var accessibilityText: String {
+        "Lock as \(display), \(percent)% confidence"
     }
 }
 

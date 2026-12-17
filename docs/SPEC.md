@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.14 specification
+# Ink2Text — Beta 0.15 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.14**
+Version display: **Ink2Text - Beta 0.15**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -12,8 +12,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 `ink2text` core is the executable specification. The native macOS SwiftUI shell
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
-The beta line is deliberately versioned as `0.14`, `0.15`, `0.16`, with patch
-releases such as `0.14.1` for fixes. The product stays in beta until a signed,
+The beta line is deliberately versioned as `0.15`, `0.16`, `0.17`, with patch
+releases such as `0.15.1` for fixes. The product stays in beta until a signed,
 packaged app exists.
 
 ## 2. Locked decisions
@@ -30,6 +30,7 @@ packaged app exists.
 - **Locking:** once a character is decoded with at least 95% confidence and is
   stable across frames, it is locked and no longer changes. A locked character
   that later conflicts with the model is flagged, not silently rewritten.
+  Manual character choices override the model and are never marked stale.
 - **Context:** look-alike characters (`O/0`, `l/1/I`, `S/5`, `Z/2`, `B/8`,
   `G/6`, `q/9`, punctuation) are disambiguated with a candidate lattice,
   a word list, a character n-gram, and digit/letter priors.
@@ -39,7 +40,7 @@ packaged app exists.
 - **Support:** one small button beside Settings, no prompts, no nagging.
   One-time and monthly options are added once a donation account exists.
 - **Platforms:** macOS foundation now; Windows later; iPad is the eventual
-  target. No `.app` or `.exe` is produced in 0.14.
+  target. No `.app` or `.exe` is produced in 0.15.
 - **Versioning:** feature pull request → minor bump; bug fix → patch bump.
 
 ## 3. Architecture
@@ -108,7 +109,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.14.0",
+  "version": "0.15.0",
   "text": "Hi",
   "lines": [
     {
@@ -133,13 +134,20 @@ Response:
 Transport:
 
 - `POST /v1/recognize`, `GET /v1/health`, `GET /v1/version` on `127.0.0.1`.
+- `POST /v1/lock` with `{"document_id", "character_id", "char"}` locks one
+  character from an explicit user choice and returns `{"document_id",
+  "character_id", "char", "locked": true}`.
+- `POST /v1/unlock` with `{"document_id", "character_id"}` drops the lock and
+  returns `{"document_id", "character_id", "locked": false}`.
 - Random port, bearer token, token written to the app data directory.
-- A stdio mode reads and writes one JSON object per line.
+- A stdio mode reads and writes one JSON object per line; the `lock` and
+  `unlock` commands mirror the HTTP override payloads.
 - Request size limit and input validation are enforced before recognition.
 
 `document_id` is optional. Reuse it while one drawing is being edited so
 locked characters persist; change it when a new canvas starts so locks do not
-leak between drawings.
+leak between drawings. Override locks use the same key, so a manual choice only
+applies to the drawing where it was made and lasts until it is released.
 
 ## 5. Recognition pipeline
 
@@ -151,6 +159,7 @@ leak between drawings.
 6. Classify all crops, returning top-k candidates per character.
 7. Decode each line with beam search over candidates, context data, and locks.
 8. Observe confidence; lock stable characters at or above the threshold.
+   Manual overrides take precedence and are never marked stale.
 9. Assemble text with spaces and newlines.
 
 Isolated characters remain ambiguous by nature. The UI shows alternatives
@@ -171,7 +180,7 @@ Data plan:
 - Public handwritten-symbol datasets where the licence allows.
 - Synthetic rendering of all 95 glyphs from multiple fonts, with affine
   jitter, elastic distortion, stroke-width variation, blur, and noise.
-- Local corrections stay on the device. No sample upload in 0.14.
+- Local corrections stay on the device. No sample upload in 0.15.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass is the first supervised source: 62 classes (digits, upper-case,
@@ -193,7 +202,8 @@ Simple mode:
 - Large pannable canvas, adjustable black brush, undo/redo, clear.
 - Save canvas as PNG; copy text; clear text.
 - Live text panel; character chips show confidence and lock state.
-- Clicking a chip offers alternatives; choosing one locks it.
+- Clicking a chip offers its top alternatives; choosing one locks that
+  character as a manual override, and the model card can release the lock.
 - A compact model card shows the top three guesses, confidence bars, the
   64×64 crop, and a confident/unsure/blank status.
 - Support button beside Settings.
@@ -226,7 +236,7 @@ system browser.
 The SwiftUI shell now lives in `apps/Ink2Text` as an unshipped development
 target. It launches the bridge itself, draws on an AppKit canvas, and shows
 text, character confidence, and a model-view crop. It does not change the
-protocol, and no `.app` is produced in 0.14.
+protocol, and no `.app` is produced in 0.15.
 
 App Store note: external donation links are not allowed in the iPad App Store
 build. The Support button is for the macOS build; the iPad build uses an
@@ -250,7 +260,8 @@ build. The Support button is for the macOS build; the iPad build uses an
 - 95-class model trained on mixed data.
 - Symbol classes and per-class metrics.
 - Context decoder with dictionary, n-gram, and confusion priors.
-- Locking and stale-character reporting in the UI.
+- Manual character alternatives and lock release in the model view; locked and
+  stale characters are marked in the strip.
 - Multi-line and space thresholds tuned on real drawings.
 
 ### 0.16 — Product polish

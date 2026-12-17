@@ -78,6 +78,29 @@ class DecodeTests(unittest.TestCase):
 
         self.assertFalse(locked)
 
+    def test_manual_lock_overrides_model_and_is_never_stale(self):
+        store = LockStore(threshold=0.95, stable_frames=2)
+
+        store.force_lock("c1", "0")
+
+        self.assertEqual(store.locked_char("c1"), "0")
+        self.assertTrue(store.is_locked("c1"))
+        self.assertEqual(
+            store.observe("c1", "O", 0.0, evidence_char="O", evidence_confidence=0.99),
+            ("0", True, False),
+        )
+        self.assertEqual(store.snapshot()["c1"]["manual"], True)
+
+        store.release("c1")
+        self.assertFalse(store.is_locked("c1"))
+
+    def test_manual_lock_rejects_unpredictable_chars_and_blank_ids(self):
+        store = LockStore()
+        for char_id, char in [("", "A"), ("c1", " "), ("c1", "\n"), ("c1", "AB"), ("c1", "")]:
+            with self.subTest(char_id=char_id, char=char):
+                with self.assertRaises(ValueError):
+                    store.force_lock(char_id, char)
+
 
 if __name__ == "__main__":
     unittest.main()

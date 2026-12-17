@@ -174,6 +174,16 @@ class Engine:
         self.locks = lock_store or LockStore()
         self._mutex = threading.RLock()
 
+    def lock_character(self, document_id: str, character_id: str, char: str) -> None:
+        """Lock one character from an explicit user choice."""
+        with self._mutex:
+            self.locks.force_lock(_lock_key_parts(document_id, character_id), char)
+
+    def unlock_character(self, document_id: str, character_id: str) -> None:
+        """Return one character to automatic decoding and locking."""
+        with self._mutex:
+            self.locks.release(_lock_key_parts(document_id, character_id))
+
     def recognize(
         self,
         document: InkDocument,
@@ -279,8 +289,16 @@ class Engine:
 
 
 def _lock_key(document: InkDocument, cluster_id: str) -> str:
-    if document.document_id:
-        return f"{document.document_id}:{cluster_id}"
+    return _lock_key_parts(document.document_id, cluster_id)
+
+
+def _lock_key_parts(document_id: str, cluster_id: str) -> str:
+    if not isinstance(document_id, str):
+        raise ValueError("document_id must be a string")
+    if not isinstance(cluster_id, str) or not cluster_id:
+        raise ValueError("character id must not be empty")
+    if document_id:
+        return f"{document_id}:{cluster_id}"
     return cluster_id
 
 

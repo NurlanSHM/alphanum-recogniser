@@ -78,7 +78,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             return
 
         path = urlsplit(self.path).path
-        if path != "/v1/recognize":
+        if path not in ("/v1/recognize", "/v1/lock", "/v1/unlock"):
             self._send_json(404, {"error": "not found"})
             return
 
@@ -93,6 +93,17 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
         if not isinstance(payload, dict):
             self._send_json(400, {"error": "request must be a JSON object"})
+            return
+
+        if path in ("/v1/lock", "/v1/unlock"):
+            try:
+                response = _lock_response(
+                    self.engine, payload, lock=path == "/v1/lock"
+                )
+            except ValueError as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            self._send_json(200, response)
             return
 
         try:
@@ -246,10 +257,45 @@ def _handle_stdio_payload(engine: Engine, payload: object) -> dict:
             "version": __version__,
             "protocol": PROTOCOL_VERSION,
         }
+    if command in ("lock", "unlock"):
+        return _lock_response(engine, payload, lock=command == "lock")
 
     document = InkDocument.from_json(payload)
     options = RecognitionOptions.from_dict(payload.get("options"))
     return engine.recognize(document, options).to_json()
+
+
+def _lock_response(engine: Engine, payload: dict, *, lock: bool) -> dict:
+    document_id = payload.get("document_id", "")
+    if not isinstance(document_id, str):
+        raise ValueError("document_id must be a string")
+    if len(document_id) > 200:
+        raise ValueError("document_id must be at most 200 characters")
+
+    character_id = payload.get("character_id")
+    if not isinstance(character_id, str) or not character_id:
+        raise ValueError("character_id must be a non-empty string")
+    if len(character_id) > 10_000:
+        raise ValueError("character_id is too long")
+
+    if lock:
+        char = payload.get("char")
+        if not isinstance(char, str):
+            raise ValueError("char must be a string")
+        engine.lock_character(document_id, character_id, char)
+        return {
+            "document_id": document_id,
+            "character_id": character_id,
+            "char": char,
+            "locked": True,
+        }
+
+    engine.unlock_character(document_id, character_id)
+    return {
+        "document_id": document_id,
+        "character_id": character_id,
+        "locked": False,
+    }
 
 
 def build_engine(checkpoint: str | Path | None = None) -> Engine:

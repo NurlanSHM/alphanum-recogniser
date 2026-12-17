@@ -5,7 +5,7 @@ AppKit for the drawing surface, and the Python core behind the existing JSON
 bridge.
 
 It is a development shell, not a packaged release. There is no `.app`, no Core
-ML model, and no App Store build yet. Beta 0.14 ships the Python core and this
+ML model, and no App Store build yet. Beta 0.15 ships the Python core and this
 SwiftUI macOS foundation.
 
 ## What works
@@ -20,7 +20,10 @@ SwiftUI macOS foundation.
   drawing.
 - Character strip with confidence, lock and stale markers.
 - A model view card showing a 64×64 crop of the selected character, its top
-  three guesses, confidence bars, and a confident/unsure/no-signal status.
+  three guesses with confidence bars, and a confident/unsure/no-signal status.
+- Clicking a guess locks the selected character as a manual override through
+  the bridge. Manual overrides persist for the drawing and can be released from
+  the model card to return to automatic decoding.
 - Settings for the engine, debounce, candidate count, context, brush, and the
   quiet support link.
 - Clean shutdown of the bridge on quit and on `SIGTERM`/`SIGINT`/`SIGHUP`.
@@ -31,9 +34,9 @@ SwiftUI macOS foundation.
   locally with `python -m ink2text.inknet.train` from the repository root and the
   app will pick up `inknet_byclass.pth`; punctuation and symbols are not
   supervised yet.
-- Editable text and manual character alternatives. Choosing an alternative
-  needs a protocol addition for user overrides; the chips and candidate bars
-  are inspection-only for now.
+- Free-form editing of recognised text. The text panel is copyable and
+  individual characters can be corrected with manual locks, but the text is not
+  an editable document yet.
 - Core ML. The `InkRecognitionEngine` protocol is the seam where a native
   classifier will plug in.
 - App packaging, signing, notarisation, and an app icon.
@@ -116,9 +119,9 @@ Rules worth keeping:
 
 `Tests/Ink2TextCoreTests` pins the JSON shapes against the spec example,
 validation limits, option ranges, handshake decoding, and (opt-in) a real
-bridge round trip. `Tests/Ink2TextStudioTests` covers undo/redo, debounce
-coalescing, stale-result rejection after `New Drawing`, brush clamping, and
-model-view status.
+bridge round trip including lock/unlock overrides. `Tests/Ink2TextStudioTests`
+covers undo/redo, debounce coalescing, stale-result rejection after
+`New Drawing`, brush clamping, model-view status, and manual lock actions.
 
 ```bash
 make test-all
@@ -130,7 +133,8 @@ make test-all
    metrics are in [`MODEL_CARD.md`](../../docs/MODEL_CARD.md), and you can train
    locally meanwhile with `python -m ink2text.inknet.train`.
 2. Add the 95-class symbol data and tune context decoding.
-3. Add user overrides to the protocol, then make chips editable.
+3. Expose segmentation thresholds for tuning on real drawings and add
+   free-form text editing.
 4. Move segmentation and inference to Core ML for the iPad build; the JSON
    contract stays as the reference.
 5. Package, sign, and notarise the macOS app after the 0.16 UI polish.
