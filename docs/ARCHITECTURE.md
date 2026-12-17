@@ -48,7 +48,7 @@ returns a character to automatic decoding.
 ├── docs/
 │   ├── ARCHITECTURE.md           This file: flow and file ownership
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
-│   └── SPEC.md                   Beta 0.16 product/wire specification
+│   └── SPEC.md                   Beta 0.17 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── paths.py                  Platform data directories
@@ -117,7 +117,7 @@ modules and bridge do not require torch unless a checkpoint is configured.
 | File | Responsibility |
 | --- | --- |
 | `Document.swift` | `InkPoint`, `InkStroke`, `InkDocument`; validation limits mirroring `ink2text/recognition/strokes.py`. |
-| `Options.swift` | `InkRecognitionOptions`, mirroring `RecognitionOptions` in `engine.py`. |
+| `Options.swift` | `InkRecognitionOptions` and segmentation defaults, mirroring `RecognitionOptions` in `engine.py`. |
 | `Recognition.swift` | Response models: lines, characters, candidates, warnings, health/version payloads. |
 | `Version.swift` | Fallback app version constants, mirroring `ink2text/version.py`. |
 
@@ -132,7 +132,7 @@ modules and bridge do not require torch unless a checkpoint is configured.
 
 | File | Responsibility |
 | --- | --- |
-| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, stale-result rejection, manual override actions, connection lifecycle, bridge configuration. |
+| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, stale-result rejection, manual override actions, segmentation option reset, connection lifecycle, bridge configuration. |
 
 ### `Ink2Text` — SwiftUI + AppKit UI
 
@@ -145,7 +145,7 @@ modules and bridge do not require torch unless a checkpoint is configured.
 | `Views/StudioView.swift` | Main split layout, toolbar, copy text, save PNG. |
 | `Views/InspectorPanel.swift` | Text panel, character strip/chips, model card with clickable candidate locks and release, warnings, footer. |
 | `Views/CharacterCrop.swift` | 64x64 crop preview for the selected character. |
-| `Views/SettingsView.swift` | Engine status, connection controls, recognition options, about, support. |
+| `Views/SettingsView.swift` | Engine status, connection controls, recognition and segmentation options with reset, about, support. |
 
 The Swift wire format mirrors the Python JSON contract and must not invent
 fields. Manual character alternatives use the bridge's lock/unlock payloads;
@@ -183,9 +183,9 @@ free-form editing of recognised text is not implemented yet.
 | `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_support.py` | Optional donation link behaviour |
 | `tests/test_training.py` | IDX parsing, label mapping, glyph framing, checkpoint loading, CLI validation |
-| `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options, response and health decoding |
+| `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options and segmentation ratios, response and health decoding |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock |
-| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, stale results, model-view state, override actions |
+| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, stale results, model-view state, override actions, segmentation options |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake
 classifier; it is not a test file itself.

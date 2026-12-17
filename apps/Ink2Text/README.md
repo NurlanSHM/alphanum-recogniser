@@ -5,7 +5,7 @@ AppKit for the drawing surface, and the Python core behind the existing JSON
 bridge.
 
 It is a development shell, not a packaged release. There is no `.app`, no Core
-ML model, and no App Store build yet. Beta 0.16 ships the Python core and this
+ML model, and no App Store build yet. Beta 0.17 ships the Python core and this
 SwiftUI macOS foundation.
 
 ## What works
@@ -24,8 +24,9 @@ SwiftUI macOS foundation.
 - Clicking a guess locks the selected character as a manual override through
   the bridge. Manual overrides persist for the drawing and can be released from
   the model card to return to automatic decoding.
-- Settings for the engine, debounce, candidate count, context, brush, and the
-  quiet support link.
+- Settings for the engine, debounce, candidate count, context, segmentation
+  thresholds with reset, brush, and the quiet support link. Recognition option
+  changes trigger a fresh pass.
 - Clean shutdown of the bridge on quit and on `SIGTERM`/`SIGINT`/`SIGHUP`.
 
 ## What is deliberately missing
@@ -121,7 +122,8 @@ Rules worth keeping:
 validation limits, option ranges, handshake decoding, and (opt-in) a real
 bridge round trip including lock/unlock overrides. `Tests/Ink2TextStudioTests`
 covers undo/redo, debounce coalescing, stale-result rejection after
-`New Drawing`, brush clamping, model-view status, and manual lock actions.
+`New Drawing`, brush clamping, model-view status, manual lock actions, and
+segmentation option handoff/reset.
 
 ```bash
 make test-all

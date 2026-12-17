@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.16 specification
+# Ink2Text — Beta 0.17 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.16**
+Version display: **Ink2Text - Beta 0.17**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -12,8 +12,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 `ink2text` core is the executable specification. The native macOS SwiftUI shell
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
-The beta line is deliberately versioned as `0.16`, `0.17`, `0.18`, with patch
-releases such as `0.16.1` for fixes. The product stays in beta until a signed,
+The beta line is deliberately versioned as `0.17`, `0.18`, `0.19`, with patch
+releases such as `0.17.1` for fixes. The product stays in beta until a signed,
 packaged app exists.
 
 ## 2. Locked decisions
@@ -41,7 +41,7 @@ packaged app exists.
 - **Support:** one small button beside Settings, no prompts, no nagging.
   One-time and monthly options are added once a donation account exists.
 - **Platforms:** macOS foundation now; Windows later; iPad is the eventual
-  target. No `.app` or `.exe` is produced in 0.16.
+  target. No `.app` or `.exe` is produced in 0.17.
 - **Versioning:** feature pull request → minor bump; bug fix → patch bump.
 
 ## 3. Architecture
@@ -110,7 +110,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.16.0",
+  "version": "0.17.0",
   "text": "Hi",
   "lines": [
     {
@@ -182,7 +182,7 @@ Data plan:
 - Public handwritten-symbol datasets where the licence allows.
 - Synthetic rendering of all 95 glyphs from multiple fonts, with affine
   jitter, elastic distortion, stroke-width variation, blur, and noise.
-- Local corrections stay on the device. No sample upload in 0.16.
+- Local corrections stay on the device. No sample upload in 0.17.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass is the first supervised source: 62 classes (digits, upper-case,
@@ -208,6 +208,8 @@ Simple mode:
   character as a manual override, and the model card can release the lock.
 - A compact model card shows the top three guesses, confidence bars, the
   64×64 crop, and a confident/unsure/blank status.
+- Settings exposes space, character-gap, and line-gap thresholds with reset;
+  changing a recognition option triggers a fresh pass.
 - Support button beside Settings.
 
 Advanced mode:
@@ -238,7 +240,7 @@ system browser.
 The SwiftUI shell now lives in `apps/Ink2Text` as an unshipped development
 target. It launches the bridge itself, draws on an AppKit canvas, and shows
 text, character confidence, and a model-view crop. It does not change the
-protocol, and no `.app` is produced in 0.16.
+protocol, and no `.app` is produced in 0.17.
 
 App Store note: external donation links are not allowed in the iPad App Store
 build. The Support button is for the macOS build; the iPad build uses an
@@ -271,13 +273,18 @@ build. The Support button is for the macOS build; the iPad build uses an
 - Token-boundary-aware word, trigram, digit/letter, and case-consistency
   scoring for look-alike characters.
 
-### 0.17 — Full ASCII and tuning
+### 0.17 — Segmentation controls
+
+- Settings exposes space, character-gap, and line-gap thresholds with reset.
+- Recognition option changes trigger a fresh pass.
+
+### 0.18 — Full ASCII and tuning
 
 - 95-class model trained on mixed data.
 - Symbol classes and per-class metrics.
 - Multi-line and space thresholds tuned on real drawings.
 
-### 0.18 — Product polish
+### 0.19 — Product polish
 
 - Ink2Text canvas and text UI; rename the entry point.
 - Editable recognised text and free-form corrections.

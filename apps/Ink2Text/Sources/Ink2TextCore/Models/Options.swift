@@ -33,6 +33,12 @@ public struct InkRecognitionOptions: Codable, Equatable, Sendable {
         self.lineGapRatio = lineGapRatio
     }
 
+    /// Server-side defaults for the segmentation ratios, mirrored from
+    /// `RecognitionOptions` in `ink2text/recognition/engine.py`.
+    public static let defaultSpaceRatio = 0.60
+    public static let defaultCharGapRatio = 0.30
+    public static let defaultLineGapRatio = 0.45
+
     /// Defaults used by the app: five candidates, context on, server-side
     /// locking at 95% over two stable frames.
     public static let studio = InkRecognitionOptions(topK: 5, context: true)
