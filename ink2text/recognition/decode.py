@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import threading
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from .charset import is_predictable
 Candidate = tuple[str, float]
 
 DIGITS = frozenset("0123456789")
+_TRIGRAM_WEIGHT = 0.25
 
 
 def normalize_candidates(raw: object, top_k: int = 5) -> list[Candidate]:
@@ -48,8 +50,11 @@ def normalize_candidates(raw: object, top_k: int = 5) -> list[Candidate]:
 class ContextModel:
     """Soft context used to separate look-alike characters.
 
-    The word list is intentionally optional.  Technical text (codes, IDs, and
-    symbols) should not be punished for not being English.
+    Word matches and character trigram scores are optional.  The word list is
+    intentionally optional so technical text (codes, IDs, symbols) is not
+    punished for not being English.  When trigrams are omitted they are
+    derived from the word list, giving a bundled n-gram prior without another
+    data file.  Model probabilities remain the primary signal.
     """
 
     words: frozenset[str] = field(default_factory=frozenset)
@@ -57,6 +62,18 @@ class ContextModel:
     unknown_trigram: float = 0.0
     word_bonus: float = 2.0
     class_penalty: float = 0.5
+    case_penalty: float = 0.25
+
+    def __post_init__(self) -> None:
+        if self.trigrams:
+            normalized = {
+                trigram.lower(): score for trigram, score in self.trigrams.items()
+            }
+        elif self.words:
+            normalized = _derive_trigram_scores(self.words)
+        else:
+            normalized = {}
+        object.__setattr__(self, "trigrams", normalized)
 
     def score_sequence(self, chars: list[str], spaces_before: list[bool] | None = None) -> float:
         if not chars:
@@ -73,17 +90,31 @@ class ContextModel:
             run.append(char)
         score += self._word_score("".join(run))
 
+        token_start = 0
         for index in range(1, len(chars)):
+            if spaces[index]:
+                token_start = index
+                continue
             previous = chars[index - 1]
             char = chars[index]
             if previous in DIGITS and char.isalpha():
                 score -= self.class_penalty
             elif previous.isalpha() and char in DIGITS:
                 score -= self.class_penalty
+            elif previous.islower() and char.isupper():
+                score -= self.case_penalty
+            elif (
+                previous.isupper()
+                and char.islower()
+                and index > token_start + 1
+            ):
+                score -= self.case_penalty
 
         if self.trigrams:
             for index in range(2, len(chars)):
-                key = "".join(chars[index - 2 : index + 1])
+                if spaces[index] or spaces[index - 1]:
+                    continue
+                key = "".join(chars[index - 2 : index + 1]).lower()
                 score += self.trigrams.get(key, self.unknown_trigram)
 
         return score
@@ -99,11 +130,23 @@ class ContextModel:
         return 0.0
 
 
+def _derive_trigram_scores(words: frozenset[str]) -> dict[str, float]:
+    counts: Counter[str] = Counter()
+    for word in words:
+        normalized = word.lower()
+        for index in range(len(normalized) - 2):
+            counts[normalized[index : index + 3]] += 1
+    return {
+        trigram: round(math.log1p(count) * _TRIGRAM_WEIGHT, 6)
+        for trigram, count in counts.items()
+    }
+
+
 def load_context(
     words_path: str | Path | None = None,
     trigrams: dict[str, float] | None = None,
 ) -> ContextModel:
-    """Load the bundled word list, or a caller-supplied one."""
+    """Load a word list and derive character trigram scores when omitted."""
     path = Path(words_path) if words_path is not None else _default_words_path()
     words: set[str] = set()
     if path.is_file():

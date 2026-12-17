@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.15 specification
+# Ink2Text — Beta 0.16 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.15**
+Version display: **Ink2Text - Beta 0.16**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -12,8 +12,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 `ink2text` core is the executable specification. The native macOS SwiftUI shell
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
-The beta line is deliberately versioned as `0.15`, `0.16`, `0.17`, with patch
-releases such as `0.15.1` for fixes. The product stays in beta until a signed,
+The beta line is deliberately versioned as `0.16`, `0.17`, `0.18`, with patch
+releases such as `0.16.1` for fixes. The product stays in beta until a signed,
 packaged app exists.
 
 ## 2. Locked decisions
@@ -33,14 +33,15 @@ packaged app exists.
   Manual character choices override the model and are never marked stale.
 - **Context:** look-alike characters (`O/0`, `l/1/I`, `S/5`, `Z/2`, `B/8`,
   `G/6`, `q/9`, punctuation) are disambiguated with a candidate lattice,
-  a word list, a character n-gram, and digit/letter priors.
+  a word list with derived character trigram scores, and digit/letter and
+  case-consistency priors.
 - **Privacy:** fully local. No telemetry, no accounts, no image uploads.
 - **UI:** simple mode by default; an **Advanced** mode keeps the network view,
   training, corrections, and export.
 - **Support:** one small button beside Settings, no prompts, no nagging.
   One-time and monthly options are added once a donation account exists.
 - **Platforms:** macOS foundation now; Windows later; iPad is the eventual
-  target. No `.app` or `.exe` is produced in 0.15.
+  target. No `.app` or `.exe` is produced in 0.16.
 - **Versioning:** feature pull request → minor bump; bug fix → patch bump.
 
 ## 3. Architecture
@@ -109,7 +110,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.15.0",
+  "version": "0.16.0",
   "text": "Hi",
   "lines": [
     {
@@ -157,7 +158,8 @@ applies to the drawing where it was made and lasts until it is released.
 4. Inflate gaps into spaces when the gap exceeds the line-height ratio.
 5. Render each cluster to a centred 64×64 grayscale crop.
 6. Classify all crops, returning top-k candidates per character.
-7. Decode each line with beam search over candidates, context data, and locks.
+7. Decode each line with beam search over candidates, word/trigram context,
+   digit/letter and case priors, and locks.
 8. Observe confidence; lock stable characters at or above the threshold.
    Manual overrides take precedence and are never marked stale.
 9. Assemble text with spaces and newlines.
@@ -180,7 +182,7 @@ Data plan:
 - Public handwritten-symbol datasets where the licence allows.
 - Synthetic rendering of all 95 glyphs from multiple fonts, with affine
   jitter, elastic distortion, stroke-width variation, blur, and noise.
-- Local corrections stay on the device. No sample upload in 0.15.
+- Local corrections stay on the device. No sample upload in 0.16.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass is the first supervised source: 62 classes (digits, upper-case,
@@ -236,7 +238,7 @@ system browser.
 The SwiftUI shell now lives in `apps/Ink2Text` as an unshipped development
 target. It launches the bridge itself, draws on an AppKit canvas, and shows
 text, character confidence, and a model-view crop. It does not change the
-protocol, and no `.app` is produced in 0.15.
+protocol, and no `.app` is produced in 0.16.
 
 App Store note: external donation links are not allowed in the iPad App Store
 build. The Support button is for the macOS build; the iPad build uses an
@@ -255,19 +257,30 @@ build. The Support button is for the macOS build; the iPad build uses an
 - Legacy Tkinter CharNet Studio app and bundle tooling removed; the SwiftUI
   shell in `apps/Ink2Text` is the macOS UI foundation for this release.
 
-### 0.15 — Full ASCII and context
+### 0.15 — Manual corrections
+
+- Manual character overrides through `/v1/lock` and `/v1/unlock`, mirrored in
+  stdio and the Swift bridge client.
+- Clickable model-card alternatives and release; manual overrides are
+  authoritative and never marked stale.
+
+### 0.16 — Context priors
+
+- Bundled word list derives character trigram scores at load time; explicit
+  trigram scores still override them.
+- Token-boundary-aware word, trigram, digit/letter, and case-consistency
+  scoring for look-alike characters.
+
+### 0.17 — Full ASCII and tuning
 
 - 95-class model trained on mixed data.
 - Symbol classes and per-class metrics.
-- Context decoder with dictionary, n-gram, and confusion priors.
-- Manual character alternatives and lock release in the model view; locked and
-  stale characters are marked in the strip.
 - Multi-line and space thresholds tuned on real drawings.
 
-### 0.16 — Product polish
+### 0.18 — Product polish
 
 - Ink2Text canvas and text UI; rename the entry point.
-- Save canvas as PNG, copy text, character alternatives.
+- Editable recognised text and free-form corrections.
 - Local personalisation from corrections.
 - Performance work: debounce, incremental recognition, batch inference.
 - Core ML export and a Swift bridge smoke test.

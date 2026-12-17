@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from ink2text.recognition.decode import (
     ContextModel,
     LockStore,
     decode,
+    load_context,
     normalize_candidates,
 )
 
@@ -39,6 +42,72 @@ class DecodeTests(unittest.TestCase):
         result = decode(candidates, context=ContextModel(frozenset({"cat"})))
 
         self.assertEqual(result, ["c", "a", "t"])
+
+    def test_load_context_derives_trigrams_from_words(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "words.txt"
+            path.write_text("the\ntheir\nthem\n", encoding="utf-8")
+            context = load_context(path)
+
+        self.assertIn("the", context.trigrams)
+        self.assertGreater(context.trigrams["the"], 0)
+        candidates = [
+            [("t", 0.99)],
+            [("h", 0.99)],
+            [("e", 0.60), ("a", 0.60)],
+            [("x", 0.99)],
+        ]
+        result = decode(candidates, context=context)
+
+        self.assertEqual(result, ["t", "h", "e", "x"])
+
+    def test_bundled_context_loads_words_and_trigrams(self):
+        context = load_context()
+
+        self.assertIn("the", context.words)
+        self.assertGreater(context.trigrams["the"], 0)
+
+    def test_trigram_context_ignores_case_and_token_boundaries(self):
+        context = ContextModel(trigrams={"the": 0.5})
+
+        self.assertEqual(context.score_sequence(list("THE")), 0.5)
+        self.assertEqual(
+            context.score_sequence(["t", "h", "e"], spaces_before=[False, False, True]),
+            0.0,
+        )
+
+    def test_class_prior_respects_token_boundaries(self):
+        context = ContextModel(class_penalty=0.5)
+
+        self.assertEqual(context.score_sequence(list("A1")), -0.5)
+        self.assertEqual(
+            context.score_sequence(["A", "1"], spaces_before=[False, True]),
+            0.0,
+        )
+
+    def test_case_prior_prefers_consistent_case(self):
+        context = ContextModel(case_penalty=0.5)
+
+        self.assertEqual(context.score_sequence(list("Hello")), 0.0)
+        self.assertEqual(context.score_sequence(list("hello")), 0.0)
+        self.assertEqual(context.score_sequence(list("HEllo")), -0.5)
+        self.assertEqual(context.score_sequence(list("heLLo")), -1.0)
+        self.assertEqual(
+            context.score_sequence(["a", "B"], spaces_before=[False, True]),
+            0.0,
+        )
+
+    def test_case_prior_separates_confusable_l_and_I(self):
+        candidates = [
+            [("h", 0.99)],
+            [("e", 0.99)],
+            [("I", 0.55), ("l", 0.50)],
+            [("l", 0.99)],
+            [("o", 0.99)],
+        ]
+        result = decode(candidates, context=ContextModel(case_penalty=0.5))
+
+        self.assertEqual(result, ["h", "e", "l", "l", "o"])
 
     def test_locked_candidate_is_forced(self):
         result = decode([[("O", 0.99)]], locked={0: "0"})

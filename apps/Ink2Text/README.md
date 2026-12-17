@@ -5,7 +5,7 @@ AppKit for the drawing surface, and the Python core behind the existing JSON
 bridge.
 
 It is a development shell, not a packaged release. There is no `.app`, no Core
-ML model, and no App Store build yet. Beta 0.15 ships the Python core and this
+ML model, and no App Store build yet. Beta 0.16 ships the Python core and this
 SwiftUI macOS foundation.
 
 ## What works

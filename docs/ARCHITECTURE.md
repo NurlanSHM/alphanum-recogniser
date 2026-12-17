@@ -48,7 +48,7 @@ returns a character to automatic decoding.
 ├── docs/
 │   ├── ARCHITECTURE.md           This file: flow and file ownership
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
-│   └── SPEC.md                   Beta 0.15 product/wire specification
+│   └── SPEC.md                   Beta 0.16 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── paths.py                  Platform data directories
@@ -87,9 +87,9 @@ returns a character to automatic decoding.
 | `strokes.py` | `Point`, `Stroke`, `BBox`, `InkDocument`, and strict JSON validation/limits. |
 | `segment.py` | Groups strokes into line bands, merges strokes into characters, infers spaces and line breaks. |
 | `render.py` | Draws one cluster or a whole document to a PIL image; creates centred 64x64 crops for the model. |
-| `decode.py` | Candidate normalisation, beam-search decoding, soft context model, word list loading, automatic and manual locks (`LockStore`). |
+| `decode.py` | Candidate normalisation, beam-search decoding, soft word/trigram/case/class context model, automatic and manual locks (`LockStore`). |
 | `engine.py` | Whole-canvas contract: runs segmentation, renders crops, calls the classifier, applies automatic and manual locks, returns positioned `RecognitionResult`. |
-| `data/words.txt` | Optional context word list used by `decode.load_context()`. |
+| `data/words.txt` | Bundled common-word list; `decode.load_context()` derives character trigram scores from it. |
 
 ### `ink2text/inknet/` — model and training
 
@@ -178,7 +178,7 @@ free-form editing of recognised text is not implemented yet.
 | `tests/test_strokes.py` | Document JSON round trip and validation errors |
 | `tests/test_segment.py` | Characters, spaces, dots/crossbars, line bands |
 | `tests/test_render.py` | 64x64 cluster crops and full-document export |
-| `tests/test_decode.py` | Candidate normalisation, context decoding, automatic and manual locks |
+| `tests/test_decode.py` | Candidate normalisation, word/trigram/case context decoding, automatic and manual locks |
 | `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, warnings, JSON shape |
 | `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_support.py` | Optional donation link behaviour |
