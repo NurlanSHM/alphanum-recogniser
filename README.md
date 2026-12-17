@@ -5,15 +5,16 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.18.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.19.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
 Ink2Text replaces the earlier Tkinter CharNet Studio demo. This release adds the
-UI-independent Python recognition core, a local JSON bridge, a baseline InkNet
-training pipeline, and a native macOS SwiftUI/AppKit shell. The iPad app is the
+UI-independent Python recognition core, a local JSON bridge, an InkNet
+training pipeline with synthetic full-ASCII glyph coverage and rich metrics,
+and a native macOS SwiftUI/AppKit shell. The iPad app is the
 eventual product target; Windows follows later.
 
 ## Features
@@ -54,9 +55,15 @@ eventual product target; Windows follows later.
   whether the signal is confident, unsure, or empty.
 - **Local bridge.** The Swift shell and any other local client talk to the
   Python core over loopback HTTP with a one-time bearer token, or over stdio.
-- **Training pipeline.** `python -m ink2text.inknet.train` trains InkNet from EMNIST
-  ByClass, maps its 62 classes into the 95-character output space, saves the
-  best checkpoint atomically, and writes a metrics report.
+- **Training pipeline.** `python -m ink2text.inknet.train` mixes EMNIST ByClass
+  (62 handwritten classes) with locally rendered synthetic glyphs for all 94
+  non-space printable ASCII classes (`inknet/synthetic.py`), maps labels into
+  the fixed 95-character output space, saves the best checkpoint atomically,
+  and writes a metrics report. Use `--synthetic-only` for a fast offline run
+  and `--font PATH` to add local font files.
+- **Rich evaluation metrics.** Reports include top-1/top-5, macro and weighted
+  precision/recall/F1, per-class precision/recall/F1/support, unseen classes,
+  the most frequent confusion pairs, and a separate synthetic holdout score.
 
 ## Quick start
 
@@ -78,8 +85,15 @@ python -m pip install -r requirements.txt
 ### Train the baseline
 
 ```bash
-# Downloads EMNIST ByClass to data/EMNIST/raw on first use, then trains 4 epochs.
+# Downloads EMNIST ByClass to data/EMNIST/raw on first use, adds 12,000
+# synthetic full-ASCII glyphs by default, then trains 4 epochs.
 python -m ink2text.inknet.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
+
+# Fast offline smoke run over all 94 non-space classes (no download).
+python -m ink2text.inknet.train --synthetic-only --synthetic 1880 --epochs 2
+
+# Reproduce the original EMNIST-only reference baseline.
+python -m ink2text.inknet.train --synthetic 0 --epochs 4 --batch-size 256 --output inknet_byclass.pth
 
 # Recognise a JSON document from the command line.
 python -m ink2text.bridge --recognize request.json
@@ -129,9 +143,10 @@ engine.py         lines, characters, bounding boxes, candidates, text
 bridge.py         JSON over stdio or 127.0.0.1 HTTP with a bearer token
 ```
 
-`ink2text/inknet/model.py` and `ink2text/inknet/train.py` are the only modules
-that import torch. The recognition pipeline, decoding, engine, and bridge can
-run without a GUI or torch (unless a checkpoint is loaded). The public contract
+The `ink2text/inknet/` modules (`model.py`, `preprocess.py`, `synthetic.py`,
+and `train.py`) are the only ones that import torch. The recognition pipeline,
+decoding, engine, and bridge can run without a GUI or torch (unless a
+checkpoint is loaded). The public contract
 is intentionally whole-canvas, so a different internal detector or classifier
 can replace the current pipeline without changing clients.
 
@@ -139,11 +154,13 @@ For a file-by-file map of the Python package, Swift shell, tests, and "where to
 change what", see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The full wire
 schema and product decisions are in [`docs/SPEC.md`](docs/SPEC.md).
 
-The output layer has slots for all 95 printable ASCII characters. The current
-baseline is supervised on EMNIST ByClass: 62 classes covering digits, upper-case
-letters, and lower-case letters. The remaining 33 punctuation and symbol slots
-have no training labels yet, so punctuation is not reliable in this release.
-Space and line breaks come from geometry, not from an untrained class.
+The output layer has slots for all 95 printable ASCII characters. Training
+mixes EMNIST ByClass (62 handwritten digit and letter classes) with locally
+rendered synthetic glyphs for every non-space printable character, so
+punctuation and symbols receive supervision without a second dataset. Space
+and line breaks still come from geometry, never from the classifier. The
+EMNIST-only reference checkpoint remains weaker on punctuation and symbols;
+synthetic-to-real handwritten accuracy is the main open evaluation risk.
 
 ## Development
 
@@ -179,7 +196,9 @@ through a pull request.
 │   │   └── data/words.txt      # Small bundled context word list
 │   ├── inknet/                 # Model and training (torch-importing modules)
 │   │   ├── model.py            # InkNet definition, checkpoints, ONNX export
-│   │   └── train.py            # EMNIST ByClass training pipeline
+│   │   ├── preprocess.py       # Shared crop framing, normalisation, augmentation
+│   │   ├── synthetic.py        # Offline 94-class printable-ASCII glyph dataset
+│   │   └── train.py            # EMNIST + synthetic training, metrics, CLI
 │   ├── bridge.py               # HTTP and stdio JSON bridge
 │   ├── paths.py                # Platform data and token directories
 │   ├── support.py              # Donation link foundation (unconfigured)
@@ -195,7 +214,7 @@ through a pull request.
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
-│   └── SPEC.md                 # Beta 0.18 product and wire specification
+│   └── SPEC.md                 # Beta 0.19 product and wire specification
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
 ├── CONTRIBUTING.md

@@ -48,14 +48,14 @@ returns a character to automatic decoding.
 ├── docs/
 │   ├── ARCHITECTURE.md           This file: flow and file ownership
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
-│   └── SPEC.md                   Beta 0.18 product/wire specification
+│   └── SPEC.md                   Beta 0.19 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── paths.py                  Platform data directories
 │   ├── support.py                Optional donation link
 │   ├── version.py                Version/display constants
 │   ├── recognition/              Stroke-to-text pipeline (no torch at import)
-│   └── inknet/                   Model definition and EMNIST trainer
+│   └── inknet/                   Model definition, glyph data, and trainer
 ├── tests/                        Python tests, split by module
 └── apps/Ink2Text/                Native macOS Swift package
     ├── Package.swift             Three library/executable targets
@@ -97,7 +97,9 @@ returns a character to automatic decoding.
 | File | Responsibility |
 | --- | --- |
 | `model.py` | `InkNet` CNN, `TorchClassifier` checkpoint loader/inference, ONNX export with normalisation and softmax inside the graph. |
-| `train.py` | EMNIST ByClass download/IDX parsing, label mapping into the 95-class space, augmentation, dataset, evaluation, atomic checkpoint saving, CLI (`python -m ink2text.inknet.train`). |
+| `preprocess.py` | Shared glyph framing (`fit_glyph`), normalisation (`glyph_tensor`/`input_tensor`), and stroke-weight/affine augmentation. |
+| `synthetic.py` | Local-font renderer and balanced deterministic dataset for all 94 non-space printable ASCII glyphs; optional extra font paths. |
+| `train.py` | EMNIST ByClass download/IDX parsing and label mapping, synthetic mix/`--synthetic-only`, rich evaluation metrics (macro/weighted precision/recall/F1, per-class metrics, unseen classes, confusion pairs, synthetic holdout), atomic checkpoint saving, CLI (`python -m ink2text.inknet.train`). |
 
 ### Top-level modules
 
@@ -108,8 +110,9 @@ returns a character to automatic decoding.
 | `support.py` | Optional `DONATE_URL` lookup and browser opener; no payment code. |
 | `version.py` | `__version__`, `DISPLAY_NAME`, `PROTOCOL_VERSION`. Mirrored by `Ink2TextCore/Models/Version.swift`. |
 
-Only `inknet/model.py` and `inknet/train.py` import torch. The recognition
-modules and bridge do not require torch unless a checkpoint is configured.
+Only the `inknet/` modules (`model.py`, `preprocess.py`, `synthetic.py`, and
+`train.py`) import torch. The recognition modules and bridge do not require
+torch unless a checkpoint is configured.
 
 ## Swift package: `apps/Ink2Text/`
 
@@ -159,7 +162,7 @@ actions all stay local; corrections are cleared with `DELETE /v1/corrections`.
 | Supported characters or look-alike priors | `ink2text/recognition/charset.py` |
 | Stroke JSON shape, validation, or limits | `ink2text/recognition/strokes.py` and `apps/Ink2Text/Sources/Ink2TextCore/Models/Document.swift` |
 | Line/character merging or space threshold | `ink2text/recognition/segment.py` (and `RecognitionOptions` if exposed) |
-| Crop framing for the classifier | `ink2text/recognition/render.py`; keep `fit_glyph` in `inknet/train.py` in sync |
+| Crop framing for the classifier | `ink2text/recognition/render.py`; keep `fit_glyph` in `inknet/preprocess.py` in sync |
 | Candidate ranking, context, locking, and manual overrides | `ink2text/recognition/decode.py` and `engine.py` |
 | Correction memory features, persistence, and reranking | `ink2text/recognition/personalize.py` and `Engine` wiring |
 | Text editing, custom-character locks, and correction UI | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` and `Views/InspectorPanel.swift` |
@@ -167,7 +170,7 @@ actions all stay local; corrections are cleared with `DELETE /v1/corrections`.
 | Bridge routes, auth, handshake, override payloads | `ink2text/bridge.py` and `Ink2TextCore/Bridge/BridgeClient.swift` / `BridgeProcess.swift` |
 | Bridge launch location or environment | `Ink2TextCore/Bridge/BridgeProcess.swift` (`BridgeLocator`) |
 | Model architecture or ONNX export | `ink2text/inknet/model.py` |
-| Training data, augmentation, metrics, checkpointing | `ink2text/inknet/train.py` |
+| Training data, synthetic glyphs, augmentation, metrics, checkpointing | `ink2text/inknet/train.py`, `synthetic.py`, `preprocess.py`, `tests/test_training.py`, `tests/test_synthetic.py` |
 | Canvas pan/zoom/drawing | `apps/Ink2Text/Sources/Ink2Text/Canvas/DrawingCanvas.swift` |
 | App layout or model card UI | `apps/Ink2Text/Sources/Ink2Text/Views/` |
 | Debounce, history, connection state | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` |
@@ -186,7 +189,8 @@ actions all stay local; corrections are cleared with `DELETE /v1/corrections`.
 | `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, correction learning, warnings, JSON shape |
 | `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, corrections, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_support.py` | Optional donation link behaviour |
-| `tests/test_training.py` | IDX parsing, label mapping, glyph framing, checkpoint loading, CLI validation |
+| `tests/test_training.py` | IDX parsing, label mapping, glyph framing, rich metrics, synthetic mix/only training, checkpoint loading, CLI validation |
+| `tests/test_synthetic.py` | Synthetic charset coverage, font discovery, glyph rendering, deterministic balanced dataset |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options and segmentation ratios, response and health decoding |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |
 | `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, stale results, model-view state, override actions, text edits, correction summary, segmentation options |

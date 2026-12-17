@@ -1,11 +1,15 @@
+import io
+import json
 import struct
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import numpy as np
 import torch
 from PIL import Image, ImageDraw
+from torch.utils.data import DataLoader, Dataset
 
 from ink2text.inknet import train as trainer
 from ink2text.inknet.model import InkNet, TorchClassifier
@@ -192,10 +196,249 @@ class CheckpointTests(unittest.TestCase):
             ["--workers", "-1"],
             ["--limit-train", "0"],
             ["--log-every", "-1"],
+            ["--synthetic", "-1"],
+            ["--synthetic", "0", "--synthetic-only"],
+            ["--synthetic-only", "--download-only"],
+            ["--synthetic-only", "--limit-train", "5"],
+            ["--synthetic-only", "--limit-test", "5"],
+            ["--font", "/definitely/not/a/font.ttf"],
         ):
             args = parser.parse_args(argv)
             with self.assertRaises(SystemExit):
                 trainer.validate_args(parser, args)
+
+    def test_cli_defaults_enable_synthetic_mix(self) -> None:
+        parser = trainer.build_parser()
+        args = parser.parse_args([])
+        trainer.validate_args(parser, args)
+        self.assertEqual(args.synthetic, trainer.DEFAULT_SYNTHETIC_SAMPLES)
+        self.assertFalse(args.synthetic_only)
+        self.assertEqual(args.font, [])
+
+
+class _ListDataset(Dataset):
+    def __init__(self, targets: list[int]) -> None:
+        self.targets = targets
+
+    def __len__(self) -> int:
+        return len(self.targets)
+
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
+        return torch.zeros(1, 64, 64), self.targets[index]
+
+
+class _FixedLogitModel(torch.nn.Module):
+    def __init__(self, rows: list[torch.Tensor]) -> None:
+        super().__init__()
+        self.rows = torch.stack(rows)
+
+    def forward(self, images: torch.Tensor) -> torch.Tensor:
+        return self.rows[: images.shape[0]]
+
+
+def _logit_row(predicted: int, target: int) -> torch.Tensor:
+    row = torch.full((NUM_CLASSES,), -10.0)
+    row[predicted] = 10.0
+    if predicted != target:
+        row[target] = 5.0
+    return row
+
+
+class MetricsTests(unittest.TestCase):
+    def test_evaluate_reports_per_class_and_confusion_metrics(self) -> None:
+        targets = [INDEX["A"], INDEX["A"], INDEX["B"], INDEX["C"]]
+        predicted = [INDEX["A"], INDEX["B"], INDEX["B"], INDEX["B"]]
+        model = _FixedLogitModel(
+            [
+                _logit_row(prediction, target)
+                for prediction, target in zip(predicted, targets)
+            ]
+        )
+        loader = DataLoader(_ListDataset(targets), batch_size=4)
+
+        metrics = trainer.evaluate(
+            model, loader, torch.device("cpu"), confusion_limit=10
+        )
+
+        self.assertEqual(metrics["count"], 4)
+        self.assertEqual(metrics["top1"], 0.5)
+        self.assertEqual(metrics["top5"], 1.0)
+        self.assertEqual(metrics["classes_evaluated"], 3)
+        self.assertEqual(len(metrics["classes_unseen"]), NUM_CLASSES - 3)
+        self.assertNotIn("A", metrics["classes_unseen"])
+        self.assertIn("!", metrics["classes_unseen"])
+        self.assertEqual(
+            metrics["per_class"]["A"],
+            {"precision": 1.0, "recall": 0.5, "f1": 0.666667, "support": 2},
+        )
+        self.assertEqual(
+            metrics["per_class"]["B"],
+            {"precision": 0.333333, "recall": 1.0, "f1": 0.5, "support": 1},
+        )
+        self.assertEqual(
+            metrics["per_class"]["C"],
+            {"precision": 0.0, "recall": 0.0, "f1": 0.0, "support": 1},
+        )
+        self.assertEqual(metrics["macro_precision"], 0.444444)
+        self.assertEqual(metrics["macro_recall"], 0.5)
+        self.assertEqual(metrics["macro_f1"], 0.388889)
+        self.assertEqual(metrics["weighted_f1"], 0.458333)
+        self.assertEqual(
+            metrics["confusions"],
+            [
+                {"expected": "A", "predicted": "B", "count": 1},
+                {"expected": "C", "predicted": "B", "count": 1},
+            ],
+        )
+
+        limited = trainer.evaluate(
+            model,
+            DataLoader(_ListDataset(targets), batch_size=4),
+            torch.device("cpu"),
+            confusion_limit=1,
+        )
+        self.assertEqual(len(limited["confusions"]), 1)
+
+        none = trainer.evaluate(
+            model,
+            DataLoader(_ListDataset(targets), batch_size=4),
+            torch.device("cpu"),
+            confusion_limit=0,
+        )
+        self.assertEqual(none["confusions"], [])
+        with self.assertRaises(ValueError):
+            trainer.evaluate(
+                model,
+                DataLoader(_ListDataset(targets), batch_size=4),
+                torch.device("cpu"),
+                confusion_limit=-1,
+            )
+
+    def test_evaluate_handles_empty_loader(self) -> None:
+        model = _FixedLogitModel([_logit_row(0, 0)])
+        metrics = trainer.evaluate(
+            model, DataLoader(_ListDataset([]), batch_size=2), torch.device("cpu")
+        )
+        self.assertEqual(metrics["count"], 0)
+        self.assertEqual(metrics["top1"], 0.0)
+        self.assertEqual(metrics["per_class"], {})
+        self.assertEqual(metrics["confusions"], [])
+        self.assertEqual(len(metrics["classes_unseen"]), NUM_CLASSES)
+
+
+class TrainingPipelineTests(unittest.TestCase):
+    def test_synthetic_only_training_writes_checkpoint_and_report(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "synthetic.pth"
+            report = root / "synthetic.report.json"
+
+            with redirect_stdout(io.StringIO()):
+                code = trainer.main(
+                    [
+                        "--synthetic-only",
+                        "--synthetic",
+                        "12",
+                        "--epochs",
+                        "1",
+                        "--batch-size",
+                        "6",
+                        "--device",
+                        "cpu",
+                        "--log-every",
+                        "0",
+                        "--no-augment",
+                        "--output",
+                        str(output),
+                        "--report",
+                        str(report),
+                    ]
+                )
+
+            self.assertEqual(code, 0)
+            self.assertTrue(output.is_file())
+            self.assertTrue(report.is_file())
+            data = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(data["best_epoch"], 1)
+            self.assertEqual(data["final_test"]["count"], 2)
+            self.assertEqual(data["best_test_top1"], data["final_test"]["top1"])
+            self.assertIn("per_class", data["final_test"])
+            self.assertIn("confusions", data["final_test"])
+            self.assertIsNone(data["best_synthetic_test"])
+            self.assertEqual(data["history"][0]["epoch"], 1)
+
+            payload = torch.load(output, map_location="cpu", weights_only=False)
+            metadata = payload["metadata"]
+            self.assertTrue(metadata["synthetic_only"])
+            self.assertEqual(metadata["emnist_train_samples"], 0)
+            self.assertEqual(metadata["synthetic_train_samples"], 12)
+            self.assertEqual(metadata["synthetic_test_samples"], 2)
+            self.assertEqual(len(metadata["supervised_classes"]), 94)
+            self.assertTrue(metadata["fonts"])
+            classifier = TorchClassifier(output, device="cpu")
+            self.assertEqual(classifier.charset, CLASSES)
+
+    def test_mixed_training_reports_synthetic_holdout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = root / "data" / "EMNIST" / "raw"
+            raw.mkdir(parents=True)
+            rng = np.random.default_rng(3)
+            for prefix, count in (("train", 4), ("test", 4)):
+                images = (rng.random((count, 28, 28)) > 0.82).astype(np.uint8) * 255
+                labels = [0, 1, 2, 3]
+                _write_images(
+                    raw / f"emnist-byclass-{prefix}-images-idx3-ubyte", images
+                )
+                _write_labels(
+                    raw / f"emnist-byclass-{prefix}-labels-idx1-ubyte", labels
+                )
+            output = root / "mixed.pth"
+            report = root / "mixed.report.json"
+
+            with redirect_stdout(io.StringIO()):
+                code = trainer.main(
+                    [
+                        "--data",
+                        str(root / "data"),
+                        "--synthetic",
+                        "10",
+                        "--epochs",
+                        "1",
+                        "--batch-size",
+                        "7",
+                        "--limit-train",
+                        "4",
+                        "--limit-test",
+                        "4",
+                        "--device",
+                        "cpu",
+                        "--log-every",
+                        "0",
+                        "--no-augment",
+                        "--output",
+                        str(output),
+                        "--report",
+                        str(report),
+                    ]
+                )
+
+            self.assertEqual(code, 0)
+            data = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(data["final_test"]["count"], 4)
+            self.assertEqual(data["final_synthetic_test"]["count"], 2)
+            self.assertIsNotNone(data["best_synthetic_test"])
+            self.assertIn("synthetic_top1", data["history"][0])
+            metadata = torch.load(
+                output, map_location="cpu", weights_only=False
+            )["metadata"]
+            self.assertFalse(metadata["synthetic_only"])
+            self.assertEqual(metadata["emnist_train_samples"], 4)
+            self.assertEqual(metadata["synthetic_train_samples"], 10)
+            self.assertEqual(metadata["train_samples"], 14)
+            self.assertEqual(metadata["test_samples"], 4)
+            self.assertIn("synthetic", metadata["dataset"])
+            self.assertEqual(len(metadata["supervised_classes"]), 94)
 
 
 if __name__ == "__main__":

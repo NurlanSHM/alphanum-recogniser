@@ -24,14 +24,23 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from PIL import Image, ImageFilter
+from PIL import Image
 from torch import nn
-from torch.utils.data import DataLoader, Dataset
-from torchvision.transforms import InterpolationMode
-from torchvision.transforms import functional as TF
+from torch.utils.data import ConcatDataset, DataLoader, Dataset
 
 from ..recognition.charset import CLASSES, INDEX, NUM_CLASSES
 from .model import INPUT_SIZE, NORM_MEAN, NORM_STD, InkNet, default_device
+from .preprocess import (
+    augment_glyph,
+    fit_glyph as fit_glyph,
+    input_tensor as input_tensor,
+)
+from .synthetic import (
+    DEFAULT_SYNTHETIC_SAMPLES,
+    SYNTHETIC_CLASSES,
+    SyntheticAscii,
+    available_fonts,
+)
 
 EMNIST_MIRROR = "https://huggingface.co/datasets/Heliosoph/EMNIST/resolve/main"
 
@@ -172,55 +181,8 @@ def load_idx_labels(path: Path) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Preprocessing shared with the renderer's crop style
+# Datasets
 # ---------------------------------------------------------------------------
-
-
-def fit_glyph(image: Image.Image, size: int = INPUT_SIZE, padding: int = 2) -> Image.Image:
-    """Crop to ink, scale to fit, and centre by mass in a white-on-black square.
-
-    Mirrors the final steps of ``ink2text.recognition.render.render_cluster`` so training
-    crops and live crops have the same framing.
-    """
-    if size <= 2 * padding:
-        raise ValueError("size must be larger than twice the padding")
-
-    array = np.asarray(image.convert("L"))
-    if not (array > 0).any():
-        return Image.new("L", (size, size), 0)
-
-    glyph = image.convert("L").crop(image.convert("L").getbbox())
-
-    target = size - 2 * padding
-    scale = target / max(glyph.width, glyph.height)
-    new_width = max(1, int(round(glyph.width * scale)))
-    new_height = max(1, int(round(glyph.height * scale)))
-    glyph = glyph.resize((new_width, new_height), Image.Resampling.LANCZOS)
-
-    values = np.asarray(glyph, dtype=np.float64)
-    total = float(values.sum())
-    if total <= 0:
-        centre_x, centre_y = new_width / 2.0, new_height / 2.0
-    else:
-        grid_y, grid_x = np.indices(values.shape)
-        centre_x = float((grid_x * values).sum() / total)
-        centre_y = float((grid_y * values).sum() / total)
-
-    offset_x = int(round(size / 2.0 - centre_x))
-    offset_y = int(round(size / 2.0 - centre_y))
-    offset_x = max(0, min(size - new_width, offset_x))
-    offset_y = max(0, min(size - new_height, offset_y))
-
-    canvas = Image.new("L", (size, size), 0)
-    canvas.paste(glyph, (offset_x, offset_y))
-    return canvas
-
-
-def input_tensor(image: Image.Image) -> torch.Tensor:
-    glyph = fit_glyph(image)
-    array = np.asarray(glyph, dtype=np.float32) / 255.0
-    array = (array - NORM_MEAN) / NORM_STD
-    return torch.from_numpy(array).unsqueeze(0)
 
 
 class EmnistByClass(Dataset):
@@ -272,34 +234,9 @@ class EmnistByClass(Dataset):
         return input_tensor(image), int(self.targets[index])
 
     def _augment(self, image: Image.Image) -> Image.Image:
-        rng = self._rng
-
-        # Vary stroke weight: a thick marker and a fine pen should both look
-        # like the real canvas. Never return a blank crop.
-        original = image
-        roll = rng.random()
-        if roll < 0.15:
-            image = image.filter(ImageFilter.MaxFilter(3))
-        elif roll < 0.23:
-            image = image.filter(ImageFilter.MinFilter(3))
-            if image.getbbox() is None:
-                image = original
-        elif roll < 0.30:
-            image = image.filter(ImageFilter.GaussianBlur(0.5))
-            if image.getbbox() is None:
-                image = original
-
-        translate_x = float(rng.uniform(-0.07, 0.07)) * image.width
-        translate_y = float(rng.uniform(-0.07, 0.07)) * image.height
-        return TF.affine(
-            image,
-            angle=float(rng.uniform(-8.0, 8.0)),
-            translate=[translate_x, translate_y],
-            scale=float(rng.uniform(0.9, 1.1)),
-            shear=[float(rng.uniform(-5.0, 5.0)), 0.0],
-            interpolation=InterpolationMode.BILINEAR,
-            fill=0,
-        )
+        # Kept as a method so tests and callers can exercise the loader's
+        # deterministic RNG stream directly.
+        return augment_glyph(image, self._rng)
 
 
 # ---------------------------------------------------------------------------
@@ -311,53 +248,124 @@ def evaluate(
     model: nn.Module,
     loader: DataLoader,
     device: torch.device,
+    *,
+    confusion_limit: int = 25,
 ) -> dict[str, object]:
+    """Compute overall, per-class, and confusion-pair metrics.
+
+    Returns top-1/top-5 accuracy, macro and weighted precision/recall/F1 over
+    classes present in the evaluation split, per-class detail, unseen class
+    characters, and the most frequent non-diagonal confusion pairs.
+    """
+    if confusion_limit < 0:
+        raise ValueError("confusion_limit must not be negative")
+
     model.eval()
     total = 0
     top1 = 0
     top5 = 0
-    class_correct = np.zeros(NUM_CLASSES, dtype=np.int64)
-    class_total = np.zeros(NUM_CLASSES, dtype=np.int64)
+    confusion = np.zeros((NUM_CLASSES, NUM_CLASSES), dtype=np.int64)
 
     with torch.inference_mode():
         for images, targets in loader:
             images = images.to(device)
             targets = targets.to(device)
             logits = model(images)
-            k = min(5, logits.shape[1])
+            k = min(5, int(logits.shape[1]))
             top = torch.topk(logits, k=k, dim=1).indices
             hits = top == targets.unsqueeze(1)
             top1 += int(hits[:, 0].sum().item())
             top5 += int(hits.any(dim=1).sum().item())
             total += int(targets.numel())
 
-            predictions = top[:, 0].cpu().numpy()
-            expected = targets.cpu().numpy()
-            for predicted, target in zip(predictions.tolist(), expected.tolist()):
-                class_total[target] += 1
-                if predicted == target:
-                    class_correct[target] += 1
+            predictions = top[:, 0].cpu().numpy().astype(np.int64)
+            expected = targets.cpu().numpy().astype(np.int64)
+            flat = expected * NUM_CLASSES + predictions
+            confusion += np.bincount(
+                flat, minlength=NUM_CLASSES * NUM_CLASSES
+            ).reshape(NUM_CLASSES, NUM_CLASSES)
 
+    seen = [index for index in range(NUM_CLASSES) if confusion[index].sum() > 0]
+    unseen = [CLASSES[index] for index in range(NUM_CLASSES) if index not in seen]
     if total == 0:
         return {
             "top1": 0.0,
             "top5": 0.0,
             "count": 0,
+            "classes_evaluated": 0,
+            "classes_unseen": unseen,
+            "macro_precision": 0.0,
+            "macro_recall": 0.0,
+            "macro_f1": 0.0,
+            "weighted_f1": 0.0,
             "per_class": {},
+            "confusions": [],
         }
 
-    per_class = {
-        CLASSES[index]: round(
-            float(class_correct[index]) / float(class_total[index]), 6
+    per_class: dict[str, dict[str, object]] = {}
+    precisions: list[float] = []
+    recalls: list[float] = []
+    f1_scores: list[float] = []
+    weighted_f1_total = 0.0
+    for index in seen:
+        support = int(confusion[index].sum())
+        true_positive = int(confusion[index, index])
+        predicted = int(confusion[:, index].sum())
+        false_positive = predicted - true_positive
+        precision = (
+            true_positive / (true_positive + false_positive)
+            if true_positive + false_positive > 0
+            else 0.0
         )
-        for index in range(NUM_CLASSES)
-        if class_total[index] > 0
-    }
+        recall = true_positive / support if support > 0 else 0.0
+        f1 = (
+            2.0 * precision * recall / (precision + recall)
+            if precision + recall > 0
+            else 0.0
+        )
+        char = CLASSES[index]
+        per_class[char] = {
+            "precision": round(precision, 6),
+            "recall": round(recall, 6),
+            "f1": round(f1, 6),
+            "support": support,
+        }
+        precisions.append(precision)
+        recalls.append(recall)
+        f1_scores.append(f1)
+        weighted_f1_total += f1 * support
+
+    pairs: list[tuple[int, int, int]] = []
+    for expected_index in seen:
+        row = confusion[expected_index]
+        for predicted_index in np.nonzero(row)[0]:
+            if int(predicted_index) == expected_index:
+                continue
+            pairs.append(
+                (int(row[predicted_index]), expected_index, int(predicted_index))
+            )
+    pairs.sort(key=lambda item: (-item[0], item[1], item[2]))
+    confusions = [
+        {
+            "expected": CLASSES[expected_index],
+            "predicted": CLASSES[predicted_index],
+            "count": count,
+        }
+        for count, expected_index, predicted_index in pairs[:confusion_limit]
+    ]
+
     return {
         "top1": round(top1 / total, 6),
         "top5": round(top5 / total, 6),
         "count": total,
+        "classes_evaluated": len(seen),
+        "classes_unseen": unseen,
+        "macro_precision": round(sum(precisions) / len(seen), 6),
+        "macro_recall": round(sum(recalls) / len(seen), 6),
+        "macro_f1": round(sum(f1_scores) / len(seen), 6),
+        "weighted_f1": round(weighted_f1_total / total, 6),
         "per_class": per_class,
+        "confusions": confusions,
     }
 
 
@@ -392,33 +400,93 @@ def train(args: argparse.Namespace) -> Path:
     torch.manual_seed(args.seed)
 
     data_dir = Path(args.data).expanduser()
-    ensure_byclass(data_dir, args.mirror)
-    if args.download_only:
-        print("EMNIST ByClass files are ready.", flush=True)
-        return data_dir
+    synthetic_size = int(getattr(args, "synthetic", DEFAULT_SYNTHETIC_SAMPLES))
+    synthetic_only = bool(getattr(args, "synthetic_only", False))
+    fonts = list(getattr(args, "font", []) or [])
+
+    if not synthetic_only:
+        ensure_byclass(data_dir, args.mirror)
+        if args.download_only:
+            print("EMNIST ByClass files are ready.", flush=True)
+            return data_dir
+    elif args.download_only:
+        raise ValueError("--download-only cannot be combined with --synthetic-only")
 
     device = torch.device(args.device) if args.device else default_device()
     print(f"Device: {device}", flush=True)
 
-    train_data = EmnistByClass(
-        data_dir,
-        train=True,
-        augment=not args.no_augment,
-        limit=args.limit_train,
-        seed=args.seed,
+    synthetic_train = (
+        SyntheticAscii(
+            synthetic_size,
+            train=True,
+            augment=not args.no_augment,
+            seed=args.seed,
+            fonts=fonts,
+        )
+        if synthetic_size > 0
+        else None
     )
-    test_data = EmnistByClass(
-        data_dir,
-        train=False,
-        augment=False,
-        limit=args.limit_test,
-        seed=args.seed,
-    )
+    synthetic_test_count = 0
+    if synthetic_only:
+        assert synthetic_train is not None
+        test_size = max(1, min(5000, synthetic_size // 5))
+        synthetic_test = SyntheticAscii(
+            test_size,
+            train=False,
+            augment=False,
+            seed=args.seed + 1009,
+            fonts=fonts,
+        )
+        synthetic_test_count = len(synthetic_test)
+        train_data: Dataset = synthetic_train
+        test_data: Dataset = synthetic_test
+        dataset_name = "Synthetic printable ASCII (94 non-space classes)"
+        emnist_train_count = 0
+        synthetic_train_count = len(synthetic_train)
+    else:
+        emnist_train = EmnistByClass(
+            data_dir,
+            train=True,
+            augment=not args.no_augment,
+            limit=args.limit_train,
+            seed=args.seed,
+        )
+        emnist_test = EmnistByClass(
+            data_dir,
+            train=False,
+            augment=False,
+            limit=args.limit_test,
+            seed=args.seed,
+        )
+        emnist_train_count = len(emnist_train)
+        if synthetic_train is not None:
+            train_data = ConcatDataset([emnist_train, synthetic_train])
+            synthetic_train_count = len(synthetic_train)
+            synthetic_test = SyntheticAscii(
+                max(1, min(5000, synthetic_size // 5)),
+                train=False,
+                augment=False,
+                seed=args.seed + 1009,
+                fonts=fonts,
+            )
+            synthetic_test_count = len(synthetic_test)
+            dataset_name = "EMNIST ByClass + synthetic printable ASCII"
+        else:
+            train_data = emnist_train
+            synthetic_test = None
+            synthetic_train_count = 0
+            dataset_name = "EMNIST ByClass (62 classes mapped into 95 ASCII slots)"
+        test_data = emnist_test
+
     print(
-        f"Train samples: {len(train_data):,} | Test samples: {len(test_data):,} | "
+        f"Train samples: {len(train_data):,} "
+        f"(EMNIST {emnist_train_count:,}, synthetic {synthetic_train_count:,}) | "
+        f"Test samples: {len(test_data):,} | "
         f"Augmentation: {'off' if args.no_augment else 'on'}",
         flush=True,
     )
+    if synthetic_test_count and not synthetic_only:
+        print(f"Synthetic holdout: {synthetic_test_count:,}", flush=True)
 
     train_loader = DataLoader(
         train_data,
@@ -432,6 +500,16 @@ def train(args: argparse.Namespace) -> Path:
         batch_size=args.batch_size,
         shuffle=False,
         num_workers=args.workers,
+    )
+    synthetic_test_loader = (
+        DataLoader(
+            synthetic_test,
+            batch_size=args.batch_size,
+            shuffle=False,
+            num_workers=args.workers,
+        )
+        if synthetic_test is not None and not synthetic_only
+        else None
     )
 
     model = InkNet(NUM_CLASSES).to(device)
@@ -452,6 +530,9 @@ def train(args: argparse.Namespace) -> Path:
     history: list[dict[str, object]] = []
     best_top1 = -1.0
     best_epoch = 0
+    best_synthetic_test: dict[str, object] | None = None
+    metrics: dict[str, object] = {}
+    synthetic_metrics: dict[str, object] | None = None
     started = time.perf_counter()
 
     for epoch in range(1, args.epochs + 1):
@@ -489,25 +570,35 @@ def train(args: argparse.Namespace) -> Path:
         scheduler.step()
         train_loss = running_loss / max(1, seen)
         metrics = evaluate(model, test_loader, device)
-        history.append(
-            {
-                "epoch": epoch,
-                "train_loss": round(train_loss, 6),
-                "test_top1": metrics["top1"],
-                "test_top5": metrics["top5"],
-            }
-        )
-        print(
+        if synthetic_test_loader is not None:
+            synthetic_metrics = evaluate(model, synthetic_test_loader, device)
+        entry = {
+            "epoch": epoch,
+            "train_loss": round(train_loss, 6),
+            "test_top1": metrics["top1"],
+            "test_top5": metrics["top5"],
+        }
+        if synthetic_metrics is not None:
+            entry["synthetic_top1"] = synthetic_metrics["top1"]
+            entry["synthetic_top5"] = synthetic_metrics["top5"]
+        history.append(entry)
+        line = (
             f"Epoch {epoch} done in {_format_duration(time.perf_counter() - epoch_started)} | "
-            f"loss {train_loss:.4f} | top-1 {metrics['top1']:.2%} | top-5 {metrics['top5']:.2%}",
-            flush=True,
+            f"loss {train_loss:.4f} | top-1 {metrics['top1']:.2%} | top-5 {metrics['top5']:.2%}"
         )
+        if synthetic_metrics is not None:
+            line += (
+                f" | synthetic top-1 {synthetic_metrics['top1']:.2%}"
+                f" top-5 {synthetic_metrics['top5']:.2%}"
+            )
+        print(line, flush=True)
 
         if float(metrics["top1"]) > best_top1:
             best_top1 = float(metrics["top1"])
             best_epoch = epoch
-            metadata = {
-                "dataset": "EMNIST ByClass (62 classes mapped into 95 ASCII slots)",
+            best_synthetic_test = synthetic_metrics
+            metadata: dict[str, object] = {
+                "dataset": dataset_name,
                 "input_size": INPUT_SIZE,
                 "normalization": {"mean": NORM_MEAN, "std": NORM_STD},
                 "epochs_completed": epoch,
@@ -515,10 +606,23 @@ def train(args: argparse.Namespace) -> Path:
                 "best_test_top5": metrics["top5"],
                 "train_samples": len(train_data),
                 "test_samples": len(test_data),
+                "emnist_train_samples": emnist_train_count,
+                "synthetic_train_samples": synthetic_train_count,
+                "synthetic_test_samples": synthetic_test_count,
+                "synthetic_only": synthetic_only,
+                "supervised_classes": (
+                    list(SYNTHETIC_CLASSES)
+                    if synthetic_train_count
+                    else list(BYCLASS_CHARS)
+                ),
+                "fonts": list(available_fonts(fonts)) or ["Pillow default"],
                 "augmentation": not args.no_augment,
                 "seed": args.seed,
                 "created": datetime.now(timezone.utc).isoformat(),
             }
+            if synthetic_metrics is not None:
+                metadata["best_synthetic_test_top1"] = synthetic_metrics["top1"]
+                metadata["best_synthetic_test_top5"] = synthetic_metrics["top5"]
             save_checkpoint(output, model, metadata)
             print(f"Saved checkpoint to {output} (best top-1 {best_top1:.2%})", flush=True)
 
@@ -530,6 +634,8 @@ def train(args: argparse.Namespace) -> Path:
             (entry["test_top5"] for entry in history), default=0.0
         ),
         "final_test": metrics,
+        "final_synthetic_test": synthetic_metrics,
+        "best_synthetic_test": best_synthetic_test,
         "history": history,
         "elapsed_seconds": round(time.perf_counter() - started, 2),
         "args": vars(args),
@@ -545,7 +651,10 @@ def train(args: argparse.Namespace) -> Path:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m ink2text.inknet.train",
-        description="Train an InkNet checkpoint on EMNIST ByClass (62 -> 95 classes).",
+        description=(
+            "Train an InkNet checkpoint on EMNIST ByClass and synthetic "
+            "printable ASCII glyphs (94 non-space classes in a 95-way output)."
+        ),
     )
     parser.add_argument(
         "--data",
@@ -560,13 +669,34 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--device", help="torch device, for example mps or cpu")
-    parser.add_argument("--limit-train", type=int, help="train on a random subset")
-    parser.add_argument("--limit-test", type=int, help="evaluate on a random subset")
+    parser.add_argument("--limit-train", type=int, help="train on a random EMNIST subset")
+    parser.add_argument("--limit-test", type=int, help="evaluate on a random EMNIST subset")
     parser.add_argument("--no-augment", action="store_true")
     parser.add_argument("--mirror", default=EMNIST_MIRROR)
     parser.add_argument("--report", help="metrics JSON path")
     parser.add_argument("--log-every", type=int, default=100)
     parser.add_argument("--download-only", action="store_true")
+    parser.add_argument(
+        "--synthetic",
+        type=int,
+        default=DEFAULT_SYNTHETIC_SAMPLES,
+        help=(
+            "number of synthetic printable-ASCII training glyphs "
+            f"(default {DEFAULT_SYNTHETIC_SAMPLES}; 0 disables)"
+        ),
+    )
+    parser.add_argument(
+        "--synthetic-only",
+        action="store_true",
+        help="skip EMNIST and train/evaluate on synthetic glyphs only",
+    )
+    parser.add_argument(
+        "--font",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="extra local font file for synthetic glyphs (repeatable)",
+    )
     return parser
 
 
@@ -587,6 +717,19 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error("--limit-test must be positive")
     if args.log_every < 0:
         parser.error("--log-every must not be negative")
+    if args.synthetic < 0:
+        parser.error("--synthetic must not be negative")
+    if args.synthetic_only and args.synthetic == 0:
+        parser.error("--synthetic-only requires --synthetic greater than zero")
+    if args.synthetic_only and args.download_only:
+        parser.error("--download-only cannot be combined with --synthetic-only")
+    if args.synthetic_only and (
+        args.limit_train is not None or args.limit_test is not None
+    ):
+        parser.error("--limit-train/--limit-test cannot be used with --synthetic-only")
+    for font in args.font:
+        if not Path(font).expanduser().is_file():
+            parser.error(f"--font file not found: {font}")
 
 
 def main(argv: list[str] | None = None) -> int:

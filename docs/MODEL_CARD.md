@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.18 baseline)
+# Model Card: InkNet (Beta 0.19)
 
 ## Model details
 
@@ -17,8 +17,10 @@
 - **Framework:** PyTorch for training and local inference; ONNX export with
   normalisation and softmax in the graph (opset 17, input `image_0_1`
   `[N, 1, 64, 64]`, output `probabilities` `[N, 95]`).
-- **Source:** [`ink2text/inknet/model.py`](../ink2text/inknet/model.py) and
-  [`ink2text/inknet/train.py`](../ink2text/inknet/train.py).
+- **Source:** [`ink2text/inknet/model.py`](../ink2text/inknet/model.py),
+  [`preprocess.py`](../ink2text/inknet/preprocess.py),
+  [`synthetic.py`](../ink2text/inknet/synthetic.py), and
+  [`train.py`](../ink2text/inknet/train.py).
 
 The deployment contract is whole-canvas. Canvas strokes are segmented by
 `ink2text/recognition/segment.py` into lines and character clusters, each
@@ -31,48 +33,80 @@ confidence.
 
 ## Training data
 
-- **Dataset:** EMNIST ByClass (IDX files downloaded at training time into
-  `data/EMNIST/raw/`; not committed).
-- **Supervised classes:** 62: digits, upper-case letters, and lower-case
-  letters. Each label is mapped into its matching slot in the 95-character ASCII
-  output space.
-- **Unsupervised output slots:** 33 punctuation and symbol slots have no
-  training labels in Beta 0.18, including space. They remain in the fixed
-  output layer for compatibility with the 95-class contract.
-- **Preprocessing:** each EMNIST glyph is cropped to its ink, scaled to fit
-  with 2 px padding, resampled with Lanczos, centred by pixel mass, and
-  normalised to `[0, 1]`. This mirrors the renderer's crop framing.
-- **Augmentation:** random affine rotation, translation, scale, shear, and
-  stroke-weight variation (max/min filter or light Gaussian blur). No
-  horizontal flips.
-- **Split:** EMNIST ByClass train and test splits as published.
+- **Handwritten source:** EMNIST ByClass (IDX files downloaded at training
+  time into `data/EMNIST/raw/`; not committed), 62 classes covering digits,
+  upper-case letters, and lower-case letters.
+- **Synthetic source:** `ink2text/inknet/synthetic.py` renders all 94
+  non-space printable ASCII classes offline with Pillow using local font
+  files and seeded variations of font family, size, stroke weight, and
+  affine jitter. It adds punctuation and symbols without a second external
+  dataset; default training adds 12,000 synthetic glyphs. `--synthetic-only`
+  trains and evaluates on synthetic glyphs alone for offline smoke tests.
+- **Supervised classes:** all 94 non-space printable ASCII characters when
+  synthetic glyphs are enabled (62 handwritten EMNIST classes plus 32
+  synthetic punctuation/symbol classes). Each label maps into its matching
+  slot in the fixed 95-character ASCII output space.
+- **Unsupervised output slot:** space is never a training target; it is
+  inferred from stroke geometry and stays in the fixed 95-way output layer
+  for wire compatibility.
+- **Preprocessing:** both sources share `inknet/preprocess.py`: crop to ink,
+  scale to fit with 2 px padding, Lanczos resample, centre by pixel mass, and
+  normalise to `[0, 1]`. This mirrors the renderer's crop framing.
+- **Augmentation:** shared random affine rotation, translation, scale,
+  shear, and stroke-weight variation (max/min filter or light Gaussian
+  blur). No horizontal flips.
+- **Split:** EMNIST ByClass published train/test splits. Synthetic training
+  glyphs are deterministic by seed; a separate synthetic holdout (20% of
+  `--synthetic`, capped at 5,000) is reported alongside EMNIST metrics when
+  mixing sources. `--synthetic-only` evaluates on its own deterministic
+  holdout.
 
 ## Training procedure
 
 - **Optimiser:** AdamW, initial learning rate `1e-3`, weight decay `1e-4`, cosine
   learning-rate decay.
 - **Loss:** cross-entropy over the 95-way output.
-- **Default run:** 4 epochs, batch size 256, seed 0, on MPS on Apple silicon
-  (CUDA or CPU elsewhere).
-- **Checkpoint selection:** best test top-1 epoch; written atomically with model
-  state, charset, and metadata. A JSON report next to the checkpoint records
-  overall top-1/top-5, training loss, and per-class top-1 accuracy.
+- **Default run:** 4 epochs, batch size 256, 12,000 synthetic glyphs mixed
+  with EMNIST ByClass, seed 0, on MPS on Apple silicon (CUDA or CPU
+  elsewhere). Use `--synthetic 0` for EMNIST-only training or
+  `--synthetic-only --synthetic N` for an offline run with no download.
+- **Checkpoint selection:** best primary test top-1 epoch (EMNIST test in
+  mixed mode, synthetic holdout in synthetic-only mode); written atomically
+  with model state, charset, and metadata including data-source counts,
+  supervised classes, fonts, and synthetic holdout accuracy. A JSON report
+  next to the checkpoint records overall top-1/top-5, training loss, macro
+  and weighted precision/recall/F1, per-class precision/recall/F1/support,
+  unseen class characters, the top confusion pairs, and synthetic holdout
+  metrics.
 
 The baseline run in this repository is local only and is not committed
 (`*.pth` is ignored). Train it yourself with:
 
 ```bash
+# Full-ASCII default: EMNIST ByClass + 12,000 synthetic glyphs
 python -m ink2text.inknet.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
+
+# Fast offline synthetic-only run over all 94 non-space classes
+python -m ink2text.inknet.train --synthetic-only --synthetic 1880 --epochs 2
+
+# Reference EMNIST-only run used for the baseline below
+python -m ink2text.inknet.train --synthetic 0 --epochs 4 --batch-size 256 --output inknet_byclass.pth
 ```
 
 ## Evaluation
 
-Official metrics are computed on the EMNIST ByClass test split with test
-augmentation disabled. Beta 0.18 reports top-1 and top-5 accuracy across the 62
-labelled classes and per-class top-1 accuracy in the JSON report.
+Metrics are computed with test-time augmentation disabled. In mixed mode the
+primary `test_*` figures cover the 62 labelled EMNIST ByClass test classes,
+while `final_synthetic_test` / `best_synthetic_test` and per-epoch
+`synthetic_top1` / `synthetic_top5` cover the separate synthetic holdout
+across all 94 non-space classes. Reports include top-1/top-5, macro and
+weighted precision/recall/F1, per-class precision/recall/F1/support, unseen
+class characters, and the most frequent non-diagonal confusion pairs
+(`expected`, `predicted`, `count`).
 
 No checkpoint is distributed in the repository. For reference, a local 4-epoch
-run (`batch_size=256`, `lr=1e-3`, `weight_decay=1e-4`, seed 0, MPS) produced:
+EMNIST-only run (`--synthetic 0`, `batch_size=256`, `lr=1e-3`,
+`weight_decay=1e-4`, seed 0, MPS) produced:
 
 | Epoch | Train loss | Test top-1 | Test top-5 |
 | --- | --- | --- | --- |
@@ -82,10 +116,11 @@ run (`batch_size=256`, `lr=1e-3`, `weight_decay=1e-4`, seed 0, MPS) produced:
 | 4 | 0.3921 | 86.25% | 99.73% |
 
 Best checkpoint: epoch 3, evaluated on 116,323 test samples. Training took about
-25 minutes. These numbers cover the 62 supervised classes only and are not a
-claim about punctuation, symbols, or end-to-end multi-character accuracy on
-real handwriting. Confusion matrices, sequence character error rate, and
-symbol-class accuracy are planned for later milestones.
+25 minutes. These numbers cover the 62 EMNIST classes only and are not a claim
+about punctuation, symbols, synthetic-to-real transfer, or end-to-end
+multi-character accuracy on real handwriting. No reference metrics have been
+published yet for a mixed 94-class run; sequence character error rate on real
+multi-character drawings remains a later milestone.
 
 ## Intended use
 
@@ -110,8 +145,10 @@ This model is not intended for:
 
 ## Limitations
 
-- **Partial supervision:** punctuation and symbols (33 of the 95 output slots)
-  are untrained; predictions involving them are unreliable in Beta 0.18.
+- **Synthetic symbols:** punctuation and symbols (32 non-space classes plus
+  the geometry-only space slot) are supervised only by rendered fonts, not
+  real handwriting. Printed-glyph training may not transfer well to
+  handwritten symbols, and no real symbol validation set is bundled yet.
 - **Handwriting variability:** accuracy depends on handwriting style, stroke
   thickness, letter spacing, and canvas zoom. Training augmentation covers only
   modest affine and stroke-weight variation.
@@ -125,7 +162,7 @@ This model is not intended for:
   run the training command to create one locally, or train your own and compare
   with the reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
-  0.18, 0.19, and later versions.
+  0.19, 0.20, and later versions.
 
 ## Data licensing and privacy
 
@@ -140,6 +177,7 @@ This model is not intended for:
 
 ## Maintenance
 
-This card describes the Beta 0.18 InkNet baseline. Update the evaluation
-section with concrete metrics whenever a checkpoint distribution process exists,
-and record licence/provenance details before shipping trained weights.
+This card describes the Beta 0.19 InkNet baseline and training pipeline.
+Update the evaluation section with concrete mixed-class metrics whenever a
+checkpoint distribution process exists, and record font and dataset
+licence/provenance details before shipping trained weights.

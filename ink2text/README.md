@@ -18,7 +18,9 @@ Swift-side mirror.
   - `data/words.txt` — bundled word list (trigrams are derived from it)
 - `inknet/` — model and training (the only torch-importing modules):
   - `model.py` — `InkNet` definition, checkpoint loader, ONNX export
-  - `train.py` — EMNIST ByClass loader, augmentation, training/evaluation CLI
+  - `preprocess.py` — shared crop framing, normalisation, augmentation
+  - `synthetic.py` — offline 94-class synthetic glyph renderer/dataset
+  - `train.py` — EMNIST + synthetic training, rich metrics, evaluation CLI
 - Top level:
   - `bridge.py` — loopback HTTP and stdio JSON bridge (recognize, lock, unlock, corrections)
   - `paths.py` — platform data/token directories
@@ -28,8 +30,15 @@ Swift-side mirror.
 ## Entry points
 
 ```bash
-# Train the baseline (downloads EMNIST ByClass on first run)
+# Train the baseline (downloads EMNIST ByClass on first run; adds 12k synthetic glyphs)
 python -m ink2text.inknet.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
+
+# Fast offline synthetic-only run over all 94 non-space printable ASCII classes
+python -m ink2text.inknet.train --synthetic-only --synthetic 1880 --epochs 2
+
+# EMNIST-only reference recipe and custom font files
+python -m ink2text.inknet.train --synthetic 0 --epochs 4 --batch-size 256
+python -m ink2text.inknet.train --font /path/to/font.ttf --synthetic 12000
 
 # One-shot recognition from a JSON request file
 python -m ink2text.bridge --recognize request.json
