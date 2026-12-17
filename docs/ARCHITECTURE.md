@@ -177,7 +177,7 @@ fields. Editable text and manual alternatives are not implemented yet.
 | `tests/test_render.py` | 64x64 cluster crops and full-document export |
 | `tests/test_decode.py` | Candidate normalisation, context decoding, lock store |
 | `tests/test_engine.py` | Whole-canvas engine, locking isolation, warnings, JSON shape |
-| `tests/test_bridge.py` | Token auth, health/version, recognize, error responses |
+| `tests/test_bridge.py` | Token auth, health/version, recognize, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_support.py` | Optional donation link behaviour |
 | `tests/test_training.py` | IDX parsing, label mapping, glyph framing, checkpoint loading, CLI validation |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options, response and health decoding |

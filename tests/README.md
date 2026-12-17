@@ -15,7 +15,7 @@ checkpoint. Test files are grouped by the module they cover:
 - `test_render.py` — 64x64 crops and document export
 - `test_decode.py` — candidates, context, lock store
 - `test_engine.py` — whole-canvas recognition and locking
-- `test_bridge.py` — loopback HTTP auth and recognition endpoints
+- `test_bridge.py` — loopback HTTP auth/routes, stdio mode, one-shot CLI
 - `test_support.py` — optional donation link
 - `test_training.py` — EMNIST ByClass loader, label mapping, crops, checkpoints
 - `_helpers.py` — shared fixtures (not collected as a test)
