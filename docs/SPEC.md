@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.18 specification
+# Ink2Text — Beta 0.19 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.18**
+Version display: **Ink2Text - Beta 0.19**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -12,8 +12,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 `ink2text` core is the executable specification. The native macOS SwiftUI shell
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
-The beta line is deliberately versioned as `0.18`, `0.19`, `0.20`, with patch
-releases such as `0.18.1` for fixes. The product stays in beta until a signed,
+The beta line is deliberately versioned as `0.19`, `0.20`, `0.21`, with patch
+releases such as `0.19.1` for fixes. The product stays in beta until a signed,
 packaged app exists.
 
 ## 2. Locked decisions
@@ -45,7 +45,7 @@ packaged app exists.
 - **Support:** one small button beside Settings, no prompts, no nagging.
   One-time and monthly options are added once a donation account exists.
 - **Platforms:** macOS foundation now; Windows later; iPad is the eventual
-  target. No `.app` or `.exe` is produced in 0.18.
+  target. No `.app` or `.exe` is produced in 0.19.
 - **Versioning:** feature pull request → minor bump; bug fix → patch bump.
 
 ## 3. Architecture
@@ -64,7 +64,9 @@ ink2text/
     data/words.txt   optional context word list
   inknet/
     model.py         InkNet definition, checkpoint loader, ONNX export
-    train.py         EMNIST ByClass training pipeline
+    preprocess.py    shared crop framing, normalisation, augmentation
+    synthetic.py     offline 94-class printable-ASCII glyph dataset
+    train.py         EMNIST + synthetic training, metrics, evaluation CLI
   bridge.py          JSON over stdio and loopback HTTP
   paths.py           platform-aware data directories
   support.py         donation link foundation
@@ -81,8 +83,8 @@ tests/
 Rules:
 
 - `recognition/` modules do not import torch or platform UI modules.
-- `inknet/model.py` and `inknet/train.py` are the only modules that import
-  torch.
+- Only the `inknet/` modules (`model.py`, `preprocess.py`, `synthetic.py`,
+  and `train.py`) import torch.
 - The bridge and the SwiftUI app use the same JSON contract.
 - The model uses only ONNX- and Core ML-friendly operations.
 - `Ink2TextCore` has no UI imports, so it ports to iPad; `Ink2TextStudio`
@@ -115,7 +117,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.18.0",
+  "version": "0.19.0",
   "text": "Hi",
   "lines": [
     {
@@ -189,24 +191,29 @@ instead of pretending certainty.
 
 Data plan:
 
-- EMNIST ByClass for letters and digits.
-- Public handwritten-symbol datasets where the licence allows.
-- Synthetic rendering of all 95 glyphs from multiple fonts, with affine
-  jitter, elastic distortion, stroke-width variation, blur, and noise.
-- Local corrections stay on the device. No sample upload in 0.18.
+- EMNIST ByClass for handwritten letters and digits.
+- Synthetic rendering of every non-space printable ASCII glyph from local
+  fonts, with affine jitter and stroke-weight variation.
+- Public handwritten-symbol datasets where the licence allows, to validate
+  synthetic-to-real transfer.
+- Local corrections stay on the device. No sample upload in 0.19.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
-EMNIST ByClass is the first supervised source: 62 classes (digits, upper-case,
-lower-case) mapped into the 95 output slots; the remaining 33 slots have no
-labels yet. `python -m ink2text.inknet.train` downloads the IDX files, augments with
-affine jitter and stroke-weight changes, matches the renderer's crop framing,
-and writes the best checkpoint atomically with metadata, charset, and metrics.
+EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
+into the fixed 95 output slots. `inknet/synthetic.py` renders all 94 non-space
+printable classes offline, adding punctuation and symbol supervision without
+a second dataset; 12,000 synthetic glyphs are mixed in by default.
+`--synthetic-only` trains/evaluates without downloading EMNIST, and `--font
+PATH` adds local font files. Space remains geometry-only. The trainer matches
+the renderer's crop framing and writes the best checkpoint atomically with
+metadata, charset, and metrics.
 
-Metrics: overall top-1 and top-5 over the 62 labelled classes, per-class top-1
-accuracy, and per-epoch history in the JSON report. The best top-1 checkpoint
-is saved atomically. Confusion matrices, sequence character error rate, and
-symbol-class metrics are deferred until more classes have labels; the 33
-unlabelled output slots stay untrained.
+Metrics: top-1/top-5, macro and weighted precision/recall/F1, per-class
+precision/recall/F1/support, unseen class characters, the most frequent
+non-diagonal confusion pairs, per-epoch history, and a separate synthetic
+holdout score when mixing sources. The best primary-test checkpoint is saved
+atomically. Sequence character error rate on real multi-character drawings
+remains deferred.
 
 ## 7. UI
 
@@ -257,7 +264,7 @@ the system browser.
 The SwiftUI shell now lives in `apps/Ink2Text` as an unshipped development
 target. It launches the bridge itself, draws on an AppKit canvas, and shows
 text, character confidence, and a model-view crop. It does not change the
-protocol, and no `.app` is produced in 0.18.
+protocol, and no `.app` is produced in 0.19.
 
 App Store note: external donation links are not allowed in the iPad App Store
 build. The Support button is for the macOS build; the iPad build uses an
@@ -303,14 +310,18 @@ build. The Support button is for the macOS build; the iPad build uses an
   similar crops receive a soft candidate boost in later frames/drawings.
 - Correction routes/stdio commands and Settings summary with clear action.
 
-### 0.19 — Full ASCII and tuning
+### 0.19 — Full ASCII training and metrics
 
-- 95-class model trained on mixed data.
-- Symbol classes and per-class metrics.
+- Synthetic 94-class glyph dataset with local fonts, seeded augmentation,
+  `--synthetic-only`, and `--font` overrides.
+- Default training mixes EMNIST ByClass with 12,000 synthetic glyphs; space
+  remains geometry-only.
+- Rich reports: macro/weighted precision, recall, and F1, per-class metrics,
+  unseen classes, top confusion pairs, and a synthetic holdout score.
+
+### 0.20 — Product polish and tuning
+
 - Multi-line and space thresholds tuned on real drawings.
-
-### 0.20 — Product polish
-
 - Ink2Text canvas and text UI; rename the entry point.
 - Performance work: debounce, incremental recognition, batch inference.
 - Core ML export and a Swift bridge smoke test.

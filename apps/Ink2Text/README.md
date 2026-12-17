@@ -5,7 +5,7 @@ AppKit for the drawing surface, and the Python core behind the existing JSON
 bridge.
 
 It is a development shell, not a packaged release. There is no `.app`, no Core
-ML model, and no App Store build yet. Beta 0.18 ships the Python core and this
+ML model, and no App Store build yet. Beta 0.19 ships the Python core and this
 SwiftUI macOS foundation.
 
 ## What works
@@ -36,10 +36,11 @@ SwiftUI macOS foundation.
 
 ## What is deliberately missing
 
-- A published 95-class InkNet checkpoint. Train the EMNIST ByClass baseline
-  locally with `python -m ink2text.inknet.train` from the repository root and the
-  app will pick up `inknet_byclass.pth`; punctuation and symbols are not
-  supervised yet.
+- A published 95-class InkNet checkpoint. Train the default mixed baseline
+  locally with `python -m ink2text.inknet.train` from the repository root and
+  the app will pick up `inknet_byclass.pth`. The default recipe supervises all
+  94 non-space classes with EMNIST plus synthetic glyphs; punctuation is not
+  validated on real handwriting yet.
 - Character-level replacement of ranges inside the text editor. Text edits are
   currently a whole-text local override; per-character overrides use manual
   locks and the correction memory.
@@ -137,10 +138,11 @@ make test-all
 
 ## Next steps
 
-1. Decide how to distribute the trained EMNIST ByClass baseline; reference
-   metrics are in [`MODEL_CARD.md`](../../docs/MODEL_CARD.md), and you can train
-   locally meanwhile with `python -m ink2text.inknet.train`.
-2. Add the 95-class symbol data and tune context decoding.
+1. Decide how to distribute the mixed 94-class baseline; reference metrics are
+   in [`MODEL_CARD.md`](../../docs/MODEL_CARD.md), and you can train locally
+   meanwhile with `python -m ink2text.inknet.train`.
+2. Validate synthetic symbol training against real handwriting, then tune
+   context decoding and multi-line/space thresholds on real drawings.
 3. Move segmentation and inference to Core ML for the iPad build; the JSON
    contract stays as the reference.
 4. Package, sign, and notarise the macOS app after the 0.20 UI polish.
