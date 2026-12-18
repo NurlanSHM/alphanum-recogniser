@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.24 specification
+# Ink2Text — Beta 0.25 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.24**
+Version display: **Ink2Text - Beta 0.25**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,8 +13,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-with patch releases such as `0.24.1` for fixes. The product stays in beta
-until a signed, notarized distribution exists.
+`0.25`, with patch releases such as `0.25.1` for fixes. The product stays in
+beta until a signed, notarized distribution exists.
 
 ## 2. Locked decisions
 
@@ -52,6 +52,14 @@ until a signed, notarized distribution exists.
   producing per-class 95-ASCII metrics, confusion pairs, spacing and
   line-break regressions, Python/native parity, and baseline gates. Fixtures
   and reports stay local and are never committed or uploaded.
+- **Release assets:** signed/notarized release automation downloads a
+  checksum-pinned Core ML model archive at build time into a temporary
+  workspace; model weights, datasets, training fixtures, and `.mlpackage` /
+  `.mlmodelc` files never enter git. App Store Connect API-key or keychain
+  profile notarization credentials and the model archive provenance/licensing
+  record (EMNIST CC BY-SA 4.0, fonts, weights) live outside the repository and
+  are documented in `docs/RELEASE.md`; no signed public release is published
+  until a maintainer provisions credentials and approves model licensing.
 - **Versioning:** feature pull request → minor bump; bug fix → patch bump.
 
 ## 3. Architecture
@@ -59,6 +67,10 @@ until a signed, notarized distribution exists.
 ```
 docs/ARCHITECTURE.md   file-by-file ownership and "where to change what" map
 docs/EVALUATION.md     local fixture format, metrics, parity, and baselines
+docs/RELEASE.md        release credentials, model artifact pipeline, licensing
+.github/workflows/
+  ci.yml               Python lint/tests, Swift tests, layout bundle check
+  release.yml          tag/manual signed, notarized, checksum-verified release
 ink2text/
   evaluation.py      offline JSONL fixture evaluation, metrics, parity, baselines
   recognition/
@@ -87,6 +99,8 @@ apps/Ink2Text/
   Sources/Ink2TextStudio/  observable drawing, history, scheduling state,
                            backend preference and fallback
   Sources/Ink2Text/        App/ entry point, Canvas/ AppKit drawing, Views/
+  Packaging/package-app.sh  build/bundle/sign/notarize/make zip hooks
+  Packaging/fetch-model.sh  download, SHA-256 verify, extract model archive
   Tests/                   contract, native engine, and state tests
 tests/
   test_<module>.py         one test file per package module (incl. evaluation)
@@ -136,7 +150,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.24.0",
+  "version": "0.25.0",
   "text": "Hi",
   "lines": [
     {
@@ -226,7 +240,7 @@ Data plan:
   fonts, with affine jitter and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
-- Local corrections stay on the device. No sample upload in 0.24.
+- Local corrections stay on the device. No sample upload in 0.25.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
@@ -308,18 +322,32 @@ of git (see `docs/EVALUATION.md`).
 - iPad: SwiftUI + PencilKit for strokes, Core ML for inference; the stroke and
   JSON schemas are the compatibility layer.
 
-The SwiftUI shell lives in `apps/Ink2Text`, and Beta 0.23 adds local packaging:
+The SwiftUI shell lives in `apps/Ink2Text`, and packaging builds on Beta 0.23:
 `apps/Ink2Text/Packaging/package-app.sh` builds `dist/Ink2Text.app` with
 `Info.plist`, version metadata from `Version.swift`, `AppIcon.icns`, the
 bundled `words.txt` resource bundle, and a locally exported Core ML model
 compiled to `Contents/Resources/inknet_byclass.mlmodelc`. The script verifies
 that `Version.swift` and `ink2text/version.py` agree, supports ad-hoc signing
 or a Developer ID identity with hardened runtime, and can submit, staple, and
-re-zip with `notarytool` via `NOTARY_PROFILE`. Model weights, datasets, ONNX
-files, and `.mlpackage` artifacts stay out of git; the script consumes a local
-export and fails with export instructions when none is available (unless
-`--allow-missing-model` is used for layout checks). `make app-bundle` and
-`make app-package` wrap the script. It does not change the protocol.
+re-zip with `notarytool` via `NOTARY_PROFILE` or App Store Connect API key auth
+(`NOTARY_KEY`, `NOTARY_KEY_ID`, optional `NOTARY_ISSUER`; profile and key auth
+are mutually exclusive). Model weights, datasets, ONNX files, and `.mlpackage`
+artifacts stay out of git; the script consumes a local export and fails with
+export instructions when none is available (unless `--allow-missing-model` is
+used for layout checks). `make app-bundle` and `make app-package` wrap the
+script. It does not change the protocol.
+
+Beta 0.25 adds `docs/RELEASE.md` and `.github/workflows/release.yml`: pushed
+`v*` tags or manual dispatch validate tag/version parity, download a
+checksum-pinned model archive via `Packaging/fetch-model.sh` (SHA-256 verified
+before extraction; optional bearer token), import a temporary Developer ID
+keychain, configure App Store Connect API-key notarization, package/sign/
+notarize/staple through `make -C apps/Ink2Text package`, verify the unpacked
+archive, write a `.sha256` checksum, create the GitHub Release, and always
+delete temporary signing material. Model asset provenance and licensing
+(EMNIST CC BY-SA 4.0, local font candidates, weight distribution review) are
+documented in `docs/RELEASE.md` and `docs/MODEL_CARD.md`; no credentials or
+weights are in the repository, and CI does not run live notarization.
 
 The packaged app's `Ink2TextNative` engine loads the bundled `.mlmodelc`
 through Core ML (discovery checks `INK2TEXT_COREML`, app bundle resources,
@@ -490,6 +518,34 @@ build. The Support button is for the macOS build; the iPad build uses an
   synthetic fixtures, version 0.24 metadata, and updates README/SPEC/
   ARCHITECTURE/MODEL_CARD references.
 
+### 0.25 — Release readiness: signed/notarized workflow and model pipeline
+
+- Adds `.github/workflows/release.yml` for pushed `v*` tags and manual
+  `workflow_dispatch` runs in the `release` environment: validates
+  tag/version parity, preflights required secrets, fetches the model archive,
+  imports a temporary Developer ID keychain, configures App Store Connect
+  API-key notarization, runs `make -C apps/Ink2Text package`, verifies
+  signature/stapler/Gatekeeper assessment on the unpacked zip, writes
+  `Ink2Text-<version>.zip.sha256`, creates the GitHub Release (optionally
+  draft for manual runs), and always removes temporary key material.
+- Extends `Packaging/package-app.sh` with mutually exclusive App Store Connect
+  API-key notarization auth (`--notary-key`, `--notary-key-id`, optional
+  `--notary-issuer`; `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER`) alongside
+  `NOTARY_PROFILE`, supporting Team keys (issuer) and Individual keys (no
+  issuer) with Developer ID hardened-runtime signing.
+- Adds `Packaging/fetch-model.sh` to download a model ZIP via HTTPS or file
+  URL (optional bearer token), verify SHA-256 before extraction, require
+  exactly one `.mlpackage` or `.mlmodelc`, validate `Manifest.json` or
+  `coremldata.bin`, and print the extracted path. Weights stay outside git;
+  CI does not run live notarization.
+- Adds `docs/RELEASE.md` covering GitHub secrets, Developer ID certificate
+  export, App Store Connect API key setup/source, model archive preparation/
+  checksum, release execution and verification, rotation/troubleshooting, and
+  EMNIST CC BY-SA 4.0/font/weight provenance and licensing records.
+- Adds `tests/test_release.py`, version 0.25 metadata, and README/SPEC/
+  ARCHITECTURE/MODEL_CARD updates; no signed/notarized public release exists
+  until maintainers provision credentials and approve model asset licensing.
+
 ## 11. Risks
 
 - Case-sensitive handwriting is inherently ambiguous; context only reduces it.
@@ -497,7 +553,11 @@ build. The Support button is for the macOS build; the iPad build uses an
 - Locking can conflict with later context revisions; the contract flags stale
   characters rather than rewriting them.
 - App Store rules block external donation links on iPad.
-- EMNIST is CC BY-SA 4.0; model-asset licensing needs review.
+- EMNIST is CC BY-SA 4.0 and local fonts have varying licences; model-asset
+  licensing/provenance review must be completed before publishing weights.
+- No Developer ID certificate, App Store Connect API key, or approved model
+  archive is committed; the release workflow cannot be live-tested until a
+  maintainer provisions them.
 - Large-canvas recognition needs debouncing and batch inference.
 - Real-handwriting validation currently depends on local fixtures: no
   redistributable real-handwriting corpus is bundled, so evaluation results

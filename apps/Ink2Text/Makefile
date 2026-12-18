@@ -10,6 +10,9 @@ CONFIGURATION ?= release
 ALLOW_MISSING_MODEL ?= 0
 CODESIGN_IDENTITY ?= -
 NOTARY_PROFILE ?=
+NOTARY_KEY ?=
+NOTARY_KEY_ID ?=
+NOTARY_ISSUER ?=
 BUILD_NUMBER ?=
 MODEL ?=
 PACKAGER := ./Packaging/package-app.sh
@@ -21,6 +24,9 @@ bundle package: export CONFIGURATION := $(CONFIGURATION)
 bundle package: export ALLOW_MISSING_MODEL := $(ALLOW_MISSING_MODEL)
 bundle package: export CODESIGN_IDENTITY := $(CODESIGN_IDENTITY)
 bundle package: export NOTARY_PROFILE := $(NOTARY_PROFILE)
+bundle package: export NOTARY_KEY := $(NOTARY_KEY)
+bundle package: export NOTARY_KEY_ID := $(NOTARY_KEY_ID)
+bundle package: export NOTARY_ISSUER := $(NOTARY_ISSUER)
 bundle package: export BUILD_NUMBER := $(BUILD_NUMBER)
 
 build:

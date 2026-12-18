@@ -5,22 +5,24 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.24.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.25.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.24 builds on
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.25 builds on
 the UI-independent Python recognition core, local JSON bridge, full-ASCII
 InkNet training pipeline, native macOS SwiftUI/AppKit shell with a native
 Core ML recognition engine (automatic or selectable, with Python bridge
 fallback), incremental crop-prediction caching, stale-result protection,
 optional Core ML export, and an accessibility pass; it keeps the local `.app`
 packaging with a bundled Core ML model, app icon, and signing/notarization
-hooks, and adds an offline evaluation harness for local real-handwriting
-fixtures with per-class metrics, Python/native parity, and regression
-baselines. The iPad app is the eventual product target; Windows follows later.
+hooks, adds an offline evaluation harness for local real-handwriting fixtures
+with per-class metrics, Python/native parity, and regression baselines, and
+adds a tag/manual signed-release workflow with App Store Connect API-key
+notarization and checksum-pinned model artifact download. The iPad app is the
+eventual product target; Windows follows later.
 
 ## Features
 
@@ -52,6 +54,16 @@ baselines. The iPad app is the eventual product target; Windows follows later.
   `--self-check` verifies model discovery, contract validation, bundled words,
   and inference without Python or the repository checkout. Bundles are ad-hoc
   signed locally, with Developer ID signing and notarization hooks available.
+- **Signed release workflow.** `.github/workflows/release.yml` runs on pushed
+  `v*` tags or by manual dispatch: validates tag/version parity, downloads a
+  SHA-256-pinned Core ML model archive (optional bearer token) with
+  `Packaging/fetch-model.sh`, imports a temporary Developer ID keychain,
+  notarizes with App Store Connect API-key auth (Individual or Team key),
+  staples, verifies the unpacked zip, publishes the zip plus `.sha256`, and
+  always deletes signing material. Model provenance, including EMNIST
+  CC BY-SA 4.0 and local font licensing, is documented in
+  [`docs/RELEASE.md`](docs/RELEASE.md); no credentials, weights, or datasets
+  live in git, and no signed public release exists yet.
 - **95 printable ASCII target.** The charset covers `0x20`-`0x7E`, case
   sensitive. Space is inferred from stroke geometry rather than predicted by
   the classifier; separate lines become newlines.
@@ -192,7 +204,7 @@ report fields, parity rules, and exit codes.
 cd apps/Ink2Text
 make run            # development run
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.24.0.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.25.0.zip
 ```
 
 Packaging requires a locally exported Core ML model. By default it uses
@@ -213,12 +225,18 @@ cd /tmp
 ```
 
 The app is ad-hoc signed (`CODESIGN_IDENTITY=-`) by default. Set a Developer ID
-identity and a `notarytool` profile to sign, notarize, staple, and re-zip:
+identity and a `notarytool` keychain profile to sign, notarize, staple, and
+re-zip:
 
 ```bash
 CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 NOTARY_PROFILE=ink2text make package
 ```
+
+App Store Connect API-key auth is also supported locally and in CI via
+`NOTARY_KEY`, `NOTARY_KEY_ID`, and optional `NOTARY_ISSUER`. Release secrets,
+model artifact preparation/checksums, verification, and model licensing/
+provenance are documented in [`docs/RELEASE.md`](docs/RELEASE.md).
 
 ## How it works
 
@@ -328,16 +346,18 @@ pull request.
 │   ├── Sources/Ink2TextNativeEval/ # Headless native fixture evaluation helper
 │   ├── Sources/Ink2TextStudio/ # Observable drawing and recognition state
 │   ├── Sources/Ink2Text/       # App, Canvas, and Views subfolders
-│   ├── Packaging/              # Info.plist, package-app.sh, AppIcon.icns, icon generator
+│   ├── Packaging/              # Info.plist, package-app.sh, fetch-model.sh, icon
 │   └── Tests/                  # Contract, native engine, and state tests
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
 │   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
-│   └── SPEC.md                 # Beta 0.24 product and wire specification
+│   ├── RELEASE.md              # Release secrets, model pipeline, licensing
+│   └── SPEC.md                 # Beta 0.25 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
+├── .github/workflows/release.yml # Tag/manual signed, notarized release
 ├── CONTRIBUTING.md
 ├── LICENSE                     # MIT
 └── README.md
@@ -360,8 +380,11 @@ uploaded. The bridge binds only to `127.0.0.1`, requires a bearer token, and
 rejects non-loopback hosts. Learned correction prototypes are compact
 downsampled features stored locally in `corrections.json`; they can be cleared
 from Settings. There are no accounts, analytics, telemetry, or network requests
-during recognition. The only network access in the project is an explicit
-EMNIST dataset download when you run the training command.
+during recognition. Network access is limited to the explicit EMNIST dataset
+download during training, the optional release workflow's model artifact
+download and Apple notarization during packaging, and opening an explicitly
+configured Support link; the app and evaluation harness never upload drawings,
+fixtures, or reports.
 
 The optional evaluation harness is also local-only: it reads local JSONL
 fixture files, writes reports on disk, and makes no uploads. Personal
@@ -377,8 +400,10 @@ No payment account is configured yet.
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE) for the full terms. Model weights and dataset
-assets may carry their own terms; see [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md).
+MIT for the source code. See [`LICENSE`](LICENSE) for the full terms. Model
+weights, datasets, and font-derived assets may carry their own terms; see
+[`docs/MODEL_CARD.md`](docs/MODEL_CARD.md) and
+[`docs/RELEASE.md`](docs/RELEASE.md) for provenance and licensing records.
 
 ## Acknowledgements
 

@@ -4,14 +4,16 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.24 keeps local `.app` packaging and adds a headless evaluation helper:
+Beta 0.25 keeps local `.app` packaging and the headless evaluation helper:
 `make package` assembles `dist/Ink2Text.app` with its icon, version metadata,
 bundled context words, and a compiled Core ML model supplied from a local
 export. `swift build --product ink2text-native-eval` builds the helper used by
 `ink2text.evaluation` for Python/native parity checks on local fixtures (see
-[`docs/EVALUATION.md`](../../docs/EVALUATION.md)). A signed and notarized
-public release still waits on distribution credentials; no model weights are
-committed to git.
+[`docs/EVALUATION.md`](../../docs/EVALUATION.md)). Beta 0.25 also adds the
+tag/manual GitHub Actions release workflow with Developer ID signing, App
+Store Connect API-key notarization, checksum-pinned model artifact download,
+and release `.sha256` verification (see [`docs/RELEASE.md`](../../docs/RELEASE.md));
+no credentials, weights, or signed public release are committed to git.
 
 ## What works
 
@@ -57,9 +59,11 @@ committed to git.
   `dist/Ink2Text.app` (and zip) with `Info.plist`, `AppIcon.icns`, bundled
   `words.txt`, and a locally exported Core ML model compiled to `.mlmodelc`.
   Bundles are ad-hoc signed by default, with Developer ID signing and
-  notarization/stapling hooks. `Ink2Text --self-check` verifies model discovery,
-  Core ML inference, bundled context, and native engine setup without opening
-  a window or needing Python.
+  notarization/stapling hooks (keychain profile or App Store Connect API key)
+  plus a tag/manual GitHub Actions release workflow that verifies and downloads
+  a checksum-pinned model archive. `Ink2Text --self-check` verifies model
+  discovery, Core ML inference, bundled context, and native engine setup
+  without opening a window or needing Python.
 
 ## What is deliberately missing
 
@@ -77,8 +81,10 @@ committed to git.
   currently a whole-text local override; per-character overrides use manual
   locks and the correction memory.
 - Developer ID signing/notarization credentials and a published release. The
-  packaging script supports `CODESIGN_IDENTITY` and `NOTARY_PROFILE`, but no
-  certificate, notary profile, or prebuilt model is distributed with the repo.
+  packaging script, release workflow, and docs support `CODESIGN_IDENTITY`,
+  `NOTARY_PROFILE`, and App Store Connect API-key auth, but no certificate,
+  API key, notary profile, or prebuilt model is distributed with the repo;
+  model asset licensing/provenance must be approved before publishing.
 - An App Store build, a Windows executable, and the iPad app.
 - A bundled Python runtime for the bridge fallback. The packaged app's native
   Core ML path is self-contained; the Python bridge remains a development
@@ -102,7 +108,7 @@ From this folder:
 ```bash
 make run          # build and launch the development app
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.24.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.25.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -179,7 +185,8 @@ Useful packaging variables:
 | `CONFIGURATION` | `release` (default) or `debug` Swift build configuration. |
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.24.0`). |
+| `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.25.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |
@@ -190,7 +197,19 @@ Sign and notarize a release once credentials exist:
 CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 NOTARY_PROFILE=ink2text \
 make -C apps/Ink2Text package
+
+# Or with an App Store Connect API key (omit NOTARY_ISSUER for Individual keys):
+CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+NOTARY_KEY="$PWD/AuthKey_KEYID.p8" NOTARY_KEY_ID=KEYID NOTARY_ISSUER=ISSUER_UUID \
+make -C apps/Ink2Text package
 ```
+
+`Packaging/fetch-model.sh` downloads and SHA-256-verifies a model ZIP for CI
+(`INK2TEXT_MODEL_TOKEN` optional) before packaging. The tag/manual
+`.github/workflows/release.yml` workflow uses it together with temporary
+keychain/API-key secrets, publishes the notarized zip with its `.sha256`, and
+cleans up; see [`docs/RELEASE.md`](../../docs/RELEASE.md) for secret setup,
+model archive preparation, provenance/licensing, and verification.
 
 The script checks that `Version.swift` and `ink2text/version.py` agree, signs
 the nested resource bundle and app (hardened runtime with a timestamp for
@@ -224,8 +243,8 @@ Ink2TextStudio    StudioModel.swift: @Observable drawing, undo/redo, debounce,
 Ink2Text          App/ entry point, support link, --self-check; Canvas/ AppKit
                   drawing + VoiceOver canvas + PNG export; Views/ window,
                   inspector, settings, character crop.
-Packaging         package-app.sh, Info.plist template, AppIcon.icns, and
-                  make_icon.py.
+Packaging         package-app.sh, fetch-model.sh, Info.plist template,
+                  AppIcon.icns, and make_icon.py.
 ```
 
 See [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md) for the file-by-file
@@ -327,6 +346,8 @@ No binary screenshots are committed yet. When preparing documentation images:
 2. Decide how to distribute the mixed 94-class baseline; fresh metrics are in
    [`MODEL_CARD.md`](../../docs/MODEL_CARD.md), and you can train locally
    meanwhile with `python -m ink2text.inknet.train`.
-3. Obtain Developer ID signing and notarization credentials, then publish a
-   signed `Ink2Text.app` release using the packaging hooks; keep the JSON
-   bridge available as a compatibility fallback for development.
+3. Complete the model-asset licensing/provenance record, provision Developer
+   ID/App Store Connect API-key secrets and a checksum-pinned model archive,
+   then publish a signed/notarized release with `.github/workflows/release.yml`
+   (see [`docs/RELEASE.md`](../../docs/RELEASE.md)); keep the JSON bridge
+   available as a compatibility fallback for development.

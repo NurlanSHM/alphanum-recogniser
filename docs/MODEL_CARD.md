@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.24)
+# Model Card: InkNet (Beta 0.25)
 
 ## Model details
 
@@ -16,7 +16,7 @@
   layer, and the 95-class linear output. 688,447 parameters total.
 - **Checkpoint compatibility:** Beta 0.20 shrank the classifier input from
   128 x 8 x 8 = 8192 (Beta 0.19's 2,261,311-parameter model) to
-  128 x 4 x 4 = 2048; Beta 0.21 through 0.24 keep that 4x4 pooled head. Checkpoints from
+  128 x 4 x 4 = 2048; Beta 0.21 through 0.25 keep that 4x4 pooled head. Checkpoints from
   Beta 0.19 and earlier have incompatible classifier shapes and must be
   retrained. Checkpoints store only tensors and primitive metadata and are
   loaded with `weights_only=True` by default; legacy pickle files require an
@@ -28,9 +28,12 @@
   `.mlpackage` with input `image_0_1` `[1, 1, 64, 64]`, output `probabilities`
   `[1, 95]`, and the same normalisation and softmax in the graph. On macOS the
   app's `Ink2TextNative` target loads that package through Core ML for local
-  inference, with the Python bridge as fallback; Beta 0.23's packaging script
-  compiles a local export into `Ink2Text.app` as
+  inference, with the Python bridge as fallback; the packaging script compiles
+  a local export into `Ink2Text.app` as
   `Contents/Resources/inknet_byclass.mlmodelc` without committing weights.
+  Beta 0.25's release workflow downloads a SHA-256-pinned model archive at
+  build time (see [`RELEASE.md`](RELEASE.md)) and bundles only the compiled
+  model in the signed, notarized release zip; the app never fetches a model.
 - **Source:** [`ink2text/inknet/model.py`](../ink2text/inknet/model.py),
   [`preprocess.py`](../ink2text/inknet/preprocess.py),
   [`synthetic.py`](../ink2text/inknet/synthetic.py), and
@@ -137,7 +140,7 @@ class characters, and the most frequent non-diagonal confusion pairs
 (`expected`, `predicted`, `count`).
 
 No checkpoint is distributed in the repository. A fresh local 4-epoch mixed
-run on the **current Beta 0.24 4x4 architecture** (`--epochs 4 --batch-size
+run on the **current Beta 0.25 4x4 architecture** (`--epochs 4 --batch-size
 256 --workers 2 --device mps`, 12,000 default synthetic glyphs, seed 0; 709,932
 training samples made of 697,932 EMNIST and 12,000 synthetic, 116,323 EMNIST
 test samples, 2,400 synthetic holdout samples) produced:
@@ -218,25 +221,47 @@ This model is not intended for:
   run the training command to create one locally, or train your own and compare
   with the fresh mixed reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
-  0.21, 0.22, 0.23, 0.24, and later versions.
+  0.21, 0.22, 0.23, 0.24, 0.25, and later versions.
 
 ## Data licensing and privacy
 
-- EMNIST is distributed by NIST; check the dataset's upstream licence and
-  citation terms before redistributing data or trained weights. See the
-  [EMNIST dataset page](https://www.nist.gov/itl/products-and-services/emnist-dataset).
-- Training downloads the dataset over HTTPS to a local `data/` directory.
-- Recognition runs entirely on the local machine. The bridge binds to
-  `127.0.0.1`, uses a per-launch bearer token, and sends no telemetry.
-- No personal drawings are collected or uploaded by the app. Manual overrides
-  store only compact downsampled features in the local correction memory.
+- **EMNIST ByClass:** distributed by NIST under **CC BY-SA 4.0**. Attribution
+  should cite the [NIST EMNIST dataset page](https://www.nist.gov/itl/products-and-services/emnist-dataset)
+  and Cohen et al., "EMNIST: an extension of MNIST to handwritten letters"
+  (2017). Training downloads the IDX files over HTTPS into a local `data/`
+  directory; raw data is not committed or redistributed. Trained model weights
+  that incorporate EMNIST data need a CC BY-SA attribution/share-alike review
+  before distribution; the MIT code licence does not automatically settle
+  model-asset licensing.
+- **Synthetic glyph fonts:** `ink2text/inknet/synthetic.py` discovers local
+  font files at training time (candidates include macOS Arial/Courier
+  New/Helvetica, Windows Arial/Consolas, DejaVu Sans/Mono, Liberation
+  Sans/Mono, and GNU FreeSans). Font files are not redistributed, but their
+  licences differ (platform fonts, Bitstream Vera/DejaVu terms, SIL Open Font
+  License, GPL with font exception, Microsoft font licences), so record the
+  fonts actually used and review rasterised-glyph/weight licensing before
+  publishing a checkpoint or `.mlpackage`.
+- **Model asset provenance:** no weights, `.pth`, `.onnx`, `.mlpackage`, or
+  `.mlmodelc` files are in git. The release workflow (`docs/RELEASE.md`,
+  `.github/workflows/release.yml`) downloads one checksum-pinned archive from
+  configured storage with `Packaging/fetch-model.sh`, validates its type and
+  SHA-256 before extraction, and bundles the compiled model inside the signed
+  app zip. Record each published model's archive/checkpoint hashes, training
+  recipe/data counts, fonts, licence-review outcome, and local evaluation
+  summary outside git; see `docs/RELEASE.md` for the record template.
+- **Local-only runtime:** recognition runs entirely on the local machine. The
+  bridge binds to `127.0.0.1`, uses a per-launch bearer token, and sends no
+  telemetry. No personal drawings are collected or uploaded by the app. Manual
+  overrides store only compact downsampled features in the local correction
+  memory. The evaluation harness keeps fixtures and reports local and never
+  commits personal samples.
 - ONNX and Core ML export convert a local checkpoint on disk without network
   access.
 
 ## Maintenance
 
-This card describes the InkNet baseline shipped with Beta 0.24 (architecture
+This card describes the InkNet baseline shipped with Beta 0.25 (architecture
 unchanged since Beta 0.22) and training pipeline. Update the evaluation section
 with concrete mixed-class metrics whenever a checkpoint distribution process
-exists, and record font and dataset licence/provenance details before shipping
-trained weights.
+exists, and record font and dataset licence/provenance details in
+`docs/RELEASE.md` before shipping trained weights.

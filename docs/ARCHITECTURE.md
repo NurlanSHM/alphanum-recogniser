@@ -42,6 +42,15 @@ the native helper executable `ink2text-native-eval` (`InkNativeEvaluation`),
 then writes per-class metrics, spacing/line-break checks, parity, and baseline
 gates. See [`EVALUATION.md`](EVALUATION.md); no fixture data is bundled.
 
+Release packaging is also offline from the app's perspective: the tag/manual
+GitHub Actions workflow (`.github/workflows/release.yml`) downloads a
+checksum-pinned model archive with `Packaging/fetch-model.sh`, imports a
+temporary Developer ID keychain, uses App Store Connect API-key or keychain
+profile notarization auth, and runs `Packaging/package-app.sh` to build, sign,
+notarize, staple, verify, and zip `Ink2Text.app`. Model weights/datasets stay
+outside git; see [`RELEASE.md`](RELEASE.md) for credentials, model provenance,
+and licensing.
+
 ## Repository map
 
 ```text
@@ -57,7 +66,8 @@ gates. See [`EVALUATION.md`](EVALUATION.md); no fixture data is bundled.
 ├── requirements-dev.txt          Runtime + lint dependencies
 ├── requirements-coreml.txt       Optional Core ML export dependency (Python 3.12)
 ├── .github/
-│   ├── workflows/ci.yml          Python lint/tests + Swift tests
+│   ├── workflows/ci.yml          Python lint/tests + Swift tests + layout app bundle
+│   ├── workflows/release.yml     Tag/manual signed, notarized, model-pinned release
 │   ├── dependabot.yml            Weekly pip and GitHub Actions updates
 │   ├── ISSUE_TEMPLATE/           Bug report and feature request forms
 │   └── pull_request_template.md
@@ -65,7 +75,8 @@ gates. See [`EVALUATION.md`](EVALUATION.md); no fixture data is bundled.
 │   ├── ARCHITECTURE.md           This file: flow and file ownership
 │   ├── EVALUATION.md             Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
-│   └── SPEC.md                   Beta 0.24 product/wire specification
+│   ├── RELEASE.md                Release secrets, model pipeline, licensing
+│   └── SPEC.md                   Beta 0.25 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── evaluation.py             Offline local fixture evaluation, parity, baselines
@@ -81,7 +92,8 @@ gates. See [`EVALUATION.md`](EVALUATION.md); no fixture data is bundled.
     ├── README.md                 App features, env vars, packaging, limitations
     ├── Packaging/
     │   ├── Info.plist            App bundle metadata template
-    │   ├── package-app.sh        Builds, compiles, bundles, signs, optionally notarizes
+    │   ├── package-app.sh        Builds, compiles, bundles, signs, notarizes
+    │   ├── fetch-model.sh        Downloads, SHA-256 verifies, extracts model ZIP
     │   ├── AppIcon.icns          App icon copied into Ink2Text.app
     │   └── make_icon.py          Icon generator (Pillow + iconutil)
     ├── Sources/
@@ -213,14 +225,17 @@ fields. Manual character alternatives, text edits, and correction-memory
 actions all stay local; corrections are cleared through the active engine
 (HTTP `DELETE /v1/corrections` on the bridge, or the matching native method).
 
-### Packaging — local `.app` assembly
+### Packaging — local `.app` assembly and release workflow
 
 | File | Responsibility |
 | --- | --- |
-| `Packaging/package-app.sh` | Builds `Ink2Text` with SwiftPM, assembles `dist/Ink2Text.app`, renders `Info.plist`, copies the resource bundle/icon, compiles or copies the local Core ML model into `Resources/inknet_byclass.mlmodelc`, checks version parity, signs (ad-hoc or Developer ID hardened runtime), runs `--self-check`, optionally creates the zip and performs `notarytool` submit/staple/re-zip. |
+| `Packaging/package-app.sh` | Builds `Ink2Text` with SwiftPM, assembles `dist/Ink2Text.app`, renders `Info.plist`, copies the resource bundle/icon, compiles or copies the local Core ML model into `Resources/inknet_byclass.mlmodelc`, checks version parity, signs (ad-hoc or Developer ID hardened runtime), runs `--self-check`, optionally creates the zip and performs `notarytool` submit/staple/re-zip via `NOTARY_PROFILE` or App Store Connect API-key auth (`NOTARY_KEY`/`NOTARY_KEY_ID`/optional `NOTARY_ISSUER`). |
+| `Packaging/fetch-model.sh` | Downloads a release model ZIP (HTTPS/file URL, optional `INK2TEXT_MODEL_TOKEN` bearer auth), verifies SHA-256 before extraction, requires exactly one `.mlpackage`/`.mlmodelc`, validates `Manifest.json`/`coremldata.bin`, and prints the extracted path for packaging. |
 | `Packaging/Info.plist` | Bundle metadata template: identifier, executable/name, version placeholders, macOS 14 minimum, icon, local-networking ATS allowance, copyright. |
 | `Packaging/AppIcon.icns` | Checked-in app icon used for the bundle (not model/data). |
 | `Packaging/make_icon.py` | Reproducible icon renderer and `iconutil` wrapper; requires Pillow. |
+| `.github/workflows/release.yml` | Pushed `v*` tag or manual dispatch: validates tag/version parity, preflights secrets, fetches the model archive, imports a temporary Developer ID keychain, writes the App Store Connect `.p8` and notary env, runs `make -C apps/Ink2Text package`, verifies the stapled zip, writes the `.sha256`, creates the GitHub Release, and always cleans up signing material. No secrets or weights live in the repo. |
+| `docs/RELEASE.md` | Release secret setup (certificate, App Store Connect Team/Individual API key, model URL/checksum/token), release procedure/verification, troubleshooting/rotation, and model asset provenance/licensing (EMNIST CC BY-SA 4.0, font candidates, weights record). |
 
 ## Where to change what
 
@@ -247,6 +262,9 @@ actions all stay local; corrections are cleared through the active engine
 | Debounce, history, connection state | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` |
 | Version display | `ink2text/version.py` **and** `Ink2TextCore/Models/Version.swift` (packaging verifies parity) |
 | App bundle layout, Info.plist, icon, signing/notarization | `apps/Ink2Text/Packaging/package-app.sh`, `Info.plist`, `AppIcon.icns`, `make_icon.py` |
+| Release workflow, secret/credential wiring, notary auth modes | `.github/workflows/release.yml`, `apps/Ink2Text/Packaging/package-app.sh`, `docs/RELEASE.md` |
+| Model artifact download/checksum/extraction | `apps/Ink2Text/Packaging/fetch-model.sh`, `.github/workflows/release.yml`, `tests/test_release.py` |
+| Model asset provenance/licensing and release procedure | `docs/RELEASE.md`, `docs/MODEL_CARD.md` |
 | Packaged bundle verification | `apps/Ink2Text/Sources/Ink2Text/App/SelfCheck.swift` (`Ink2Text --self-check`) |
 | App bundle model/resource discovery | `InkCoreMLModelLocator.defaultModelURL` + SwiftPM `Ink2Text_Ink2TextNative.bundle` in `Contents/Resources` |
 
@@ -266,6 +284,7 @@ actions all stay local; corrections are cleared through the active engine
 | `tests/test_support.py` | Optional donation link behaviour |
 | `tests/test_training.py` | IDX parsing, label mapping, glyph framing, rich metrics, synthetic mix/only training, worker seeding, compact model/ONNX contract, optional Core ML contract, safe checkpoint loading, CLI validation |
 | `tests/test_package.py` | Lazy package exports, torch/torchvision import isolation, torch-free preprocessing/synthetic imports, Swift/Python version parity |
+| `tests/test_release.py` | Bash syntax, notary profile/API-key auth validation, model fetch checksum/token/extraction, workflow wiring, ignore rules, release documentation |
 | `tests/test_synthetic.py` | Synthetic charset coverage, font discovery, glyph rendering, deterministic balanced dataset |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options and segmentation ratios, response and health decoding |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |
