@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.26 specification
+# Ink2Text — Beta 0.27 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.26**
+Version display: **Ink2Text - Beta 0.27**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,8 +13,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, with patch releases such as `0.26.1` for fixes. The product
-stays in beta until a signed, notarized distribution exists.
+`0.25`, `0.26`, `0.27`, with patch releases such as `0.27.1` for fixes. The
+product stays in beta until a signed, notarized distribution exists.
 
 ## 2. Locked decisions
 
@@ -37,8 +37,10 @@ stays in beta until a signed, notarized distribution exists.
   the learned prototype; features stay on the device.
 - **Context:** look-alike characters (`O/0`, `l/1/I`, `S/5`, `Z/2`, `B/8`,
   `G/6`, `q/9`, punctuation) are disambiguated with a candidate lattice,
-  a word list with derived character trigram scores, and digit/letter and
-  case-consistency priors.
+  a bundled lowercase word list with derived character trigram scores,
+  prefix guidance, sentence-aware casing priors, a standalone `I` bonus, and
+  digit/letter class priors. Context is soft so codes, identifiers, all-caps
+  text, and non-dictionary words still follow confident model evidence.
 - **Privacy:** fully local. No telemetry, no accounts, no image uploads.
 - **UI:** simple mode by default; an **Advanced** mode keeps the network view,
   training, corrections, and export.
@@ -81,7 +83,7 @@ ink2text/
     decode.py        candidate lattice, context scoring, lock store
     personalize.py   local correction memory and soft candidate reranking
     engine.py        whole-canvas recognition contract and crop prediction cache
-    data/words.txt   optional context word list
+    data/words.txt   bundled lowercase context word list (~222k web2 + curated terms)
   inknet/
     model.py         InkNet definition, safe checkpoint loader, ONNX/Core ML export
     preprocess.py    torch-free crop framing, normalisation, augmentation
@@ -150,7 +152,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.26.0",
+  "version": "0.27.0",
   "text": "Hi",
   "lines": [
     {
@@ -204,8 +206,11 @@ applies to the drawing where it was made and lasts until it is released.
 6. Classify crops in one batch, reusing cached predictions for crops whose
    rendered pixels have not changed since the previous recognition pass.
 7. Apply the local correction memory to softly re-rank candidates, then decode
-   each line with beam search over candidates, word/trigram context,
-   digit/letter and case priors, and locks.
+   each line with beam search over candidates, a soft context model
+   (lowercase word and prefix bonuses from the bundled list, derived character
+   trigrams, sentence-aware initial-uppercase and uppercase/mixed-case
+   penalties favoring lowercase output, standalone-`I` bonus, digit/letter
+   priors, and case-consistency transitions), and locks.
 8. Observe confidence; lock stable characters at or above the threshold.
    Manual overrides take precedence, are never marked stale, and record a
    compact crop feature when the crop is known.
@@ -240,7 +245,7 @@ Data plan:
   fonts, with affine jitter and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
-- Local corrections stay on the device. No sample upload in 0.26.
+- Local corrections stay on the device. No sample upload in 0.27.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
@@ -572,6 +577,31 @@ build. The Support button is for the macOS build; the iPad build uses an
   Swift regression tests and aligns defaults across both engines.
 - Updates version metadata to 0.26 and docs/README/ARCHITECTURE/MODEL_CARD
   references.
+
+### 0.27 — Sentence-aware casing and prefix/word disambiguation
+
+- Expands the bundled context word list from a small list to 222,036
+  lowercase ASCII alphabetic words of 1–14 characters: `/usr/share/dict/web2`
+  (1934 Webster's Second International, copyright lapsed per supplier README)
+  plus curated modern/technical vocabulary and contractions. Python
+  `data/words.txt` and the Swift resource copy remain byte-identical with
+  provenance headers.
+- Replaces uniform word/case scoring with a sentence-aware soft prior in
+  Python `ContextModel` and Swift `InkContextModel`, kept in parity: lowercase
+  word bonus 8.0 with scaled prefix guidance (3.0 per extra letter up to word
+  bonus, using binary search over sorted words), sentence-initial uppercase
+  penalty 0.75 versus mid-sentence 1.5, other uppercase penalty 1.5, mixed-case
+  penalty 2.0, letter/digit class penalty 1.0, and standalone `I` bonus 1.0.
+  Lowercase is favored against the MLP's uppercase bias, while titlecase,
+  all-caps, codes, and confident model choices still win; the bundled list is
+  cached once in Swift and normalized to lowercase in both engines.
+- Adds Python/Swift regressions for lowercase bias correction, titlecase and
+  all-caps survival, mid-sentence capitals, sentence restarts after
+  `.`/`!`/`?`, prefix guidance, standalone `I` vs `1`, lowercase word
+  normalization, cross-language score parity, and bundled word-list content
+  and byte parity.
+- Updates version metadata to 0.27 and README/SPEC/ARCHITECTURE/MODEL_CARD
+  references; no model, wire schema, or lock-contract changes.
 
 ## 11. Risks
 

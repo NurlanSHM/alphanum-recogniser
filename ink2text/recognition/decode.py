@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import math
 import threading
 from collections import Counter
@@ -14,6 +15,9 @@ Candidate = tuple[str, float]
 
 DIGITS = frozenset("0123456789")
 _TRIGRAM_WEIGHT = 0.25
+_PUNCTUATION = ".,;:!?\"'()[]{}"
+_SENTENCE_MARKS = ".!?"
+_SENTENCE_TRAILERS = "\"'()[]{} \t"
 
 
 def normalize_candidates(raw: object, top_k: int = 5) -> list[Candidate]:
@@ -50,27 +54,49 @@ def normalize_candidates(raw: object, top_k: int = 5) -> list[Candidate]:
 class ContextModel:
     """Soft context used to separate look-alike characters.
 
-    Word matches and character trigram scores are optional.  The word list is
-    intentionally optional so technical text (codes, IDs, symbols) is not
-    punished for not being English.  When trigrams are omitted they are
-    derived from the word list, giving a bundled n-gram prior without another
-    data file.  Model probabilities remain the primary signal.
+    Word matches, prefix matches, and character trigram scores are optional.
+    The word list is intentionally optional so technical text (codes, IDs,
+    symbols) is not punished for not being English.  When trigrams are omitted
+    they are derived from the word list, giving a bundled n-gram prior without
+    another data file.  Model probabilities remain the primary signal.
+
+    Case is scored as a soft prior rather than a hard rule.  Lowercase is
+    favoured because the recogniser's training set is uppercase-heavy, but a
+    token-initial capital is cheap at the start of a line and all-caps or
+    titlecase words still win when the model is confident.
     """
 
-    words: frozenset[str] = field(default_factory=frozenset)
+    words: frozenset[str] = field(default_factory=frozenset, repr=False)
     trigrams: dict[str, float] = field(default_factory=dict)
     unknown_trigram: float = 0.0
-    word_bonus: float = 2.0
-    class_penalty: float = 0.5
-    case_penalty: float = 0.25
+    word_bonus: float = 8.0
+    prefix_bonus: float = 3.0
+    prefix_scaled: bool = True
+    class_penalty: float = 1.0
+    case_penalty: float = 1.0
+    uppercase_penalty: float = 1.5
+    initial_uppercase_penalty: float = 0.75
+    mid_sentence_initial_uppercase_penalty: float = 1.5
+    mixed_case_penalty: float = 2.0
+    standalone_i: bool = True
+    standalone_i_bonus: float = 1.0
+    sorted_words: tuple[str, ...] = field(
+        default_factory=tuple, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
+        normalized_words = frozenset(
+            word.strip().lower() for word in self.words if word.strip()
+        )
+        object.__setattr__(self, "words", normalized_words)
+        object.__setattr__(self, "sorted_words", tuple(sorted(normalized_words)))
+
         if self.trigrams:
             normalized = {
                 trigram.lower(): score for trigram, score in self.trigrams.items()
             }
-        elif self.words:
-            normalized = _derive_trigram_scores(self.words)
+        elif normalized_words:
+            normalized = _derive_trigram_scores(normalized_words)
         else:
             normalized = {}
         object.__setattr__(self, "trigrams", normalized)
@@ -79,16 +105,22 @@ class ContextModel:
         if not chars:
             return 0.0
 
-        spaces = spaces_before or [False] * len(chars)
-        score = 0.0
+        spaces = list(spaces_before or [False] * len(chars))
+        if len(spaces) < len(chars):
+            spaces.extend([False] * (len(chars) - len(spaces)))
 
-        run: list[str] = []
-        for index, char in enumerate(chars):
-            if index > 0 and spaces[index]:
-                score += self._word_score("".join(run))
-                run = []
-            run.append(char)
-        score += self._word_score("".join(run))
+        score = 0.0
+        start = 0
+        sentence_start = True
+        for index in range(1, len(chars)):
+            if not spaces[index]:
+                continue
+            token = chars[start:index]
+            score += self._token_score(token, sentence_start)
+            if any(char.isalpha() for char in token):
+                sentence_start = _ends_sentence(token)
+            start = index
+        score += self._token_score(chars[start:], sentence_start)
 
         token_start = 0
         for index in range(1, len(chars)):
@@ -97,9 +129,9 @@ class ContextModel:
                 continue
             previous = chars[index - 1]
             char = chars[index]
-            if previous in DIGITS and char.isalpha():
+            if previous.isdigit() and char.isalpha():
                 score -= self.class_penalty
-            elif previous.isalpha() and char in DIGITS:
+            elif previous.isalpha() and char.isdigit():
                 score -= self.class_penalty
             elif previous.islower() and char.isupper():
                 score -= self.case_penalty
@@ -119,15 +151,70 @@ class ContextModel:
 
         return score
 
-    def _word_score(self, run: str) -> float:
-        if not self.words or len(run) < 2:
+    def _token_score(self, token: list[str], sentence_start: bool) -> float:
+        run = "".join(token)
+        letters = [char for char in run if char.isalpha()]
+        if not letters:
             return 0.0
-        stripped = run.strip(".,;:!?\"'()[]{}")
-        if not stripped or not stripped.replace("'", "").isalpha():
-            return 0.0
-        if stripped.lower() in self.words:
-            return self.word_bonus
-        return 0.0
+
+        score = 0.0
+        alpha_indices = [index for index, char in enumerate(run) if char.isalpha()]
+        single = len(letters) == 1
+        initial_penalty = (
+            self.initial_uppercase_penalty
+            if sentence_start
+            else self.mid_sentence_initial_uppercase_penalty
+        )
+        for index, char in enumerate(run):
+            if not char.isalpha() or not char.isupper():
+                continue
+            if single and char == "I" and self.standalone_i:
+                continue
+            if index == alpha_indices[0]:
+                score -= initial_penalty
+            else:
+                score -= self.uppercase_penalty
+
+        if self.standalone_i and self.standalone_i_bonus and single and letters[0] == "I":
+            score += self.standalone_i_bonus
+
+        stripped = run.strip(_PUNCTUATION)
+        if len(stripped) >= 2 and stripped.replace("'", "").isalpha():
+            lower = stripped.lower()
+            if lower in self.words:
+                score += self.word_bonus
+            elif self.prefix_bonus and self._is_prefix(lower):
+                if self.prefix_scaled:
+                    score += min(
+                        self.word_bonus, self.prefix_bonus * (len(lower) - 1)
+                    )
+                else:
+                    score += self.prefix_bonus
+
+        if (
+            self.mixed_case_penalty
+            and len(stripped) >= 2
+            and stripped.isalpha()
+            and any(char.islower() for char in stripped)
+            and any(char.isupper() for char in stripped)
+            and not stripped.istitle()
+        ):
+            score -= self.mixed_case_penalty
+
+        return score
+
+    def _is_prefix(self, token: str) -> bool:
+        if not self.sorted_words:
+            return False
+        index = bisect.bisect_left(self.sorted_words, token)
+        return index < len(self.sorted_words) and self.sorted_words[index].startswith(
+            token
+        )
+
+
+def _ends_sentence(token: list[str]) -> bool:
+    run = "".join(token).rstrip(_SENTENCE_TRAILERS)
+    return bool(run) and run[-1] in _SENTENCE_MARKS
 
 
 def _derive_trigram_scores(words: frozenset[str]) -> dict[str, float]:

@@ -4,8 +4,10 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.26 keeps local `.app` packaging, the headless evaluation helper, and
-the signed-release workflow, and adds local debug app targets:
+Beta 0.27 adds a 222,036-word bundled context vocabulary with prefix
+guidance and sentence-aware casing and standalone-`I` priors. It keeps local
+`.app` packaging, the headless evaluation helper, and the signed-release
+workflow, and includes local debug app targets:
 `make package` assembles `dist/Ink2Text.app` with its icon, version metadata,
 bundled context words, and a compiled Core ML model supplied from a local
 export; `make dev` builds and opens `dist/dev/Ink2Text.app`; `make dev-install`
@@ -31,10 +33,12 @@ no credentials, weights, or signed public release are committed to git.
   the bridge loads it automatically. Settings can force either backend and
   shows the active engine, model path, and any fallback notice.
 - `Ink2TextNative` ports segmentation, 64x64 crop rendering and features,
-  context decoding, automatic/manual locks, and local correction memory to
-  Swift, and loads the exported Core ML classifier directly. It shares
-  `corrections.json` with the Python bridge and enables the opt-in pixel-keyed
-  prediction cache for unchanged crops.
+  sentence-aware word/prefix/case context decoding, automatic/manual locks,
+  and local correction memory to Swift, and loads the exported Core ML
+  classifier directly. The bundled 222,036-word context list is cached and
+  searched by prefix in Swift and matches the Python list byte-for-byte. It
+  shares `corrections.json` with the Python bridge and enables the opt-in
+  pixel-keyed prediction cache for unchanged crops.
 - Stale-result protection: recognition passes carry a generation token and
   results from superseded passes are discarded, even inside the same document.
 - Live text panel with direct free-form editing: typing stores a local edit,
@@ -114,7 +118,7 @@ make dev          # debug build in dist/dev + open it
 make dev-install  # install and open ~/Applications/Ink2Text Dev.app
 make xcode        # open Package.swift in Xcode for breakpoints
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.26.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.27.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -222,7 +226,7 @@ Useful packaging variables:
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.26.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.27.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |

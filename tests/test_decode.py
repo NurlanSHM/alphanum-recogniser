@@ -68,7 +68,12 @@ class DecodeTests(unittest.TestCase):
         self.assertGreater(context.trigrams["the"], 0)
 
     def test_trigram_context_ignores_case_and_token_boundaries(self):
-        context = ContextModel(trigrams={"the": 0.5})
+        context = ContextModel(
+            trigrams={"the": 0.5},
+            uppercase_penalty=0.0,
+            initial_uppercase_penalty=0.0,
+            mid_sentence_initial_uppercase_penalty=0.0,
+        )
 
         self.assertEqual(context.score_sequence(list("THE")), 0.5)
         self.assertEqual(
@@ -77,7 +82,13 @@ class DecodeTests(unittest.TestCase):
         )
 
     def test_class_prior_respects_token_boundaries(self):
-        context = ContextModel(class_penalty=0.5)
+        context = ContextModel(
+            class_penalty=0.5,
+            uppercase_penalty=0.0,
+            initial_uppercase_penalty=0.0,
+            mid_sentence_initial_uppercase_penalty=0.0,
+            mixed_case_penalty=0.0,
+        )
 
         self.assertEqual(context.score_sequence(list("A1")), -0.5)
         self.assertEqual(
@@ -86,7 +97,13 @@ class DecodeTests(unittest.TestCase):
         )
 
     def test_case_prior_prefers_consistent_case(self):
-        context = ContextModel(case_penalty=0.5)
+        context = ContextModel(
+            case_penalty=0.5,
+            uppercase_penalty=0.0,
+            initial_uppercase_penalty=0.0,
+            mid_sentence_initial_uppercase_penalty=0.0,
+            mixed_case_penalty=0.0,
+        )
 
         self.assertEqual(context.score_sequence(list("Hello")), 0.0)
         self.assertEqual(context.score_sequence(list("hello")), 0.0)
@@ -105,9 +122,121 @@ class DecodeTests(unittest.TestCase):
             [("l", 0.99)],
             [("o", 0.99)],
         ]
-        result = decode(candidates, context=ContextModel(case_penalty=0.5))
+        context = ContextModel(
+            case_penalty=0.5,
+            uppercase_penalty=0.0,
+            initial_uppercase_penalty=0.0,
+            mid_sentence_initial_uppercase_penalty=0.0,
+            mixed_case_penalty=0.0,
+        )
+        result = decode(candidates, context=context)
 
         self.assertEqual(result, ["h", "e", "l", "l", "o"])
+
+    def test_lowercase_context_overrides_uppercase_model_bias(self):
+        candidates = [
+            [("C", 0.8), ("c", 0.5)],
+            [("A", 0.8), ("a", 0.5)],
+            [("T", 0.8), ("t", 0.5)],
+        ]
+        result = decode(candidates, context=ContextModel(frozenset({"cat"})))
+
+        self.assertEqual(result, ["c", "a", "t"])
+
+    def test_titlecase_word_survives_case_prior(self):
+        candidates = [
+            [("H", 0.99), ("h", 0.01)],
+            [("e", 0.8), ("E", 0.5)],
+            [("l", 0.8), ("L", 0.5)],
+            [("l", 0.8), ("L", 0.5)],
+            [("o", 0.8), ("O", 0.5)],
+        ]
+        result = decode(candidates, context=ContextModel(frozenset({"hello"})))
+
+        self.assertEqual(result, ["H", "e", "l", "l", "o"])
+
+    def test_all_caps_word_survives_case_prior(self):
+        candidates = [
+            [("H", 0.99), ("h", 0.01)],
+            [("E", 0.99), ("e", 0.01)],
+            [("L", 0.99), ("l", 0.01)],
+            [("L", 0.99), ("l", 0.01)],
+            [("O", 0.99), ("o", 0.01)],
+        ]
+        result = decode(candidates, context=ContextModel(frozenset({"hello"})))
+
+        self.assertEqual(result, ["H", "E", "L", "L", "O"])
+
+    def test_mid_sentence_capital_is_penalised(self):
+        context = ContextModel(
+            frozenset({"hello", "world"}),
+            trigrams={"zzz": 0.0},
+        )
+        spaces = [False] * 5 + [True] + [False] * 4
+
+        lower = context.score_sequence(list("helloworld"), spaces)
+        title = context.score_sequence(list("helloWorld"), spaces)
+
+        self.assertAlmostEqual(lower - title, context.mid_sentence_initial_uppercase_penalty)
+
+    def test_sentence_initial_capital_is_cheaper_than_mid_sentence(self):
+        context = ContextModel(frozenset({"hello"}), trigrams={"zzz": 0.0})
+        spaces = [False, True, False, False, False, False]
+
+        start = context.score_sequence(list("Hello"))
+        mid = context.score_sequence(["x", "H", "e", "l", "l", "o"], spaces)
+
+        self.assertAlmostEqual(
+            start - mid,
+            context.mid_sentence_initial_uppercase_penalty
+            - context.initial_uppercase_penalty,
+        )
+
+    def test_prefix_bonus_guides_partial_words(self):
+        context = ContextModel(frozenset({"hello"}), trigrams={"zzz": 0.0})
+
+        prefix = context.score_sequence(list("hel"))
+        other = context.score_sequence(list("hex"))
+
+        self.assertAlmostEqual(prefix - other, 6.0)
+
+    def test_standalone_i_bonus_separates_i_from_one(self):
+        candidates = [[("1", 0.6), ("I", 0.5)]]
+
+        result = decode(candidates, context=ContextModel(trigrams={"zzz": 0.0}))
+
+        self.assertEqual(result, ["I"])
+
+        result = decode(
+            candidates,
+            context=ContextModel(standalone_i=False, trigrams={"zzz": 0.0}),
+        )
+        self.assertEqual(result, ["1"])
+
+    def test_words_are_normalised_to_lowercase(self):
+        context = ContextModel(frozenset({"Cat"}))
+
+        self.assertIn("cat", context.words)
+        self.assertGreater(
+            context.score_sequence(list("cat")),
+            context.score_sequence(list("CAT")),
+        )
+
+    def test_bundled_word_lists_match_and_include_modern_vocabulary(self):
+        root = Path(__file__).resolve().parents[1]
+        python_words = root / "ink2text/recognition/data/words.txt"
+        swift_words = (
+            root
+            / "apps/Ink2Text/Sources/Ink2TextNative/Resources/words.txt"
+        )
+
+        self.assertEqual(python_words.read_bytes(), swift_words.read_bytes())
+        context = load_context(python_words)
+        self.assertIn("the", context.words)
+        self.assertIn("computer", context.words)
+        self.assertIn("iphone", context.words)
+        self.assertIn("don't", context.words)
+        self.assertGreater(len(context.words), 100_000)
 
     def test_decode_scores_each_expansion_once(self):
         class CountingContext:

@@ -81,7 +81,7 @@ README).
 │   ├── EVALUATION.md             Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
 │   ├── RELEASE.md                Release secrets, model pipeline, licensing
-│   └── SPEC.md                   Beta 0.26 product/wire specification
+│   └── SPEC.md                   Beta 0.27 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── evaluation.py             Offline local fixture evaluation, parity, baselines
@@ -131,10 +131,10 @@ README).
 | `strokes.py` | `Point`, `Stroke`, `BBox`, `InkDocument`, and strict JSON validation/limits. |
 | `segment.py` | Groups strokes into line bands, merges strokes into characters, infers spaces and line breaks. |
 | `render.py` | Draws one cluster or a whole document to a PIL image; creates centred 64x64 crops for the model. |
-| `decode.py` | Candidate normalisation, beam-search decoding, soft word/trigram/case/class context model, automatic and manual locks (`LockStore`). |
+| `decode.py` | Candidate normalisation, beam-search decoding, soft word/prefix/trigram/sentence-aware case/class/standalone-`I` context model, automatic and manual locks (`LockStore`). |
 | `personalize.py` | Local correction memory: compact crop features, atomic JSON persistence, cosine matching, soft candidate reranking, clearable stats. |
 | `engine.py` | Whole-canvas contract: runs segmentation, renders crops, batches uncached crops through the classifier while reusing a bounded pixel-keyed prediction cache, applies correction memory and automatic/manual locks, learns from manual overrides, returns positioned `RecognitionResult`. |
-| `data/words.txt` | Bundled common-word list; `decode.load_context()` derives character trigram scores from it. |
+| `data/words.txt` | Bundled context list (222,036 lowercase ASCII words ≤14 chars: filtered 1934 `web2` plus curated modern/technical terms and contractions). `decode.load_context()` derives character trigram scores from it and uses sorted binary search for prefix guidance. |
 
 ### `ink2text/inknet/` — model and training
 
@@ -187,7 +187,7 @@ fixture schema, metrics, parity, and baseline rules.
 | `InkASCII.swift` | 95 printable ASCII classes and predictable-character helpers mirroring `charset.py`. |
 | `InkSegmenter.swift` | Swift port of `segment.py`: line bands, character clusters, spaces, and geometry ordering. |
 | `InkGlyph.swift` | 64x64 glyph storage, quantised area-average features, and CoreGraphics crop rendering mirroring `render.py`/`personalize.py`. |
-| `InkContextModel.swift` | Bundled `Resources/words.txt` loading, word/trigram/case/digit priors used by beam decoding. |
+| `InkContextModel.swift` | Bundled `Resources/words.txt` loading (cached, lowercased, sorted for binary-search prefix checks) and sentence-aware word/prefix/case/standalone-`I`/trigram priors mirroring Python `ContextModel`. |
 | `InkDecoder.swift` | Candidate normalisation, beam decoding, context scoring, and `InkLockStore` auto/manual locks. |
 | `InkCorrectionMemory.swift` | Local correction prototypes, atomic JSON persistence, cosine matching, soft reranking, and validation matching `personalize.py`. |
 | `InkCoreMLClassifier.swift` | `InkGlyphClassifier` protocol, Core ML wrapper validating the fixed input/output contract, `InkCoreMLModelLocator`, and `INK2TEXT_COREML`/bundle/repository discovery. |
@@ -283,7 +283,7 @@ actions all stay local; corrections are cleared through the active engine
 | `tests/test_strokes.py` | Document JSON round trip and validation errors |
 | `tests/test_segment.py` | Characters, spaces, dots/crossbars, line bands |
 | `tests/test_render.py` | 64x64 cluster crops and full-document export |
-| `tests/test_decode.py` | Candidate normalisation, word/trigram/case context decoding, automatic and manual locks |
+| `tests/test_decode.py` | Candidate normalisation, word/prefix/trigram/sentence-aware case/standalone-`I` context decoding, word-list parity/content, automatic and manual locks |
 | `tests/test_personalize.py` | Correction features, persistence, validation, and candidate reranking |
 | `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, correction learning, warnings, crop prediction cache, JSON shape |
 | `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, corrections, error responses, non-loopback bind, stdio mode, one-shot CLI |

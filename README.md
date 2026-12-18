@@ -5,13 +5,13 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.26.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.27.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.26 builds on
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.27 builds on
 the UI-independent Python recognition core, local JSON bridge, full-ASCII
 InkNet training pipeline, native macOS SwiftUI/AppKit shell with a native
 Core ML recognition engine (automatic or selectable, with Python bridge
@@ -23,7 +23,10 @@ with per-class metrics, Python/native parity, and regression baselines, adds a
 tag/manual signed-release workflow with App Store Connect API-key
 notarization and checksum-pinned model artifact download, adds local debug
 app targets (`make app-dev`, `make app-dev-install`, `make app-xcode`), and
-fixes native glyph orientation and close-letter segmentation. The iPad app is
+fixes native glyph orientation and close-letter segmentation. Beta 0.27 adds
+a 222,036-word bundled context vocabulary with prefix guidance and
+sentence-aware casing and standalone-`I` priors to reduce letter and case
+mix-ups while keeping confident model choices primary. The iPad app is
 the eventual product target; Windows follows later.
 
 ## Features
@@ -87,10 +90,13 @@ the eventual product target; Windows follows later.
   correction memory (`corrections.json` in the app data directory). Similar
   crops get a soft candidate boost in later drawings; nothing is uploaded and
   Settings shows the learned sample count with a clear action.
-- **Context disambiguation.** A candidate lattice combines the bundled word
-  list and its derived character trigram scores with letter/digit and
-  case-consistency priors for look-alikes such as `O/0`, `l/1/I`, `S/5`,
-  `Z/2`, and `B/8`.
+- **Context disambiguation.** A candidate lattice combines a bundled
+  222,036-word context list and derived character trigram scores with scaled
+  prefix guidance, sentence-aware casing penalties that favor lowercase
+  against the model's uppercase bias, a standalone-`I` bonus, and
+  letter/digit priors for look-alikes such as `O/0`, `l/1/I`, `S/5`, `Z/2`,
+  and `B/8`. Context stays soft, so titlecase, all-caps, codes, and confident
+  model choices still win.
 - **Segmentation controls.** Settings exposes space, character-gap, and
   line-gap thresholds with a reset; changing an option triggers a fresh
   recognition pass.
@@ -213,7 +219,7 @@ make dev            # debug build in dist/dev + open it
 make dev-install    # install and open ~/Applications/Ink2Text Dev.app
 make xcode          # open Package.swift in Xcode
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.26.0.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.27.0.zip
 ```
 
 For a double-clickable debug app without opening a terminal, run
@@ -340,7 +346,7 @@ pull request.
 │   │   ├── decode.py           # Candidate lattice, context, auto/manual locks
 │   │   ├── personalize.py      # Local correction memory and crop reranking
 │   │   ├── engine.py           # Whole-canvas contract and crop prediction cache
-│   │   └── data/words.txt      # Small bundled context word list
+│   │   └── data/words.txt      # Bundled lowercase context list (222,036 words)
 │   ├── inknet/                 # Model and training (torch-importing modules)
 │   │   ├── model.py            # InkNet definition, checkpoints, ONNX/Core ML export
 │   │   ├── preprocess.py       # Shared crop framing, normalisation, augmentation
@@ -367,7 +373,7 @@ pull request.
 │   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
 │   ├── RELEASE.md              # Release secrets, model pipeline, licensing
-│   └── SPEC.md                 # Beta 0.26 product and wire specification
+│   └── SPEC.md                 # Beta 0.27 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
