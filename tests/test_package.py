@@ -119,5 +119,20 @@ print("ok")
             getattr(ink2text, "MissingSymbol")
 
 
+class VersionParityTests(unittest.TestCase):
+    def test_swift_and_python_version_constants_match(self):
+        from ink2text import version
+
+        swift_source = (
+            ROOT / "apps/Ink2Text/Sources/Ink2TextCore/Models/Version.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(f'semantic = "{version.__version__}"', swift_source)
+        self.assertIn(f'displayName = "{version.DISPLAY_NAME}"', swift_source)
+        self.assertIn(
+            f"protocolVersion = {version.PROTOCOL_VERSION}",
+            swift_source,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

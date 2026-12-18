@@ -27,15 +27,18 @@ dist/
 *.onnx
 *.mlmodel
 *.mlpackage/
+*.mlmodelc/
 *.tmp
 
 # Generated web assets
 network_web.svg
 *.report.json
 
-# Swift package build products
+# Swift package build products and local app bundles
 apps/Ink2Text/.build/
 apps/Ink2Text/.swiftpm/
+apps/Ink2Text/dist/
+*.app/
 
 /data/
 *.bak

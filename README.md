@@ -5,19 +5,20 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.22.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.23.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.22 builds on
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.23 builds on
 the UI-independent Python recognition core, local JSON bridge, full-ASCII
-InkNet training pipeline, and native macOS SwiftUI/AppKit shell with a native
+InkNet training pipeline, native macOS SwiftUI/AppKit shell with a native
 Core ML recognition engine (automatic or selectable, with Python bridge
 fallback), incremental crop-prediction caching, stale-result protection,
-optional Core ML export, and an accessibility pass. The iPad app is the eventual
-product target; Windows follows later.
+optional Core ML export, and an accessibility pass, and adds local `.app`
+packaging with a bundled Core ML model, app icon, and signing/notarization
+hooks. The iPad app is the eventual product target; Windows follows later.
 
 ## Features
 
@@ -36,6 +37,12 @@ product target; Windows follows later.
   and falls back to the Python bridge; Settings lets you choose the backend and
   shows the active engine, model path, and fallback status. Both engines share
   `corrections.json`.
+- **Self-contained macOS app bundle.** `make app-package` assembles
+  `Ink2Text.app` (and a zip) with `Info.plist`, version metadata, icon, bundled
+  context words, and a locally exported Core ML model compiled to `.mlmodelc`.
+  `--self-check` verifies model discovery, contract validation, bundled words,
+  and inference without Python or the repository checkout. Bundles are ad-hoc
+  signed locally, with Developer ID signing and notarization hooks available.
 - **95 printable ASCII target.** The charset covers `0x20`-`0x7E`, case
   sensitive. Space is inferred from stroke geometry rather than predicted by
   the classifier; separate lines become newlines.
@@ -142,19 +149,39 @@ retrained. No model weights or datasets are committed. See
 [`MODEL_CARD.md`](docs/MODEL_CARD.md) for the fresh mixed baseline metrics,
 training setup, and current limitations.
 
-### Run the macOS app
+### Run or package the macOS app
 
 ```bash
 cd apps/Ink2Text
-make run
+make run            # development run
+make bundle         # build dist/Ink2Text.app with a bundled Core ML model
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.23.0.zip
 ```
 
-The app launches the Python bridge itself and uses `inknet_byclass.pth` from the
-repository root when present. It can be pointed elsewhere with environment
-variables documented in [`apps/Ink2Text/README.md`](apps/Ink2Text/README.md).
-This is a development shell: there is no `.app` bundle, signing, bundled Core
-ML model, or App Store build yet. Core ML export is available from Python as
-described above, and the app runs recognition through the local bridge.
+Packaging requires a locally exported Core ML model. By default it uses
+`inknet_byclass.mlpackage` from the repository root (or `--model` /
+`INK2TEXT_COREML`) and compiles it into
+`Contents/Resources/inknet_byclass.mlmodelc`; no weights are committed to git.
+The bundled app uses native Core ML recognition and does not need Python or
+the repository checkout. If you run the development shell without a bundled
+model, it launches the Python bridge itself and loads `inknet_byclass.pth` from
+the repository root when present. Environment variables and signing hooks are
+documented in [`apps/Ink2Text/README.md`](apps/Ink2Text/README.md).
+
+Verify a built bundle headlessly from any directory:
+
+```bash
+cd /tmp
+/Applications/Ink2Text.app/Contents/MacOS/Ink2Text --self-check
+```
+
+The app is ad-hoc signed (`CODESIGN_IDENTITY=-`) by default. Set a Developer ID
+identity and a `notarytool` profile to sign, notarize, staple, and re-zip:
+
+```bash
+CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+NOTARY_PROFILE=ink2text make package
+```
 
 ## How it works
 
@@ -219,6 +246,10 @@ ruff check .
 make -C apps/Ink2Text test
 make -C apps/Ink2Text test-all
 make -C apps/Ink2Text smoke
+
+# Build a local app bundle (requires a locally exported Core ML model)
+make app-bundle
+make app-package
 ```
 
 Core ML conversion tests are skipped automatically when the optional
@@ -258,11 +289,12 @@ pull request.
 │   ├── Sources/Ink2TextNative/ # Swift Core ML recognition engine + pipeline port
 │   ├── Sources/Ink2TextStudio/ # Observable drawing and recognition state
 │   ├── Sources/Ink2Text/       # App, Canvas, and Views subfolders
+│   ├── Packaging/              # Info.plist, package-app.sh, AppIcon.icns, icon generator
 │   └── Tests/                  # Contract, native engine, and state tests
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
-│   └── SPEC.md                 # Beta 0.22 product and wire specification
+│   └── SPEC.md                 # Beta 0.23 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI

@@ -58,7 +58,7 @@ fails to load; both engines share `corrections.json` on macOS.
 ├── docs/
 │   ├── ARCHITECTURE.md           This file: flow and file ownership
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
-│   └── SPEC.md                   Beta 0.22 product/wire specification
+│   └── SPEC.md                   Beta 0.23 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── paths.py                  Platform data directories
@@ -69,8 +69,13 @@ fails to load; both engines share `corrections.json` on macOS.
 ├── tests/                        Python tests, split by module
 └── apps/Ink2Text/                Native macOS Swift package
     ├── Package.swift             Four library/executable targets
-    ├── Makefile                  Xcode-aware build/test/run shortcuts
-    ├── README.md                 App features, env vars, limitations
+    ├── Makefile                  Xcode-aware build/test/run/bundle/package shortcuts
+    ├── README.md                 App features, env vars, packaging, limitations
+    ├── Packaging/
+    │   ├── Info.plist            App bundle metadata template
+    │   ├── package-app.sh        Builds, compiles, bundles, signs, optionally notarizes
+    │   ├── AppIcon.icns          App icon copied into Ink2Text.app
+    │   └── make_icon.py          Icon generator (Pillow + iconutil)
     ├── Sources/
     │   ├── Ink2TextCore/
     │   │   ├── Models/           JSON contract, options, version constants
@@ -78,14 +83,14 @@ fails to load; both engines share `corrections.json` on macOS.
     │   ├── Ink2TextNative/       Swift pipeline port + Core ML engine
     │   ├── Ink2TextStudio/       Observable app state + recognition schedule
     │   └── Ink2Text/
-    │       ├── App/              Entry point + support link
+    │       ├── App/              Entry point, --self-check, support link
     │       ├── Canvas/           AppKit drawing canvas + PNG export
     │       └── Views/            SwiftUI window, inspector, settings, crop
     └── Tests/
         ├── Ink2TextCoreTests/
         │   ├── Models/           Document, option, and recognition tests
         │   └── Bridge/           Locator + integration tests
-        ├── Ink2TextNativeTests/  Native pipeline, locks, corrections, Core ML
+        ├── Ink2TextNativeTests/  Native pipeline, locks, corrections, Core ML, bundle lookup
         └── Ink2TextStudioTests/  Studio state + backend selection/fallback
 ```
 
@@ -173,7 +178,8 @@ softmax are inside the exported Core ML graph. Native and Python engines share
 
 | File | Responsibility |
 | --- | --- |
-| `App/Ink2TextApp.swift` | App entry point, window, menu commands, lifecycle shutdown. |
+| `App/Ink2TextApp.swift` | App entry point, window, menu commands, `--self-check` dispatch, lifecycle shutdown. |
+| `App/SelfCheck.swift` | Headless packaging diagnostic: app-bundle model discovery, Core ML contract and sample inference, bundled context, native engine setup. |
 | `App/SupportLink.swift` | Reads optional `INK2TEXT_SUPPORT_URL` for the quiet Support button. |
 | `Canvas/DrawingCanvas.swift` | AppKit `NSViewRepresentable` canvas: drawing, pan, zoom, double-click fit, VoiceOver group label/value/help. |
 | `Canvas/CanvasExporter.swift` | Renders strokes to PNG data for saving the canvas. |
@@ -186,6 +192,15 @@ The Swift wire format mirrors the Python JSON contract and must not invent
 fields. Manual character alternatives, text edits, and correction-memory
 actions all stay local; corrections are cleared through the active engine
 (HTTP `DELETE /v1/corrections` on the bridge, or the matching native method).
+
+### Packaging — local `.app` assembly
+
+| File | Responsibility |
+| --- | --- |
+| `Packaging/package-app.sh` | Builds `Ink2Text` with SwiftPM, assembles `dist/Ink2Text.app`, renders `Info.plist`, copies the resource bundle/icon, compiles or copies the local Core ML model into `Resources/inknet_byclass.mlmodelc`, checks version parity, signs (ad-hoc or Developer ID hardened runtime), runs `--self-check`, optionally creates the zip and performs `notarytool` submit/staple/re-zip. |
+| `Packaging/Info.plist` | Bundle metadata template: identifier, executable/name, version placeholders, macOS 14 minimum, icon, local-networking ATS allowance, copyright. |
+| `Packaging/AppIcon.icns` | Checked-in app icon used for the bundle (not model/data). |
+| `Packaging/make_icon.py` | Reproducible icon renderer and `iconutil` wrapper; requires Pillow. |
 
 ## Where to change what
 
@@ -208,7 +223,10 @@ actions all stay local; corrections are cleared through the active engine
 | Canvas pan/zoom/drawing | `apps/Ink2Text/Sources/Ink2Text/Canvas/DrawingCanvas.swift` |
 | App layout or model card UI | `apps/Ink2Text/Sources/Ink2Text/Views/` |
 | Debounce, history, connection state | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` |
-| Version display | `ink2text/version.py` **and** `Ink2TextCore/Models/Version.swift` |
+| Version display | `ink2text/version.py` **and** `Ink2TextCore/Models/Version.swift` (packaging verifies parity) |
+| App bundle layout, Info.plist, icon, signing/notarization | `apps/Ink2Text/Packaging/package-app.sh`, `Info.plist`, `AppIcon.icns`, `make_icon.py` |
+| Packaged bundle verification | `apps/Ink2Text/Sources/Ink2Text/App/SelfCheck.swift` (`Ink2Text --self-check`) |
+| App bundle model/resource discovery | `InkCoreMLModelLocator.defaultModelURL` + SwiftPM `Ink2Text_Ink2TextNative.bundle` in `Contents/Resources` |
 
 ## Test map
 
@@ -224,11 +242,11 @@ actions all stay local; corrections are cleared through the active engine
 | `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, corrections, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_support.py` | Optional donation link behaviour |
 | `tests/test_training.py` | IDX parsing, label mapping, glyph framing, rich metrics, synthetic mix/only training, worker seeding, compact model/ONNX contract, optional Core ML contract, safe checkpoint loading, CLI validation |
-| `tests/test_package.py` | Lazy package exports, torch/torchvision import isolation, and torch-free preprocessing/synthetic imports |
+| `tests/test_package.py` | Lazy package exports, torch/torchvision import isolation, torch-free preprocessing/synthetic imports, Swift/Python version parity |
 | `tests/test_synthetic.py` | Synthetic charset coverage, font discovery, glyph rendering, deterministic balanced dataset |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options and segmentation ratios, response and health decoding |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |
-| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/locks/correction memory, Core ML contract/model locator, bundled context, live local Core ML smoke |
+| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/locks/correction memory, Core ML contract/model locator (including `.app/Contents/Resources`), bundled context, live local Core ML smoke |
 | `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, old-document and superseded in-flight stale results, model-view state, override actions, text edits, correction summary, segmentation options, backend preference/fallback, live engine integration |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake
@@ -237,7 +255,9 @@ classifier; it is not a test file itself.
 Core ML conversion tests in `tests/test_training.py` are skipped when the
 optional `coremltools` package is absent from the test interpreter; install
 `requirements-coreml.txt` in a Python 3.12 environment on macOS to exercise
-them.
+them. CI also assembles a layout-only `Ink2Text.app`
+(`ALLOW_MISSING_MODEL=1`) and validates its plist, executable, resource
+bundle, icon, and ad-hoc signature.
 
 ## Adding a feature
 

@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.22 specification
+# Ink2Text — Beta 0.23 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.22**
+Version display: **Ink2Text - Beta 0.23**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,8 +13,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, with patch
-releases such as `0.21.1` for fixes. The product stays in beta until a signed,
-packaged app exists.
+releases such as `0.23.1` for fixes. The product stays in beta until a signed,
+notarized distribution exists.
 
 ## 2. Locked decisions
 
@@ -44,8 +44,8 @@ packaged app exists.
   training, corrections, and export.
 - **Support:** one small button beside Settings, no prompts, no nagging.
   One-time and monthly options are added once a donation account exists.
-- **Platforms:** macOS foundation now; Windows later; iPad is the eventual
-  target. No `.app` or `.exe` is produced in 0.22.
+- **Platforms:** macOS `.app` bundle built locally in 0.23 with a bundled Core
+  ML model; Windows later; iPad is the eventual target. No `.exe` is produced.
 - **Versioning:** feature pull request → minor bump; bug fix → patch bump.
 
 ## 3. Architecture
@@ -125,7 +125,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.22.0",
+  "version": "0.23.0",
   "text": "Hi",
   "lines": [
     {
@@ -215,7 +215,7 @@ Data plan:
   fonts, with affine jitter and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
-- Local corrections stay on the device. No sample upload in 0.22.
+- Local corrections stay on the device. No sample upload in 0.23.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
@@ -284,25 +284,36 @@ the system browser.
 - `paths.py` resolves `~/Library/Application Support/Ink2Text` on macOS,
   `%APPDATA%\Ink2Text` on Windows, and the XDG data directory on Linux.
 - The core has no shell scripts, AppleScript, or POSIX-only calls.
-- macOS `.app`: later, either a PyInstaller bundle or a SwiftUI shell that
-  talks to the JSON bridge.
+- macOS `.app`: SwiftUI shell (`apps/Ink2Text`) with a bundled Swift native
+  Core ML engine and local packaging script; the JSON bridge remains fallback.
 - Windows `.exe`: the same PyInstaller pipeline.
 - iPad: SwiftUI + PencilKit for strokes, Core ML for inference; the stroke and
   JSON schemas are the compatibility layer.
 
-The SwiftUI shell now lives in `apps/Ink2Text` as an unshipped development
-target. It draws on an AppKit canvas and shows text, character confidence, and
-a model-view crop. It does not change the protocol, and no `.app` is produced
-in 0.22. For the Core ML path,
-`python -m ink2text.inknet.model --checkpoint PATH --coreml PATH.mlpackage`
-exports a fixed-batch mlprogram package using the optional
-`requirements-coreml.txt` dependency on Python 3.12. `Ink2TextNative` loads
-that package through Core ML (discovered via `INK2TEXT_COREML`, the app/bundle
-resources, or walking up from the working directory), runs the Swift port of
-segmentation, rendering, decoding, locks, and correction memory, and shares
-`corrections.json` with the Python bridge. Automatic mode prefers native Core
-ML when a model is found; explicit backend choices and fallback status are in
-Settings.
+The SwiftUI shell lives in `apps/Ink2Text`, and Beta 0.23 adds local packaging:
+`apps/Ink2Text/Packaging/package-app.sh` builds `dist/Ink2Text.app` with
+`Info.plist`, version metadata from `Version.swift`, `AppIcon.icns`, the
+bundled `words.txt` resource bundle, and a locally exported Core ML model
+compiled to `Contents/Resources/inknet_byclass.mlmodelc`. The script verifies
+that `Version.swift` and `ink2text/version.py` agree, supports ad-hoc signing
+or a Developer ID identity with hardened runtime, and can submit, staple, and
+re-zip with `notarytool` via `NOTARY_PROFILE`. Model weights, datasets, ONNX
+files, and `.mlpackage` artifacts stay out of git; the script consumes a local
+export and fails with export instructions when none is available (unless
+`--allow-missing-model` is used for layout checks). `make app-bundle` and
+`make app-package` wrap the script. It does not change the protocol.
+
+The packaged app's `Ink2TextNative` engine loads the bundled `.mlmodelc`
+through Core ML (discovery checks `INK2TEXT_COREML`, app bundle resources,
+and repository search paths), runs the Swift port of segmentation, rendering,
+decoding, locks, and correction memory, and shares `corrections.json` with the
+Python bridge. Automatic mode prefers native Core ML when a model is found;
+explicit backend choices and fallback status are in Settings. The packaged
+bundle runs recognition without Python or the repository checkout;
+`Ink2Text --self-check` verifies model discovery, bundled context, Core ML
+inference, and native engine setup headlessly. The Python bridge remains a
+development fallback (and requires a local repository/interpreter when no
+model is bundled).
 
 App Store note: external donation links are not allowed in the iPad App Store
 build. The Support button is for the macOS build; the iPad build uses an
@@ -415,6 +426,27 @@ build. The Support button is for the macOS build; the iPad build uses an
   notice; explicit backend changes reconnect cleanly with stale-connect guards.
 - Native and Python engines share `~/Library/Application Support/Ink2Text/corrections.json`
   on macOS, and manual overrides remain authoritative and never stale.
+
+### 0.23 — Local macOS app packaging
+
+- `apps/Ink2Text/Packaging/package-app.sh` and `make app-bundle` /
+  `make app-package` assemble `dist/Ink2Text.app` with `Info.plist`, version
+  metadata, `AppIcon.icns`, bundled `words.txt`, and a local Core ML export
+  compiled to `Contents/Resources/inknet_byclass.mlmodelc`; no model weights
+  or `.mlpackage` artifacts enter git.
+- The packaging script keeps `Version.swift` and `ink2text/version.py` in
+  sync, supports model override paths, ad-hoc local signing by default, and
+  Developer ID hardened-runtime signing plus `notarytool` submit/staple/re-zip
+  hooks through `CODESIGN_IDENTITY` and `NOTARY_PROFILE`.
+- `Ink2Text --self-check` verifies app-bundle model discovery, Core ML contract
+  validation and inference, bundled context words, and native engine setup
+  without a window or Python; packaging runs it automatically from a sanitized
+  environment and checks the model path is inside the bundle.
+- `InkCoreMLModelLocator` supports injectable bundle search for tests; native
+  tests cover `.app/Contents/Resources` discovery, and CI assembles and
+  validates a layout-only app bundle.
+- Adds the packaged app icon and generator, docs, and version 0.23 metadata;
+  a signed/notarized public release still awaits distribution credentials.
 
 ## 11. Risks
 

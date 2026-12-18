@@ -1,7 +1,7 @@
 PYTHON ?= python3
 RUFF ?= ruff
 
-.PHONY: test lint check train bridge export export-coreml app-test app-smoke app-run app-build
+.PHONY: test lint check train bridge export export-coreml app-test app-smoke app-run app-build app-bundle app-package
 
 test:
 	$(PYTHON) -m unittest discover -s tests -v
@@ -34,3 +34,9 @@ app-build:
 
 app-run:
 	$(MAKE) -C apps/Ink2Text run
+
+app-bundle:
+	$(MAKE) -C apps/Ink2Text bundle
+
+app-package:
+	$(MAKE) -C apps/Ink2Text package

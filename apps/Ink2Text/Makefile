@@ -6,7 +6,22 @@ else ifneq ($(wildcard $(XCODE_DEVELOPER)/usr/bin/xctest),)
 export DEVELOPER_DIR := $(XCODE_DEVELOPER)
 endif
 
-.PHONY: build test test-all smoke run clean
+CONFIGURATION ?= release
+ALLOW_MISSING_MODEL ?= 0
+CODESIGN_IDENTITY ?= -
+NOTARY_PROFILE ?=
+BUILD_NUMBER ?=
+MODEL ?=
+PACKAGER := ./Packaging/package-app.sh
+PACKAGE_ARGS = --configuration "$(CONFIGURATION)" $(if $(MODEL),--model "$(MODEL)")
+
+.PHONY: build test test-all smoke run clean bundle package
+
+bundle package: export CONFIGURATION := $(CONFIGURATION)
+bundle package: export ALLOW_MISSING_MODEL := $(ALLOW_MISSING_MODEL)
+bundle package: export CODESIGN_IDENTITY := $(CODESIGN_IDENTITY)
+bundle package: export NOTARY_PROFILE := $(NOTARY_PROFILE)
+bundle package: export BUILD_NUMBER := $(BUILD_NUMBER)
 
 build:
 	swift build
@@ -23,5 +38,12 @@ smoke:
 run:
 	swift run Ink2Text
 
+bundle:
+	$(PACKAGER) $(PACKAGE_ARGS)
+
+package:
+	$(PACKAGER) $(PACKAGE_ARGS) --zip
+
 clean:
 	swift package clean
+	rm -rf dist
