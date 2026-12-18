@@ -49,7 +49,12 @@ temporary Developer ID keychain, uses App Store Connect API-key or keychain
 profile notarization auth, and runs `Packaging/package-app.sh` to build, sign,
 notarize, staple, verify, and zip `Ink2Text.app`. Model weights/datasets stay
 outside git; see [`RELEASE.md`](RELEASE.md) for credentials, model provenance,
-and licensing.
+and licensing. For local iteration, `make dev` builds and opens
+`dist/dev/Ink2Text.app`, `make dev-install` builds and installs
+`~/Applications/Ink2Text Dev.app` with bundle ID `com.ink2text.Ink2Text.Dev`
+and the local model, and `make xcode` opens `Package.swift`; the root Makefile
+also exposes `app-dev`, `app-dev-install`, and `app-xcode` (see the app
+README).
 
 ## Repository map
 
@@ -60,7 +65,7 @@ and licensing.
 ├── CODE_OF_CONDUCT.md            Community guidelines
 ├── SECURITY.md                   Vulnerability reporting
 ├── LICENSE                       MIT
-├── Makefile                      Root shortcuts: test, lint, train, bridge, export, app
+├── Makefile                      Root shortcuts: test, lint, train, bridge, export, app, dev app
 ├── pyproject.toml                Ruff configuration
 ├── requirements.txt              Runtime Python dependencies
 ├── requirements-dev.txt          Runtime + lint dependencies
@@ -76,7 +81,7 @@ and licensing.
 │   ├── EVALUATION.md             Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
 │   ├── RELEASE.md                Release secrets, model pipeline, licensing
-│   └── SPEC.md                   Beta 0.25 product/wire specification
+│   └── SPEC.md                   Beta 0.26 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── evaluation.py             Offline local fixture evaluation, parity, baselines
@@ -88,11 +93,12 @@ and licensing.
 ├── tests/                        Python tests, split by module
 └── apps/Ink2Text/                Native macOS Swift package
     ├── Package.swift             Five library/executable products
-    ├── Makefile                  Xcode-aware build/test/run/bundle/package shortcuts
+    ├── Makefile                  Xcode-aware build/test/run/bundle/package/dev shortcuts
     ├── README.md                 App features, env vars, packaging, limitations
     ├── Packaging/
     │   ├── Info.plist            App bundle metadata template
     │   ├── package-app.sh        Builds, compiles, bundles, signs, notarizes
+    │   ├── install-dev-app.sh    Builds/installs ~/Applications/Ink2Text Dev.app
     │   ├── fetch-model.sh        Downloads, SHA-256 verifies, extracts model ZIP
     │   ├── AppIcon.icns          App icon copied into Ink2Text.app
     │   └── make_icon.py          Icon generator (Pillow + iconutil)
@@ -231,6 +237,7 @@ actions all stay local; corrections are cleared through the active engine
 | --- | --- |
 | `Packaging/package-app.sh` | Builds `Ink2Text` with SwiftPM, assembles `dist/Ink2Text.app`, renders `Info.plist`, copies the resource bundle/icon, compiles or copies the local Core ML model into `Resources/inknet_byclass.mlmodelc`, checks version parity, signs (ad-hoc or Developer ID hardened runtime), runs `--self-check`, optionally creates the zip and performs `notarytool` submit/staple/re-zip via `NOTARY_PROFILE` or App Store Connect API-key auth (`NOTARY_KEY`/`NOTARY_KEY_ID`/optional `NOTARY_ISSUER`). |
 | `Packaging/fetch-model.sh` | Downloads a release model ZIP (HTTPS/file URL, optional `INK2TEXT_MODEL_TOKEN` bearer auth), verifies SHA-256 before extraction, requires exactly one `.mlpackage`/`.mlmodelc`, validates `Manifest.json`/`coremldata.bin`, and prints the extracted path for packaging. |
+| `Packaging/install-dev-app.sh` | Builds a debug app through `package-app.sh --configuration debug` with bundle ID `com.ink2text.Ink2Text.Dev`, installs it as `~/Applications/Ink2Text Dev.app`, rewrites the display/name metadata, re-signs ad hoc, and opens it unless `--no-open`; supports `DEV_APP_DIR`, `DEV_APP_NAME`, `DEV_BUNDLE_ID`, `BUILD_DIR`, `MODEL`, and `INK2TEXT_COREML`. |
 | `Packaging/Info.plist` | Bundle metadata template: identifier, executable/name, version placeholders, macOS 14 minimum, icon, local-networking ATS allowance, copyright. |
 | `Packaging/AppIcon.icns` | Checked-in app icon used for the bundle (not model/data). |
 | `Packaging/make_icon.py` | Reproducible icon renderer and `iconutil` wrapper; requires Pillow. |

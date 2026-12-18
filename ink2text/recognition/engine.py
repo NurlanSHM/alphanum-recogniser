@@ -20,7 +20,13 @@ from .decode import (
 )
 from .personalize import CorrectionMemory, extract_feature
 from .render import render_cluster
-from .segment import LineCluster, segment
+from .segment import (
+    DEFAULT_CHAR_GAP_RATIO,
+    DEFAULT_LINE_GAP_RATIO,
+    DEFAULT_SPACE_RATIO,
+    LineCluster,
+    segment,
+)
 from .strokes import BBox, InkDocument
 from ..version import PROTOCOL_VERSION, __version__
 
@@ -49,9 +55,9 @@ class RecognitionOptions:
     lock_threshold: float | None = None
     stable_frames: int | None = None
     context: bool = True
-    space_ratio: float = 0.60
-    char_gap_ratio: float = 0.30
-    line_gap_ratio: float = 0.45
+    space_ratio: float = DEFAULT_SPACE_RATIO
+    char_gap_ratio: float = DEFAULT_CHAR_GAP_RATIO
+    line_gap_ratio: float = DEFAULT_LINE_GAP_RATIO
 
     def __post_init__(self) -> None:
         if not 1 <= self.top_k <= 20:

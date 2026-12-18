@@ -4,13 +4,16 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.25 keeps local `.app` packaging and the headless evaluation helper:
+Beta 0.26 keeps local `.app` packaging, the headless evaluation helper, and
+the signed-release workflow, and adds local debug app targets:
 `make package` assembles `dist/Ink2Text.app` with its icon, version metadata,
 bundled context words, and a compiled Core ML model supplied from a local
-export. `swift build --product ink2text-native-eval` builds the helper used by
-`ink2text.evaluation` for Python/native parity checks on local fixtures (see
-[`docs/EVALUATION.md`](../../docs/EVALUATION.md)). Beta 0.25 also adds the
-tag/manual GitHub Actions release workflow with Developer ID signing, App
+export; `make dev` builds and opens `dist/dev/Ink2Text.app`; `make dev-install`
+installs and opens `~/Applications/Ink2Text Dev.app`; and `make xcode` opens
+`Package.swift`. `swift build --product ink2text-native-eval` builds the
+helper used by `ink2text.evaluation` for Python/native parity checks on local
+fixtures (see [`docs/EVALUATION.md`](../../docs/EVALUATION.md)). The
+tag/manual GitHub Actions release workflow uses Developer ID signing, App
 Store Connect API-key notarization, checksum-pinned model artifact download,
 and release `.sha256` verification (see [`docs/RELEASE.md`](../../docs/RELEASE.md));
 no credentials, weights, or signed public release are committed to git.
@@ -107,8 +110,11 @@ From this folder:
 
 ```bash
 make run          # build and launch the development app
+make dev          # debug build in dist/dev + open it
+make dev-install  # install and open ~/Applications/Ink2Text Dev.app
+make xcode        # open Package.swift in Xcode for breakpoints
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.25.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.26.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -124,6 +130,36 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 `make` picks Xcode automatically. If Xcode lives elsewhere, set
 `DEVELOPER_DIR` yourself.
+
+### Debug app and Xcode
+
+For a quickly launchable debug build, use:
+
+```bash
+make dev          # build dist/dev/Ink2Text.app and open it
+make dev-install  # build and install ~/Applications/Ink2Text Dev.app
+make xcode        # open Package.swift in Xcode
+```
+
+`make dev` keeps its output in `dist/dev/` so it does not replace a release
+bundle. It bundles the repository model when present; without one it allows a
+missing model and relies on the Python bridge while iterating in the checkout.
+`make dev-install` builds a standalone debug app with the local Core ML model,
+uses the separate bundle identifier `com.ink2text.Ink2Text.Dev`, installs it in
+`~/Applications`, and opens it. Use `./Packaging/install-dev-app.sh --no-open`
+to install without launching, or override `DEV_APP_DIR` / `DEV_APP_NAME`.
+
+To debug with breakpoints and the view debugger, run `make xcode`, select the
+`Ink2Text` scheme, and press Run. The packaged app also supports a headless
+check from any directory:
+
+```bash
+apps/Ink2Text/dist/dev/Ink2Text.app/Contents/MacOS/Ink2Text --self-check
+```
+
+Settings shows the active backend, model path, and fallback notice, which is
+usually the quickest way to confirm whether native Core ML or the Python bridge
+is handling recognition.
 
 The app finds the repository by walking up from its working directory and
 bundle, then launches:
@@ -186,7 +222,7 @@ Useful packaging variables:
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.25.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.26.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |
@@ -243,8 +279,8 @@ Ink2TextStudio    StudioModel.swift: @Observable drawing, undo/redo, debounce,
 Ink2Text          App/ entry point, support link, --self-check; Canvas/ AppKit
                   drawing + VoiceOver canvas + PNG export; Views/ window,
                   inspector, settings, character crop.
-Packaging         package-app.sh, fetch-model.sh, Info.plist template,
-                  AppIcon.icns, and make_icon.py.
+Packaging         package-app.sh, install-dev-app.sh, fetch-model.sh,
+                  Info.plist template, AppIcon.icns, and make_icon.py.
 ```
 
 See [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md) for the file-by-file

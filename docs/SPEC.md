@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.25 specification
+# Ink2Text — Beta 0.26 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.25**
+Version display: **Ink2Text - Beta 0.26**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,8 +13,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, with patch releases such as `0.25.1` for fixes. The product stays in
-beta until a signed, notarized distribution exists.
+`0.25`, `0.26`, with patch releases such as `0.26.1` for fixes. The product
+stays in beta until a signed, notarized distribution exists.
 
 ## 2. Locked decisions
 
@@ -150,7 +150,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.25.0",
+  "version": "0.26.0",
   "text": "Hi",
   "lines": [
     {
@@ -240,7 +240,7 @@ Data plan:
   fonts, with affine jitter and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
-- Local corrections stay on the device. No sample upload in 0.25.
+- Local corrections stay on the device. No sample upload in 0.26.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
@@ -360,6 +360,14 @@ bundle runs recognition without Python or the repository checkout;
 inference, and native engine setup headlessly. The Python bridge remains a
 development fallback (and requires a local repository/interpreter when no
 model is bundled).
+
+Beta 0.26 adds a local debug workflow: `make dev` builds a debug bundle in
+`dist/dev/` and opens it, `make dev-install` (`Packaging/install-dev-app.sh`)
+builds and installs `~/Applications/Ink2Text Dev.app` with a separate bundle
+identifier (`com.ink2text.Ink2Text.Dev`) and the local Core ML model, and
+`make xcode` opens `Package.swift` for breakpoints. The root Makefile exposes
+matching `app-dev`, `app-dev-install`, and `app-xcode` shortcuts. Debug builds
+stay local and do not change the wire contract.
 
 App Store note: external donation links are not allowed in the iPad App Store
 build. The Support button is for the macOS build; the iPad build uses an
@@ -545,6 +553,25 @@ build. The Support button is for the macOS build; the iPad build uses an
 - Adds `tests/test_release.py`, version 0.25 metadata, and README/SPEC/
   ARCHITECTURE/MODEL_CARD updates; no signed/notarized public release exists
   until maintainers provision credentials and approve model asset licensing.
+
+### 0.26 — Local debug app workflow and recognition fixes
+
+- Adds `make dev`, `make dev-install`, and `make xcode` (root shortcuts
+  `app-dev`, `app-dev-install`, `app-xcode`) plus
+  `Packaging/install-dev-app.sh`: debug builds in `dist/dev/`, a double-clickable
+  `~/Applications/Ink2Text Dev.app` with bundle ID `com.ink2text.Ink2Text.Dev`
+  and the local Core ML model, or `Package.swift` open in Xcode. Docs and
+  packaging masks are updated; no release behavior or wire schema changes.
+- Fixes the native glyph renderer's double vertical flip so Core ML receives
+  upright 64x64 crops, matching Python `render_cluster`; previously an
+  upside-down glyph could turn lowercase `h` into `P` and `6` into `e`.
+- Lowers the default `char_gap_ratio` from `0.30` to `0.06` in Python
+  (`segment.py`/`engine.py`) and Swift (`InkSegmenter.swift`/`Options.swift`)
+  so closely spaced letters segment into separate character clusters while
+  multi-stroke letters (dots, crossbars, humps) still join; adds Python and
+  Swift regression tests and aligns defaults across both engines.
+- Updates version metadata to 0.26 and docs/README/ARCHITECTURE/MODEL_CARD
+  references.
 
 ## 11. Risks
 

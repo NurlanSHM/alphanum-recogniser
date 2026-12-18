@@ -4,7 +4,7 @@ FIXTURES ?=
 CHECKPOINT ?= inknet_byclass.pth
 EVAL_ARGS ?=
 
-.PHONY: test lint check train bridge export export-coreml eval app-test app-smoke app-run app-build app-bundle app-package
+.PHONY: test lint check train bridge export export-coreml eval app-test app-smoke app-run app-build app-bundle app-package app-dev app-dev-install app-xcode
 
 test:
 	$(PYTHON) -m unittest discover -s tests -v
@@ -49,3 +49,12 @@ app-bundle:
 
 app-package:
 	$(MAKE) -C apps/Ink2Text package
+
+app-dev:
+	$(MAKE) -C apps/Ink2Text dev
+
+app-dev-install:
+	$(MAKE) -C apps/Ink2Text dev-install
+
+app-xcode:
+	$(MAKE) -C apps/Ink2Text xcode

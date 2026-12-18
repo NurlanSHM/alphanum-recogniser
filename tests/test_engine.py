@@ -10,6 +10,11 @@ from ink2text.recognition.engine import (
     RecognitionOptions,
     UnavailableClassifier,
 )
+from ink2text.recognition.segment import (
+    DEFAULT_CHAR_GAP_RATIO,
+    DEFAULT_LINE_GAP_RATIO,
+    DEFAULT_SPACE_RATIO,
+)
 from ink2text.recognition.personalize import CorrectionMemory
 
 from _helpers import FakeClassifier, make_document, make_stroke
@@ -185,6 +190,12 @@ class EngineTests(unittest.TestCase):
             RecognitionOptions.from_dict({"unknown": True})
         with self.assertRaises(ValueError):
             RecognitionOptions.from_dict({"top_k": 0})
+
+    def test_default_options_match_segmentation_defaults(self):
+        options = RecognitionOptions()
+        self.assertEqual(options.space_ratio, DEFAULT_SPACE_RATIO)
+        self.assertEqual(options.char_gap_ratio, DEFAULT_CHAR_GAP_RATIO)
+        self.assertEqual(options.line_gap_ratio, DEFAULT_LINE_GAP_RATIO)
 
     def test_crop_prediction_cache_reuses_unchanged_characters(self):
         classifier = FakeClassifier([[("H", 0.99)]], [[("i", 0.98)]])

@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.25)
+# Model Card: InkNet (Beta 0.26)
 
 ## Model details
 
@@ -16,7 +16,7 @@
   layer, and the 95-class linear output. 688,447 parameters total.
 - **Checkpoint compatibility:** Beta 0.20 shrank the classifier input from
   128 x 8 x 8 = 8192 (Beta 0.19's 2,261,311-parameter model) to
-  128 x 4 x 4 = 2048; Beta 0.21 through 0.25 keep that 4x4 pooled head. Checkpoints from
+  128 x 4 x 4 = 2048; Beta 0.21 through 0.26 keep that 4x4 pooled head. Checkpoints from
   Beta 0.19 and earlier have incompatible classifier shapes and must be
   retrained. Checkpoints store only tensors and primitive metadata and are
   loaded with `weights_only=True` by default; legacy pickle files require an
@@ -31,7 +31,7 @@
   inference, with the Python bridge as fallback; the packaging script compiles
   a local export into `Ink2Text.app` as
   `Contents/Resources/inknet_byclass.mlmodelc` without committing weights.
-  Beta 0.25's release workflow downloads a SHA-256-pinned model archive at
+  Beta 0.26's release workflow downloads a SHA-256-pinned model archive at
   build time (see [`RELEASE.md`](RELEASE.md)) and bundles only the compiled
   model in the signed, notarized release zip; the app never fetches a model.
 - **Source:** [`ink2text/inknet/model.py`](../ink2text/inknet/model.py),
@@ -140,7 +140,7 @@ class characters, and the most frequent non-diagonal confusion pairs
 (`expected`, `predicted`, `count`).
 
 No checkpoint is distributed in the repository. A fresh local 4-epoch mixed
-run on the **current Beta 0.25 4x4 architecture** (`--epochs 4 --batch-size
+run on the **current Beta 0.26 4x4 architecture** (`--epochs 4 --batch-size
 256 --workers 2 --device mps`, 12,000 default synthetic glyphs, seed 0; 709,932
 training samples made of 697,932 EMNIST and 12,000 synthetic, 116,323 EMNIST
 test samples, 2,400 synthetic holdout samples) produced:
@@ -221,7 +221,7 @@ This model is not intended for:
   run the training command to create one locally, or train your own and compare
   with the fresh mixed reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
-  0.21, 0.22, 0.23, 0.24, 0.25, and later versions.
+  0.21, 0.22, 0.23, 0.24, 0.25, 0.26, and later versions.
 
 ## Data licensing and privacy
 
@@ -260,7 +260,7 @@ This model is not intended for:
 
 ## Maintenance
 
-This card describes the InkNet baseline shipped with Beta 0.25 (architecture
+This card describes the InkNet baseline shipped with Beta 0.26 (architecture
 unchanged since Beta 0.22) and training pipeline. Update the evaluation section
 with concrete mixed-class metrics whenever a checkpoint distribution process
 exists, and record font and dataset licence/provenance details in

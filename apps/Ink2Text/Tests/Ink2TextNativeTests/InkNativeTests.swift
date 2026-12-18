@@ -17,8 +17,71 @@ private func makeStroke(
     )
 }
 
+private func makeStroke(
+    _ id: String,
+    points: [(Double, Double)],
+    width: Double = 6
+) -> InkStroke {
+    InkStroke(
+        id: id,
+        width: width,
+        points: points.map { InkPoint(x: $0.0, y: $0.1) }
+    )
+}
+
+private func makeHiStrokes() -> [InkStroke] {
+    [
+        makeStroke("h-stem", 23, 10, 23, 92),
+        makeStroke(
+            "h-hump",
+            points: [(23, 56), (31, 44), (41, 40), (52, 45), (57, 58), (57, 92)]
+        ),
+        makeStroke("i-stem", 77, 48, 77, 92),
+        makeStroke("i-dot", 77, 28, 77, 30),
+    ]
+}
+
+private func makeHelloStrokes() -> [InkStroke] {
+    [
+        makeStroke("h-stem", 23, 10, 23, 92),
+        makeStroke(
+            "h-hump",
+            points: [(23, 56), (31, 44), (41, 40), (52, 45), (57, 58), (57, 92)]
+        ),
+        makeStroke(
+            "e",
+            points: [
+                (76, 66), (94, 66), (94, 50), (86, 41),
+                (77, 46), (76, 63), (84, 80), (94, 76),
+            ]
+        ),
+        makeStroke("l1", 114, 10, 114, 92),
+        makeStroke("l2", 134, 10, 134, 92),
+        makeStroke(
+            "o",
+            points: [
+                (154, 62), (161, 47), (170, 44), (178, 54),
+                (176, 74), (164, 85), (151, 76), (154, 62),
+            ]
+        ),
+    ]
+}
+
 private func makeDocument(
     _ strokes: InkStroke...,
+    documentID: String = ""
+) -> InkCanvasDocument {
+    InkCanvasDocument(
+        documentID: documentID,
+        width: 400,
+        height: 300,
+        brushSize: 6,
+        strokes: strokes
+    )
+}
+
+private func makeDocument(
+    contentsOf strokes: [InkStroke],
     documentID: String = ""
 ) -> InkCanvasDocument {
     InkCanvasDocument(
@@ -202,8 +265,78 @@ final class InkSegmenterTests: XCTestCase {
         XCTAssertEqual(lines[1].characters.count, 1)
     }
 
+    func testCloseLettersSegmentSeparatelyByDefault() {
+        let document = makeDocument(
+            contentsOf: makeHelloStrokes()
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(
+            lines[0].characters.map(\.id),
+            [
+                "c:h-hump,h-stem",
+                "c:e",
+                "c:l1",
+                "c:l2",
+                "c:o",
+            ]
+        )
+        XCTAssertTrue(lines[0].characters.allSatisfy { !$0.spaceBefore })
+    }
+
+    func testMultiStrokeLettersJoinWhileNeighboursSplit() {
+        let document = makeDocument(contentsOf: makeHiStrokes())
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        let characters = lines[0].characters
+        XCTAssertEqual(
+            characters.map(\.id),
+            ["c:h-hump,h-stem", "c:i-dot,i-stem"]
+        )
+        XCTAssertEqual(characters[1].gapBefore, 14.0, accuracy: 0.001)
+    }
+
+    func testSegmentationDefaultsStayAligned() {
+        XCTAssertEqual(
+            InkSegmenter.defaultSpaceRatio,
+            InkRecognitionOptions.defaultSpaceRatio
+        )
+        XCTAssertEqual(
+            InkSegmenter.defaultCharGapRatio,
+            InkRecognitionOptions.defaultCharGapRatio
+        )
+        XCTAssertEqual(
+            InkSegmenter.defaultLineGapRatio,
+            InkRecognitionOptions.defaultLineGapRatio
+        )
+        XCTAssertEqual(InkSegmenter.defaultCharGapRatio, 0.06)
+    }
+
     func testEmptyDocument() {
         XCTAssertTrue(InkSegmenter.segment(makeDocument()).isEmpty)
+    }
+}
+
+final class InkGlyphRendererTests: XCTestCase {
+    func testRendererPreservesTopDownOrientation() {
+        let cluster = InkSegmenter.segment(
+            makeDocument(makeStroke("diag", 20, 10, 60, 90))
+        )[0].characters[0]
+        let glyph = InkGlyphRenderer.render(cluster)
+        var topLeft = 0
+        var topRight = 0
+        for y in 0..<(InkGlyph.size / 2) {
+            for x in 0..<InkGlyph.size {
+                let value = Int(glyph.pixels[y * InkGlyph.size + x])
+                if x < InkGlyph.size / 2 {
+                    topLeft += value
+                } else {
+                    topRight += value
+                }
+            }
+        }
+        XCTAssertGreaterThan(topLeft, 0)
+        XCTAssertGreaterThan(topLeft, topRight)
     }
 }
 

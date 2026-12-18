@@ -5,13 +5,13 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.25.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.26.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.25 builds on
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.26 builds on
 the UI-independent Python recognition core, local JSON bridge, full-ASCII
 InkNet training pipeline, native macOS SwiftUI/AppKit shell with a native
 Core ML recognition engine (automatic or selectable, with Python bridge
@@ -19,10 +19,12 @@ fallback), incremental crop-prediction caching, stale-result protection,
 optional Core ML export, and an accessibility pass; it keeps the local `.app`
 packaging with a bundled Core ML model, app icon, and signing/notarization
 hooks, adds an offline evaluation harness for local real-handwriting fixtures
-with per-class metrics, Python/native parity, and regression baselines, and
-adds a tag/manual signed-release workflow with App Store Connect API-key
-notarization and checksum-pinned model artifact download. The iPad app is the
-eventual product target; Windows follows later.
+with per-class metrics, Python/native parity, and regression baselines, adds a
+tag/manual signed-release workflow with App Store Connect API-key
+notarization and checksum-pinned model artifact download, adds local debug
+app targets (`make app-dev`, `make app-dev-install`, `make app-xcode`), and
+fixes native glyph orientation and close-letter segmentation. The iPad app is
+the eventual product target; Windows follows later.
 
 ## Features
 
@@ -54,6 +56,10 @@ eventual product target; Windows follows later.
   `--self-check` verifies model discovery, contract validation, bundled words,
   and inference without Python or the repository checkout. Bundles are ad-hoc
   signed locally, with Developer ID signing and notarization hooks available.
+- **Local debug app.** `make app-dev` builds `dist/dev/Ink2Text.app` and opens
+  it, `make app-dev-install` installs `~/Applications/Ink2Text Dev.app` with
+  bundle ID `com.ink2text.Ink2Text.Dev` and the local Core ML model, and
+  `make app-xcode` opens `Package.swift` for breakpoints and the view debugger.
 - **Signed release workflow.** `.github/workflows/release.yml` runs on pushed
   `v*` tags or by manual dispatch: validates tag/version parity, downloads a
   SHA-256-pinned Core ML model archive (optional bearer token) with
@@ -203,9 +209,17 @@ report fields, parity rules, and exit codes.
 ```bash
 cd apps/Ink2Text
 make run            # development run
+make dev            # debug build in dist/dev + open it
+make dev-install    # install and open ~/Applications/Ink2Text Dev.app
+make xcode          # open Package.swift in Xcode
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.25.0.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.26.0.zip
 ```
+
+For a double-clickable debug app without opening a terminal, run
+`make app-dev-install` from the repository root, or use the **Ink2Text Dev**
+app in `~/Applications` after it is installed. The debug app uses a separate
+bundle identifier from release builds and bundles the local model.
 
 Packaging requires a locally exported Core ML model. By default it uses
 `inknet_byclass.mlpackage` from the repository root (or `--model` /
@@ -346,14 +360,14 @@ pull request.
 │   ├── Sources/Ink2TextNativeEval/ # Headless native fixture evaluation helper
 │   ├── Sources/Ink2TextStudio/ # Observable drawing and recognition state
 │   ├── Sources/Ink2Text/       # App, Canvas, and Views subfolders
-│   ├── Packaging/              # Info.plist, package-app.sh, fetch-model.sh, icon
+│   ├── Packaging/              # Info.plist, package-app.sh, install-dev-app.sh, fetch-model.sh, icon
 │   └── Tests/                  # Contract, native engine, and state tests
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
 │   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
 │   ├── RELEASE.md              # Release secrets, model pipeline, licensing
-│   └── SPEC.md                 # Beta 0.25 product and wire specification
+│   └── SPEC.md                 # Beta 0.26 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI

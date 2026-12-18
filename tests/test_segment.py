@@ -4,9 +4,48 @@ from __future__ import annotations
 
 import unittest
 
-from ink2text.recognition.segment import segment
+from ink2text.recognition.segment import (
+    DEFAULT_CHAR_GAP_RATIO,
+    DEFAULT_LINE_GAP_RATIO,
+    DEFAULT_SPACE_RATIO,
+    segment,
+)
 
-from _helpers import make_document, make_stroke
+from _helpers import make_document, make_polyline, make_stroke
+
+
+def _hi_strokes():
+    """A two-stroke ``h`` beside a dotted ``i`` at normal handwriting spacing."""
+    return [
+        make_stroke("h-stem", 23, 10, 23, 92),
+        make_polyline(
+            "h-hump",
+            [(23, 56), (31, 44), (41, 40), (52, 45), (57, 58), (57, 92)],
+        ),
+        make_stroke("i-stem", 77, 48, 77, 92),
+        make_stroke("i-dot", 77, 28, 77, 30),
+    ]
+
+
+def _hello_strokes():
+    """Lowercase ``hello`` with 11-14 px gaps between letters."""
+    return [
+        make_stroke("h-stem", 23, 10, 23, 92),
+        make_polyline(
+            "h-hump",
+            [(23, 56), (31, 44), (41, 40), (52, 45), (57, 58), (57, 92)],
+        ),
+        make_polyline(
+            "e",
+            [(76, 66), (94, 66), (94, 50), (86, 41), (77, 46), (76, 63), (84, 80), (94, 76)],
+        ),
+        make_stroke("l1", 114, 10, 114, 92),
+        make_stroke("l2", 134, 10, 134, 92),
+        make_polyline(
+            "o",
+            [(154, 62), (161, 47), (170, 44), (178, 54), (176, 74), (164, 85), (151, 76), (154, 62)],
+        ),
+    ]
 
 
 class SegmentationTests(unittest.TestCase):
@@ -101,6 +140,47 @@ class SegmentationTests(unittest.TestCase):
 
         self.assertEqual(len(lines), 1)
         self.assertEqual(len(lines[0].characters), 1)
+
+    def test_close_letters_segment_separately_by_default(self):
+        lines = segment(make_document(*_hello_strokes()))
+
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(
+            [character.id for character in lines[0].characters],
+            [
+                "c:h-hump,h-stem",
+                "c:e",
+                "c:l1",
+                "c:l2",
+                "c:o",
+            ],
+        )
+        self.assertTrue(all(not character.space_before for character in lines[0].characters))
+
+    def test_multi_stroke_letters_join_while_neighbours_split(self):
+        lines = segment(make_document(*_hi_strokes()))
+
+        self.assertEqual(len(lines), 1)
+        characters = lines[0].characters
+        self.assertEqual(
+            [character.id for character in characters],
+            ["c:h-hump,h-stem", "c:i-dot,i-stem"],
+        )
+        self.assertAlmostEqual(characters[1].gap_before, 14.0)
+
+    def test_default_segmentation_ratios_are_centralised(self):
+        lines = segment(
+            make_document(
+                make_stroke("a", 10, 10, 10, 90),
+                make_stroke("b", 100, 10, 100, 90),
+                make_stroke("c", 10, 200, 10, 280),
+            )
+        )
+
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(DEFAULT_SPACE_RATIO, 0.60)
+        self.assertEqual(DEFAULT_CHAR_GAP_RATIO, 0.06)
+        self.assertEqual(DEFAULT_LINE_GAP_RATIO, 0.45)
 
     def test_closely_spaced_lines_do_not_chain(self):
         document = make_document(
