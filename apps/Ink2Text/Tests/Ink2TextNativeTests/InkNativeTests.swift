@@ -1,0 +1,1096 @@
+import XCTest
+import Ink2TextCore
+@testable import Ink2TextNative
+
+private func makeStroke(
+    _ id: String,
+    _ x1: Double,
+    _ y1: Double,
+    _ x2: Double,
+    _ y2: Double,
+    width: Double = 6
+) -> InkStroke {
+    InkStroke(
+        id: id,
+        width: width,
+        points: [InkPoint(x: x1, y: y1), InkPoint(x: x2, y: y2)]
+    )
+}
+
+private func makeDocument(
+    _ strokes: InkStroke...,
+    documentID: String = ""
+) -> InkCanvasDocument {
+    InkCanvasDocument(
+        documentID: documentID,
+        width: 400,
+        height: 300,
+        brushSize: 6,
+        strokes: strokes
+    )
+}
+
+private final class FakeClassifier: InkGlyphClassifier, @unchecked Sendable {
+    let available: Bool
+    private let lock = NSLock()
+    private var rounds: [[InkCandidate]]
+    private var index = 0
+    private var counts: [Int] = []
+
+    init(
+        available: Bool = true,
+        cachePredictions: Bool = false,
+        rounds: [[InkCandidate]] = []
+    ) {
+        self.available = available
+        self.cachePredictions = cachePredictions
+        self.rounds = rounds
+    }
+
+    let cachePredictions: Bool
+
+    var cachesPredictions: Bool { cachePredictions }
+
+    var calls: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts.count
+    }
+
+    var imageCounts: [Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts
+    }
+
+    func setRounds(_ newRounds: [[InkCandidate]]) {
+        lock.lock()
+        rounds = newRounds
+        lock.unlock()
+    }
+
+    func predict(_ glyph: InkGlyph, topK: Int) throws -> [InkCandidate] {
+        lock.lock()
+        defer { lock.unlock() }
+        counts.append(1)
+        guard !rounds.isEmpty else { return [] }
+        let round = rounds[min(index, rounds.count - 1)]
+        index += 1
+        return Array(round.prefix(max(1, topK)))
+    }
+}
+
+private func candidates(_ pairs: [(String, Double)]) -> [InkCandidate] {
+    pairs.map { InkCandidate(char: $0.0, confidence: $0.1) }
+}
+
+final class InkSegmenterTests: XCTestCase {
+    func testTwoCharactersWithoutSpace() {
+        let document = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            makeStroke("b", 50, 10, 50, 90)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0].characters.count, 2)
+        XCTAssertFalse(lines[0].characters[1].spaceBefore)
+    }
+
+    func testWideGapBecomesSpace() {
+        let document = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            makeStroke("b", 100, 10, 100, 90)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines[0].characters.count, 2)
+        XCTAssertTrue(lines[0].characters[1].spaceBefore)
+    }
+
+    func testDotAboveStemStaysOneCharacter() {
+        let document = makeDocument(
+            makeStroke("stem", 10, 40, 10, 90),
+            makeStroke("dot", 10, 22, 10, 22)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0].characters.count, 1)
+    }
+
+    func testCrossbarJoinsTwoStems() {
+        let document = makeDocument(
+            makeStroke("left", 10, 10, 10, 90),
+            makeStroke("right", 50, 10, 50, 90),
+            makeStroke("bar", 10, 50, 50, 50)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0].characters.count, 1)
+    }
+
+    func testTwoLinesSortedTopToBottom() {
+        let document = makeDocument(
+            makeStroke("top", 10, 10, 10, 90),
+            makeStroke("bottom", 10, 200, 10, 280)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertLessThan(lines[0].bbox.minY, lines[1].bbox.minY)
+    }
+
+    func testTinySlantedOverlapDoesNotMerge() {
+        let document = makeDocument(
+            makeStroke("first", 10, 90, 40, 10),
+            makeStroke("second", 42, 90, 72, 10)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0].characters.count, 2)
+    }
+
+    func testTouchingDiagonalsFormOneCharacter() {
+        let document = makeDocument(
+            makeStroke("v-left", 10, 10, 30, 80),
+            makeStroke("v-right", 30, 80, 50, 10)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0].characters.count, 1)
+    }
+
+    func testCrossingStrokesFormOneCharacter() {
+        let document = makeDocument(
+            makeStroke("slash", 10, 90, 40, 10),
+            makeStroke("backslash", 40, 90, 10, 10)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0].characters.count, 1)
+    }
+
+    func testOffsetDotStillJoinsStem() {
+        let document = makeDocument(
+            makeStroke("stem", 10, 40, 10, 90),
+            makeStroke("dot", 14, 22, 14, 22)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0].characters.count, 1)
+    }
+
+    func testCloselySpacedLinesDoNotChain() {
+        let document = makeDocument(
+            makeStroke("line1", 10, 10, 10, 90),
+            makeStroke("line2", 10, 100, 10, 180),
+            makeStroke("line3", 10, 190, 10, 270)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertLessThan(lines[0].bbox.maxY, lines[1].bbox.minY)
+        XCTAssertLessThan(lines[1].bbox.maxY, lines[2].bbox.minY)
+    }
+
+    func testAscenderDescenderNearMissDoesNotMergeLines() {
+        let document = makeDocument(
+            makeStroke("l1-main", 10, 10, 10, 90),
+            makeStroke("l1-descender", 10, 60, 10, 110),
+            makeStroke("l2-ascender", 10, 114, 10, 180),
+            makeStroke("l2-main", 10, 120, 10, 200)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertEqual(lines[0].characters.count, 1)
+        XCTAssertEqual(lines[1].characters.count, 1)
+    }
+
+    func testEmptyDocument() {
+        XCTAssertTrue(InkSegmenter.segment(makeDocument()).isEmpty)
+    }
+}
+
+final class InkDecoderTests: XCTestCase {
+    func testNormalizeFiltersAndDeduplicates() {
+        let normalized = InkCandidateDecoder.normalize(
+            candidates([
+                ("O", 0.6), ("0", 0.4), (" ", 0.99),
+                ("O", 0.7), ("!", 0.2),
+            ]),
+            topK: 3
+        )
+        XCTAssertEqual(
+            normalized,
+            candidates([("O", 0.7), ("0", 0.4), ("!", 0.2)])
+        )
+    }
+
+    func testDigitContextPrefersZero() {
+        let result = InkCandidateDecoder.decode(
+            [
+                candidates([("O", 0.6), ("0", 0.4)]),
+                candidates([("1", 0.99)]),
+            ],
+            context: InkContextModel()
+        )
+        XCTAssertEqual(result, ["0", "1"])
+    }
+
+    func testWordContextPrefersDictionary() {
+        let result = InkCandidateDecoder.decode(
+            [
+                candidates([("e", 0.55), ("c", 0.50)]),
+                candidates([("a", 0.9)]),
+                candidates([("t", 0.9)]),
+            ],
+            context: InkContextModel(words: ["cat"])
+        )
+        XCTAssertEqual(result, ["c", "a", "t"])
+    }
+
+    func testTrigramsIgnoreCaseAndTokenBoundaries() {
+        let context = InkContextModel(trigrams: ["the": 0.5])
+        XCTAssertEqual(context.scoreSequence(["T", "H", "E"]), 0.5)
+        XCTAssertEqual(
+            context.scoreSequence(
+                ["t", "h", "e"],
+                spacesBefore: [false, false, true]
+            ),
+            0.0
+        )
+    }
+
+    func testClassPriorRespectsTokenBoundaries() {
+        let context = InkContextModel(classPenalty: 0.5)
+        XCTAssertEqual(context.scoreSequence(["A", "1"]), -0.5)
+        XCTAssertEqual(
+            context.scoreSequence(
+                ["A", "1"],
+                spacesBefore: [false, true]
+            ),
+            0.0
+        )
+    }
+
+    func testCasePriorPrefersConsistentCase() {
+        let context = InkContextModel(casePenalty: 0.5)
+        XCTAssertEqual(context.scoreSequence(["H", "e", "l", "l", "o"]), 0.0)
+        XCTAssertEqual(context.scoreSequence(["h", "e", "l", "l", "o"]), 0.0)
+        XCTAssertEqual(context.scoreSequence(["H", "E", "l", "l", "o"]), -0.5)
+        XCTAssertEqual(context.scoreSequence(["h", "e", "L", "L", "o"]), -1.0)
+        XCTAssertEqual(
+            context.scoreSequence(
+                ["a", "B"],
+                spacesBefore: [false, true]
+            ),
+            0.0
+        )
+    }
+
+    func testCasePriorSeparatesConfusableLAndI() {
+        let result = InkCandidateDecoder.decode(
+            [
+                candidates([("h", 0.99)]),
+                candidates([("e", 0.99)]),
+                candidates([("I", 0.55), ("l", 0.50)]),
+                candidates([("l", 0.99)]),
+                candidates([("o", 0.99)]),
+            ],
+            context: InkContextModel(casePenalty: 0.5)
+        )
+        XCTAssertEqual(result, ["h", "e", "l", "l", "o"])
+    }
+
+    func testLockedCandidateIsForced() {
+        let result = InkCandidateDecoder.decode(
+            [candidates([("O", 0.99)])],
+            locked: [0: "0"]
+        )
+        XCTAssertEqual(result, ["0"])
+    }
+
+    func testLockStoreLocksThenReportsStale() {
+        var store = InkLockStore(threshold: 0.95, stableFrames: 2)
+        var observation = store.observe("c1", "H", confidence: 0.99)
+        XCTAssertEqual(observation.char, "H")
+        XCTAssertFalse(observation.locked)
+        XCTAssertFalse(observation.stale)
+
+        observation = store.observe("c1", "H", confidence: 0.99)
+        XCTAssertTrue(observation.locked)
+        XCTAssertEqual(store.lockedChar("c1"), "H")
+
+        observation = store.observe(
+            "c1",
+            "H",
+            confidence: 0.0,
+            evidenceChar: "A",
+            evidenceConfidence: 0.99
+        )
+        XCTAssertEqual(observation.char, "H")
+        XCTAssertTrue(observation.locked)
+        XCTAssertTrue(observation.stale)
+
+        store.release("c1")
+        XCTAssertFalse(store.isLocked("c1"))
+    }
+
+    func testLockStoreRequiresStabilityAndThreshold() {
+        var store = InkLockStore(threshold: 0.95, stableFrames: 2)
+        _ = store.observe("c1", "H", confidence: 0.99)
+        _ = store.observe("c1", "A", confidence: 0.99)
+        XCTAssertTrue(store.observe("c1", "A", confidence: 0.99).locked)
+
+        var single = InkLockStore(threshold: 0.95, stableFrames: 1)
+        XCTAssertFalse(single.observe("c1", "H", confidence: 0.94).locked)
+    }
+
+    func testManualLockIsAuthoritativeAndNeverStale() throws {
+        var store = InkLockStore(threshold: 0.95, stableFrames: 2)
+        try store.forceLock("c1", "0")
+        XCTAssertEqual(store.lockedChar("c1"), "0")
+        XCTAssertTrue(store.isLocked("c1"))
+
+        let observation = store.observe(
+            "c1",
+            "O",
+            confidence: 0.0,
+            evidenceChar: "O",
+            evidenceConfidence: 0.99
+        )
+        XCTAssertEqual(observation.char, "0")
+        XCTAssertTrue(observation.locked)
+        XCTAssertFalse(observation.stale)
+        XCTAssertEqual(store.snapshot()["c1"]?.manual, true)
+
+        store.release("c1")
+        XCTAssertFalse(store.isLocked("c1"))
+    }
+
+    func testManualLockRejectsUnpredictableCharsAndBlankIDs() {
+        var store = InkLockStore()
+        for (id, char) in [("", "A"), ("c1", " "), ("c1", "\n"), ("c1", "AB"), ("c1", "")] {
+            XCTAssertThrowsError(try store.forceLock(id, char))
+        }
+    }
+}
+
+final class InkCorrectionMemoryTests: XCTestCase {
+    private func feature(active: Int = 0) -> [Double] {
+        var values = [Double](repeating: 0, count: InkCorrectionMemory.featureSize)
+        values[active % values.count] = 1.0
+        return values
+    }
+
+    func testGlyphFeatureIsCompactAndUnitRange() {
+        var pixels = [UInt8](repeating: 0, count: InkGlyph.pixelCount)
+        for y in 8...56 {
+            for x in 12...50 {
+                pixels[y * InkGlyph.size + x] = 255
+            }
+        }
+        let feature = InkGlyph(pixels: pixels).feature()
+        XCTAssertEqual(feature.count, InkCorrectionMemory.featureSize)
+        XCTAssertGreaterThan(feature.max() ?? 0, 0.5)
+        XCTAssertGreaterThanOrEqual(feature.min() ?? 0, 0.0)
+        XCTAssertLessThanOrEqual(feature.max() ?? 1, 1.0)
+    }
+
+    func testGlyphFeatureMatchesPillowBoxQuantisation() {
+        var pixels = [UInt8](repeating: 0, count: InkGlyph.pixelCount)
+        for y in 0..<InkGlyph.size {
+            for x in 0..<32 {
+                pixels[y * InkGlyph.size + x] = 255
+            }
+        }
+        let feature = InkGlyph(pixels: pixels).feature()
+        for row in 0..<12 {
+            for column in 0..<12 {
+                XCTAssertEqual(
+                    feature[row * 12 + column],
+                    column < 6 ? 1.0 : 0.0,
+                    "cell \(row),\(column)"
+                )
+            }
+        }
+    }
+
+    func testRendererProducesNonEmpty64x64Crop() {
+        let cluster = InkSegmenter.segment(
+            makeDocument(makeStroke("a", 10, 10, 10, 90))
+        )[0].characters[0]
+        let glyph = InkGlyphRenderer.render(cluster)
+        XCTAssertEqual(glyph.pixels.count, InkGlyph.pixelCount)
+        XCTAssertTrue(glyph.pixels.contains { $0 > 0 })
+    }
+
+    func testRecordStatsRemoveAndClear() throws {
+        var memory = InkCorrectionMemory()
+        try memory.record(source: "doc:c1", feature: feature(active: 0), char: "0", created: 10)
+        try memory.record(source: "doc:c2", feature: feature(active: 1), char: "0", created: 11)
+        try memory.record(source: "doc:c3", feature: feature(active: 2), char: "O", created: 12)
+
+        XCTAssertEqual(memory.count, 3)
+        XCTAssertEqual(
+            memory.stats(),
+            CorrectionSummary(
+                count: 3,
+                characters: [
+                    CorrectionCount(char: "0", count: 2),
+                    CorrectionCount(char: "O", count: 1),
+                ]
+            )
+        )
+
+        XCTAssertTrue(memory.remove(source: "doc:c1"))
+        XCTAssertFalse(memory.remove(source: "doc:missing"))
+        XCTAssertEqual(memory.stats().count, 2)
+
+        memory.clear()
+        XCTAssertEqual(memory.count, 0)
+        XCTAssertEqual(memory.stats(), CorrectionSummary())
+    }
+
+    func testRecordValidatesValues() {
+        var memory = InkCorrectionMemory()
+        XCTAssertThrowsError(try memory.record(source: "", feature: feature(active: 0), char: "0"))
+        XCTAssertThrowsError(try memory.record(source: "doc:c", feature: feature(active: 0), char: " "))
+        XCTAssertThrowsError(try memory.record(source: "doc:c", feature: feature(active: 0), char: "AB"))
+        XCTAssertThrowsError(
+            try memory.record(
+                source: "doc:c",
+                feature: [Double](repeating: 0, count: InkCorrectionMemory.featureSize),
+                char: "0"
+            )
+        )
+        XCTAssertThrowsError(
+            try memory.record(
+                source: "doc:c",
+                feature: [Double](repeating: 0.5, count: InkCorrectionMemory.featureSize - 1),
+                char: "0"
+            )
+        )
+        var invalid = [Double](repeating: 0, count: InkCorrectionMemory.featureSize)
+        invalid[0] = 2.0
+        XCTAssertThrowsError(try memory.record(source: "doc:c", feature: invalid, char: "0"))
+        XCTAssertThrowsError(
+            try memory.record(source: "doc:c", feature: feature(active: 0), char: "0", created: .nan)
+        )
+        XCTAssertEqual(memory.count, 0)
+    }
+
+    func testReplacesSameSourceAndPrunesOldest() throws {
+        var memory = InkCorrectionMemory(maxPrototypes: 2)
+        try memory.record(source: "doc:c1", feature: feature(active: 0), char: "O")
+        try memory.record(source: "doc:c2", feature: feature(active: 1), char: "O")
+        try memory.record(source: "doc:c1", feature: feature(active: 2), char: "0")
+
+        XCTAssertEqual(memory.count, 2)
+        XCTAssertEqual(
+            memory.rerank(candidates([("O", 0.9)]), feature: feature(active: 2), topK: 3).first?.char,
+            "0"
+        )
+        XCTAssertEqual(
+            memory.rerank(candidates([("O", 0.9)]), feature: feature(active: 0), topK: 3).first?.char,
+            "O"
+        )
+
+        try memory.record(source: "doc:c3", feature: feature(active: 3), char: "8")
+        XCTAssertEqual(
+            memory.rerank(candidates([("O", 0.9)]), feature: feature(active: 1), topK: 3).first?.char,
+            "O"
+        )
+        XCTAssertEqual(
+            memory.rerank(candidates([("O", 0.9)]), feature: feature(active: 0), topK: 3).first?.char,
+            "O"
+        )
+    }
+
+    func testPersistsAndReloadsAtomically() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ink2text-native-memory-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("nested/corrections.json")
+
+        var memory = InkCorrectionMemory(path: path)
+        try memory.record(source: "doc-1:c:a", feature: feature(active: 5), char: "0", created: 123)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path.path))
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any]
+        )
+        XCTAssertEqual(object["version"] as? Int, 1)
+        let prototypes = try XCTUnwrap(object["prototypes"] as? [[String: Any]])
+        XCTAssertEqual(prototypes.first?["source"] as? String, "doc-1:c:a")
+        let savedFeature = try XCTUnwrap(prototypes.first?["feature"] as? [Int])
+        XCTAssertEqual(savedFeature[5], 255)
+
+        var reloaded = InkCorrectionMemory(path: path)
+        XCTAssertEqual(reloaded.count, 1)
+        let ranked = reloaded.rerank(
+            candidates([("O", 0.55)]),
+            feature: feature(active: 5),
+            topK: 3
+        )
+        XCTAssertEqual(ranked.first?.char, "0")
+        XCTAssertGreaterThan(ranked.first?.confidence ?? 0, 0.9)
+
+        reloaded.remove(source: "doc-1:c:a")
+        XCTAssertEqual(InkCorrectionMemory(path: path).stats().count, 0)
+    }
+
+    func testCorruptFileIsIgnoredWithoutCrashing() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ink2text-native-memory-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("corrections.json")
+
+        try Data("{not json".utf8).write(to: path)
+        let memory = InkCorrectionMemory(path: path)
+        XCTAssertEqual(memory.count, 0)
+        XCTAssertNotNil(memory.loadError)
+
+        try Data(#"{"version":99,"prototypes":[]}"#.utf8).write(to: path)
+        XCTAssertEqual(InkCorrectionMemory(path: path).count, 0)
+    }
+
+    func testRerankBoostsMatchingPrototypeAndHonoursTopK() throws {
+        var memory = InkCorrectionMemory()
+        try memory.record(source: "doc:c", feature: feature(active: 7), char: "0")
+        let input = candidates([("O", 0.55), ("Q", 0.20), ("o", 0.10)])
+
+        let ranked = memory.rerank(input, feature: feature(active: 7), topK: 3)
+        XCTAssertEqual(ranked.first?.char, "0")
+        XCTAssertGreaterThan(ranked.first?.confidence ?? 0, 0.9)
+        XCTAssertEqual(ranked.map(\.char), ["0", "O", "Q"])
+        XCTAssertEqual(memory.rerank(input, feature: feature(active: 7), topK: 2).count, 2)
+
+        XCTAssertEqual(
+            memory.rerank(candidates([("0", 0.995), ("O", 0.004)]), feature: feature(active: 7), topK: 3).first,
+            InkCandidate(char: "0", confidence: 0.995)
+        )
+    }
+
+    func testRerankConfidenceIsCappedBelowAutoLockThreshold() throws {
+        var memory = InkCorrectionMemory()
+        try memory.record(source: "doc:c", feature: feature(active: 7), char: "0")
+        let ranked = memory.rerank(candidates([("O", 0.55)]), feature: feature(active: 7), topK: 3)
+        XCTAssertEqual(ranked.first?.char, "0")
+        XCTAssertGreaterThan(ranked.first?.confidence ?? 0, 0.9)
+        XCTAssertLessThan(ranked.first?.confidence ?? 1, 0.95)
+    }
+
+    func testRerankPrefersRepeatedMatchingPrototypes() throws {
+        var memory = InkCorrectionMemory()
+        try memory.record(source: "doc:other", feature: feature(active: 7), char: "O")
+        try memory.record(source: "doc:c1", feature: feature(active: 7), char: "0")
+        try memory.record(source: "doc:c2", feature: feature(active: 7), char: "0")
+        let ranked = memory.rerank(
+            candidates([("O", 0.55), ("0", 0.40)]),
+            feature: feature(active: 7),
+            topK: 3
+        )
+        XCTAssertEqual(ranked.first?.char, "0")
+        XCTAssertLessThan(ranked.first?.confidence ?? 1, 0.95)
+    }
+
+    func testRerankIgnoresUnmatchedFeaturesAndEmptyMemory() throws {
+        let empty = InkCorrectionMemory()
+        let input = candidates([("O", 0.55), ("Q", 0.20)])
+        XCTAssertEqual(empty.rerank(input, feature: feature(active: 0), topK: 5), input)
+
+        var memory = InkCorrectionMemory()
+        try memory.record(source: "doc:c", feature: feature(active: 0), char: "0")
+        XCTAssertEqual(memory.rerank(input, feature: feature(active: 10), topK: 5), input)
+        XCTAssertEqual(memory.rerank(input, feature: nil, topK: 5), input)
+    }
+}
+
+final class InkNativeEngineTests: XCTestCase {
+    private func recognition(_ pairs: [(String, Double)]) -> [InkCandidate] {
+        candidates(pairs)
+    }
+
+    func testSingleCharacterIsLocked() async throws {
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [recognition([("H", 0.99)])]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+        let document = makeDocument(makeStroke("a", 10, 10, 10, 90))
+
+        let result = try await engine.recognize(
+            document,
+            options: InkRecognitionOptions(stableFrames: 1)
+        )
+        XCTAssertEqual(result.text, "H")
+        XCTAssertTrue(result.lines[0].characters[0].locked)
+        XCTAssertEqual(result.protocolVersion, 1)
+        XCTAssertEqual(result.version, Ink2TextVersion.semantic)
+        XCTAssertFalse(result.lines[0].characters[0].candidates.isEmpty)
+    }
+
+    func testSpaceAndLineBreaks() async throws {
+        let document = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            makeStroke("b", 100, 10, 100, 90),
+            makeStroke("c", 10, 200, 10, 280)
+        )
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [
+                recognition([("H", 0.99)]),
+                recognition([("i", 0.98)]),
+                recognition([("!", 0.97)]),
+            ]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+        let result = try await engine.recognize(
+            document,
+            options: InkRecognitionOptions(stableFrames: 1)
+        )
+        XCTAssertEqual(result.text, "H i\n!")
+    }
+
+    func testLockedCharacterSurvivesNewEvidenceAndGoesStale() async throws {
+        let document = makeDocument(makeStroke("a", 10, 10, 10, 90))
+        let classifier = FakeClassifier(rounds: [
+            recognition([("H", 0.99)]),
+            recognition([("A", 0.99)]),
+            recognition([("A", 0.99)]),
+        ])
+        let engine = try InkNativeEngine(
+            classifier: classifier,
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory(),
+            lockThreshold: 0.95,
+            stableFrames: 1
+        )
+
+        let first = try await engine.recognize(document)
+        let second = try await engine.recognize(document)
+        XCTAssertEqual(first.text, "H")
+        XCTAssertEqual(second.text, "H")
+        XCTAssertTrue(second.lines[0].characters[0].stale)
+    }
+
+    func testDocumentIDsIsolateLocks() async throws {
+        let firstDocument = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            documentID: "first"
+        )
+        let secondDocument = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            documentID: "second"
+        )
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [
+                recognition([("H", 0.99)]),
+                recognition([("A", 0.99)]),
+            ]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory(),
+            lockThreshold: 0.95,
+            stableFrames: 1
+        )
+
+        let first = try await engine.recognize(firstDocument)
+        let second = try await engine.recognize(secondDocument)
+        XCTAssertEqual(first.text, "H")
+        XCTAssertEqual(second.text, "A")
+    }
+
+    func testUnavailableClassifierWarns() async throws {
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(available: false),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+        let result = try await engine.recognize(makeDocument(makeStroke("a", 10, 10, 10, 90)))
+        XCTAssertTrue(result.warnings.contains("recognition model is not loaded"))
+        XCTAssertTrue(result.warnings.joined(separator: " ").contains("no model candidates"))
+        XCTAssertEqual(result.text, "?")
+    }
+
+    func testManualOverrideLocksAndReleases() async throws {
+        let document = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            documentID: "doc-1"
+        )
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [
+                recognition([("O", 0.99)]),
+                recognition([("O", 0.99)]),
+                recognition([("O", 0.99)]),
+            ]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory(),
+            lockThreshold: 0.95,
+            stableFrames: 2
+        )
+
+        try await engine.lockCharacter(documentID: "doc-1", characterID: "c:a", char: "0")
+        let first = try await engine.recognize(document)
+        let second = try await engine.recognize(document)
+        XCTAssertEqual(first.text, "0")
+        XCTAssertTrue(first.lines[0].characters[0].locked)
+        XCTAssertFalse(first.lines[0].characters[0].stale)
+        XCTAssertEqual(second.text, "0")
+        XCTAssertFalse(second.lines[0].characters[0].stale)
+
+        try await engine.unlockCharacter(documentID: "doc-1", characterID: "c:a")
+        let third = try await engine.recognize(document)
+        XCTAssertEqual(third.text, "O")
+        XCTAssertFalse(third.lines[0].characters[0].locked)
+    }
+
+    func testManualOverrideIsScopedByDocumentID() async throws {
+        let document = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            documentID: "doc-2"
+        )
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [recognition([("O", 0.99)])]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory(),
+            lockThreshold: 0.95,
+            stableFrames: 1
+        )
+        try await engine.lockCharacter(documentID: "doc-1", characterID: "c:a", char: "0")
+        let result = try await engine.recognize(document)
+        XCTAssertEqual(result.text, "O")
+    }
+
+    func testManualLockValidatesCharacters() async throws {
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+        do {
+            try await engine.lockCharacter(documentID: "doc", characterID: "c:a", char: " ")
+            XCTFail("expected invalid char to throw")
+        } catch {}
+        do {
+            try await engine.lockCharacter(documentID: "doc", characterID: "", char: "A")
+            XCTFail("expected blank id to throw")
+        } catch {}
+        do {
+            try await engine.unlockCharacter(documentID: "doc", characterID: "")
+            XCTFail("expected blank id to throw")
+        } catch {}
+    }
+
+    func testManualLockLearnsCorrectionForLaterDocuments() async throws {
+        let first = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            documentID: "doc-1"
+        )
+        let later = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            documentID: "doc-2"
+        )
+        let third = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            documentID: "doc-3"
+        )
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [
+                recognition([("O", 0.99)]),
+                recognition([("O", 0.55), ("Q", 0.20)]),
+                recognition([("O", 0.55), ("Q", 0.20)]),
+            ]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory(),
+            lockThreshold: 0.95,
+            stableFrames: 2
+        )
+
+        let initial = try await engine.recognize(first)
+        XCTAssertEqual(initial.text, "O")
+        try await engine.lockCharacter(documentID: "doc-1", characterID: "c:a", char: "0")
+        let stats = try await engine.corrections()
+        XCTAssertEqual(stats.count, 1)
+
+        let remembered = try await engine.recognize(later)
+        XCTAssertEqual(remembered.text, "0")
+        XCTAssertGreaterThan(remembered.lines[0].characters[0].confidence, 0.9)
+
+        try await engine.unlockCharacter(documentID: "doc-1", characterID: "c:a")
+        let afterUnlock = try await engine.corrections()
+        XCTAssertEqual(afterUnlock.count, 0)
+        let thirdResult = try await engine.recognize(third)
+        XCTAssertEqual(thirdResult.text, "O")
+    }
+
+    func testLockWithoutPriorCropDoesNotLearn() async throws {
+        let document = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            documentID: "doc-1"
+        )
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [recognition([("O", 0.99)])]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+
+        try await engine.lockCharacter(documentID: "doc-2", characterID: "c:a", char: "0")
+        let stats = try await engine.corrections()
+        XCTAssertEqual(stats.count, 0)
+        let result = try await engine.recognize(document)
+        XCTAssertEqual(result.text, "O")
+    }
+
+    func testClearCorrectionsForgetsLearningButKeepsLocks() async throws {
+        let document = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            documentID: "doc-1"
+        )
+        let later = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            documentID: "doc-2"
+        )
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [
+                recognition([("O", 0.99)]),
+                recognition([("O", 0.55), ("Q", 0.20)]),
+                recognition([("O", 0.55), ("Q", 0.20)]),
+            ]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+        _ = try await engine.recognize(document)
+        try await engine.lockCharacter(documentID: "doc-1", characterID: "c:a", char: "0")
+        let learned = try await engine.corrections()
+        XCTAssertEqual(learned.count, 1)
+
+        try await engine.clearCorrections()
+        let cleared = try await engine.corrections()
+        XCTAssertEqual(cleared, CorrectionSummary())
+        let lockedResult = try await engine.recognize(document)
+        XCTAssertEqual(lockedResult.text, "0")
+        let laterResult = try await engine.recognize(later)
+        XCTAssertEqual(laterResult.text, "O")
+    }
+
+    func testOptionsValidationAndHealthVersion() async throws {
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [recognition([("A", 0.99)])]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+        let health = try await engine.health()
+        XCTAssertEqual(health.status, "ok")
+        XCTAssertTrue(health.modelLoaded)
+        XCTAssertEqual(health.protocolVersion, 1)
+        let version = try await engine.version()
+        XCTAssertEqual(version.protocolVersion, 1)
+        XCTAssertEqual(version.display, Ink2TextVersion.displayName)
+
+        do {
+            _ = try await engine.recognize(
+                makeDocument(makeStroke("a", 10, 10, 10, 90)),
+                options: InkRecognitionOptions(topK: 0)
+            )
+            XCTFail("expected invalid options to throw")
+        } catch {}
+    }
+
+    func testPredictionCacheReusesUnchangedCharacters() async throws {
+        let classifier = FakeClassifier(
+            cachePredictions: true,
+            rounds: [
+                recognition([("H", 0.99)]),
+                recognition([("i", 0.98)]),
+            ]
+        )
+        let engine = try InkNativeEngine(
+            classifier: classifier,
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory(),
+            predictionCacheSize: 8
+        )
+        let first = makeDocument(makeStroke("a", 10, 10, 10, 90))
+        let second = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            makeStroke("b", 100, 10, 120, 90)
+        )
+
+        let firstResult = try await engine.recognize(
+            first,
+            options: InkRecognitionOptions(stableFrames: 1)
+        )
+        XCTAssertEqual(firstResult.text, "H")
+        XCTAssertEqual(classifier.imageCounts, [1])
+
+        let repeated = try await engine.recognize(
+            first,
+            options: InkRecognitionOptions(stableFrames: 1)
+        )
+        XCTAssertEqual(repeated.text, "H")
+        XCTAssertEqual(classifier.imageCounts, [1])
+
+        let extended = try await engine.recognize(
+            second,
+            options: InkRecognitionOptions(stableFrames: 1)
+        )
+        XCTAssertEqual(extended.text, "H i")
+        XCTAssertEqual(classifier.calls, 2)
+        XCTAssertEqual(classifier.imageCounts, [1, 1])
+    }
+
+    func testPredictionCacheIsOptInAndBounded() async throws {
+        let first = makeDocument(makeStroke("a", 10, 10, 10, 90))
+        let second = makeDocument(makeStroke("b", 100, 10, 100, 50))
+        let third = makeDocument(makeStroke("c", 200, 10, 230, 90))
+        let options = InkRecognitionOptions(stableFrames: 10)
+
+        let plain = FakeClassifier(rounds: [
+            recognition([("H", 0.99)]),
+            recognition([("A", 0.99)]),
+        ])
+        let plainEngine = try InkNativeEngine(
+            classifier: plain,
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+        let plainFirst = try await plainEngine.recognize(first, options: options)
+        let plainSecond = try await plainEngine.recognize(first, options: options)
+        XCTAssertEqual(plainFirst.text, "H")
+        XCTAssertEqual(plainSecond.text, "A")
+        XCTAssertEqual(plain.calls, 2)
+
+        let classifier = FakeClassifier(
+            cachePredictions: true,
+            rounds: [
+                recognition([("H", 0.99)]),
+                recognition([("i", 0.98)]),
+                recognition([("!", 0.97)]),
+            ]
+        )
+        let bounded = try InkNativeEngine(
+            classifier: classifier,
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory(),
+            predictionCacheSize: 1
+        )
+        let boundedFirst = try await bounded.recognize(first, options: options)
+        let boundedSecond = try await bounded.recognize(second, options: options)
+        let boundedThird = try await bounded.recognize(third, options: options)
+        let boundedFourth = try await bounded.recognize(first, options: options)
+        XCTAssertEqual(boundedFirst.text, "H")
+        XCTAssertEqual(boundedSecond.text, "i")
+        XCTAssertEqual(boundedThird.text, "!")
+        XCTAssertEqual(boundedFourth.text, "!")
+        XCTAssertEqual(classifier.imageCounts, [1, 1, 1, 1])
+
+        let disabledClassifier = FakeClassifier(
+            cachePredictions: true,
+            rounds: [
+                recognition([("H", 0.99)]),
+                recognition([("A", 0.99)]),
+            ]
+        )
+        let disabled = try InkNativeEngine(
+            classifier: disabledClassifier,
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory(),
+            predictionCacheSize: 0
+        )
+        let firstDisabled = try await disabled.recognize(first, options: options)
+        let secondDisabled = try await disabled.recognize(first, options: options)
+        XCTAssertEqual(firstDisabled.text, "H")
+        XCTAssertEqual(secondDisabled.text, "A")
+        XCTAssertEqual(disabledClassifier.calls, 2)
+    }
+}
+
+final class InkCoreMLClassifierTests: XCTestCase {
+    private func modelURL() -> URL? {
+        InkCoreMLModelLocator.defaultModelURL()
+    }
+
+    func testLocatorFindsNamedModelAndExplicitOverride() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ink2text-locator-\(UUID().uuidString)")
+        let model = directory.appendingPathComponent("InkNet.mlpackage")
+        try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        XCTAssertEqual(
+            InkCoreMLModelLocator.modelURL(in: directory)?.standardizedFileURL,
+            model.standardizedFileURL
+        )
+        XCTAssertEqual(
+            InkCoreMLModelLocator.modelURL(at: model.path)?.standardizedFileURL,
+            model.standardizedFileURL
+        )
+        XCTAssertEqual(
+            InkCoreMLModelLocator.defaultModelURL(
+                environment: [InkCoreMLContract.environmentVariable: model.path]
+            )?.standardizedFileURL,
+            model.standardizedFileURL
+        )
+    }
+
+    func testBundledWordsLoadContext() {
+        let context = InkContextModel.loadBundled()
+        XCTAssertTrue(context.words.contains("the"))
+        XCTAssertGreaterThan(context.trigrams["the"] ?? 0, 0)
+    }
+
+    func testCoreMLModelProducesCandidateDistribution() throws {
+        guard let url = modelURL() else {
+            throw XCTSkip("No exported .mlpackage. Run `make export-coreml` to enable.")
+        }
+        let classifier = try InkCoreMLClassifier(modelURL: url)
+        let cluster = InkSegmenter.segment(
+            makeDocument(makeStroke("a", 10, 10, 10, 90))
+        )[0].characters[0]
+        let glyph = InkGlyphRenderer.render(cluster)
+        let candidates = try classifier.predict(glyph)
+        XCTAssertFalse(candidates.isEmpty)
+        XCTAssertTrue(
+            candidates.allSatisfy { InkASCII.isPredictable($0.char) }
+        )
+        XCTAssertEqual(
+            candidates.map(\.confidence),
+            candidates.map(\.confidence).sorted(by: >)
+        )
+        XCTAssertGreaterThan(candidates.first?.confidence ?? 0, 0)
+    }
+
+    func testNativeEngineRecognizesWithLocalCoreMLModel() async throws {
+        guard let url = modelURL() else {
+            throw XCTSkip("No exported .mlpackage. Run `make export-coreml` to enable.")
+        }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ink2text-coreml-engine-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let engine = try InkNativeEngine(
+            modelURL: url,
+            correctionsURL: directory.appendingPathComponent("corrections.json")
+        )
+        let document = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            documentID: "native-smoke"
+        )
+        let result = try await engine.recognize(document, options: .studio)
+        XCTAssertEqual(result.protocolVersion, 1)
+        XCTAssertEqual(result.lines.count, 1)
+        XCTAssertEqual(result.lines[0].characters.count, 1)
+        XCTAssertFalse(result.text.isEmpty)
+        XCTAssertFalse(
+            result.warnings.contains { $0.contains("model is not loaded") }
+        )
+        let health = try await engine.health()
+        XCTAssertTrue(health.modelLoaded)
+        XCTAssertEqual(health.protocolVersion, 1)
+    }
+
+    func testMissingModelFailsCleanly() {
+        let missing = FileManager.default.temporaryDirectory
+            .appendingPathComponent("missing-\(UUID().uuidString).mlpackage")
+        XCTAssertThrowsError(try InkCoreMLClassifier(modelURL: missing))
+    }
+}

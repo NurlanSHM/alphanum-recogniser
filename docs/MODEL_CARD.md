@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.21)
+# Model Card: InkNet (Beta 0.22)
 
 ## Model details
 
@@ -16,17 +16,19 @@
   layer, and the 95-class linear output. 688,447 parameters total.
 - **Checkpoint compatibility:** Beta 0.20 shrank the classifier input from
   128 x 8 x 8 = 8192 (Beta 0.19's 2,261,311-parameter model) to
-  128 x 4 x 4 = 2048; Beta 0.21 keeps that 4x4 pooled head. Checkpoints from
+  128 x 4 x 4 = 2048; Beta 0.21 and 0.22 keep that 4x4 pooled head. Checkpoints from
   Beta 0.19 and earlier have incompatible classifier shapes and must be
   retrained. Checkpoints store only tensors and primitive metadata and are
   loaded with `weights_only=True` by default; legacy pickle files require an
   explicit `allow_legacy=True` opt-in.
-- **Framework:** PyTorch for training and local inference. ONNX export includes
-  normalisation and softmax in the graph (opset 17, input `image_0_1`
+- **Framework:** PyTorch for training and reference inference. ONNX export
+  includes normalisation and softmax in the graph (opset 17, input `image_0_1`
   `[N, 1, 64, 64]`, output `probabilities` `[N, 95]`). Optional Core ML export
   (`requirements-coreml.txt`, `coremltools` on Python 3.12) writes an mlprogram
   `.mlpackage` with input `image_0_1` `[1, 1, 64, 64]`, output `probabilities`
-  `[1, 95]`, and the same normalisation and softmax in the graph.
+  `[1, 95]`, and the same normalisation and softmax in the graph. On macOS the
+  app's `Ink2TextNative` target loads that package through Core ML for local
+  inference, with the Python bridge as fallback.
 - **Source:** [`ink2text/inknet/model.py`](../ink2text/inknet/model.py),
   [`preprocess.py`](../ink2text/inknet/preprocess.py),
   [`synthetic.py`](../ink2text/inknet/synthetic.py), and
@@ -39,7 +41,9 @@ cluster is rendered to a centred 64x64 crop by
 is inferred from horizontal gaps and newlines from separate line bands; neither
 is a model class. `ink2text/recognition/decode.py` combines candidate
 probabilities with context priors and locks stable characters at or above 95%
-confidence.
+confidence. The macOS native engine ports this same contract to Swift and uses
+Core ML for crop classification; the Python core remains the executable
+specification and JSON bridge fallback.
 
 ## Training data
 
@@ -131,7 +135,7 @@ class characters, and the most frequent non-diagonal confusion pairs
 (`expected`, `predicted`, `count`).
 
 No checkpoint is distributed in the repository. A fresh local 4-epoch mixed
-run on the **current Beta 0.21 4x4 architecture** (`--epochs 4 --batch-size
+run on the **current Beta 0.22 4x4 architecture** (`--epochs 4 --batch-size
 256 --workers 2 --device mps`, 12,000 default synthetic glyphs, seed 0; 709,932
 training samples made of 697,932 EMNIST and 12,000 synthetic, 116,323 EMNIST
 test samples, 2,400 synthetic holdout samples) produced:
@@ -224,7 +228,7 @@ This model is not intended for:
 
 ## Maintenance
 
-This card describes the Beta 0.21 InkNet baseline and training pipeline.
+This card describes the Beta 0.22 InkNet baseline and training pipeline.
 Update the evaluation section with concrete mixed-class metrics whenever a
 checkpoint distribution process exists, and record font and dataset
 licence/provenance details before shipping trained weights.
