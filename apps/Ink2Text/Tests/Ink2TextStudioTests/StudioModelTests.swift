@@ -32,11 +32,11 @@ private actor StubEngine: InkRecognitionEngine {
     }
 
     func health() async throws -> BridgeHealth {
-        BridgeHealth(status: "ok", version: "0.21.0", protocolVersion: 1, modelLoaded: true)
+        BridgeHealth(status: "ok", version: "0.22.0", protocolVersion: 1, modelLoaded: true)
     }
 
     func version() async throws -> BridgeVersionInfo {
-        BridgeVersionInfo(display: "Ink2Text - Beta 0.21", version: "0.21.0", protocolVersion: 1)
+        BridgeVersionInfo(display: "Ink2Text - Beta 0.22", version: "0.22.0", protocolVersion: 1)
     }
 
     func lockCharacter(
@@ -151,8 +151,37 @@ private actor StubEngine: InkRecognitionEngine {
     )
 }
 
+private struct TestFailure: Error, LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+private final class TestRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [String] = []
+
+    func record(_ event: String) {
+        lock.lock()
+        events.append(event)
+        lock.unlock()
+    }
+
+    var recorded: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return events
+    }
+}
+
 @MainActor
 final class StudioModelTests: XCTestCase {
+    private func isolatedDefaults() -> (UserDefaults, String) {
+        let suite = "Ink2TextStudioTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return (defaults, suite)
+    }
+
     private func stroke(_ x: Double = 10) -> [InkPoint] {
         [InkPoint(x: x, y: 10), InkPoint(x: x + 20, y: 50)]
     }
@@ -498,16 +527,258 @@ final class StudioModelTests: XCTestCase {
         XCTAssertEqual(model.text, "4")
     }
 
-    func testRecognizesThroughTheRealBridgeWhenEnabled() async throws {
-        guard ProcessInfo.processInfo.environment["INK2TEXT_INTEGRATION"] == "1" else {
-            throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the Python bridge test.")
-        }
+    func testAutomaticPrefersNativeCoreMLWhenAvailable() async throws {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let modelURL = URL(fileURLWithPath: "/tmp/inknet_byclass.mlpackage")
+        let engine = StubEngine()
+        let recorder = TestRecorder()
 
-        let model = StudioModel()
+        let model = StudioModel(
+            defaults: defaults,
+            modelLookup: { _ in modelURL },
+            nativeEngineFactory: { _ in
+                recorder.record("native")
+                return engine
+            },
+            bridgeLauncher: { _ in
+                recorder.record("bridge")
+                throw TestFailure(message: "bridge should not launch")
+            }
+        )
+        await model.connectIfNeeded()
+
+        guard case let .ready(health) = model.connection else {
+            return XCTFail("expected a ready native connection, got \(model.connection)")
+        }
+        XCTAssertTrue(health.modelLoaded)
+        XCTAssertEqual(model.activeBackend, .nativeCoreML)
+        XCTAssertEqual(model.coreMLModelURL, modelURL)
+        XCTAssertNil(model.engineNotice)
+        XCTAssertEqual(recorder.recorded, ["native"])
+
+        model.debounce = .milliseconds(10)
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(model.text, "A")
+        let calls = await engine.calls
+        XCTAssertEqual(calls, 1)
+        model.shutdown()
+    }
+
+    func testAutomaticFallsBackToBridgeWhenModelMissing() async throws {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let bridgeEngine = StubEngine()
+        let recorder = TestRecorder()
+
+        let model = StudioModel(
+            defaults: defaults,
+            modelLookup: { _ in
+                recorder.record("lookup")
+                return nil
+            },
+            nativeEngineFactory: { _ in
+                recorder.record("native")
+                throw TestFailure(message: "native should not launch")
+            },
+            bridgeLauncher: { _ in
+                recorder.record("bridge")
+                return BridgeLaunch(
+                    engine: bridgeEngine,
+                    stop: { recorder.record("stop") }
+                )
+            }
+        )
+        await model.connectIfNeeded()
+
+        guard case let .ready(health) = model.connection else {
+            return XCTFail("expected a ready bridge connection, got \(model.connection)")
+        }
+        XCTAssertTrue(health.modelLoaded)
+        XCTAssertEqual(model.activeBackend, .pythonBridge)
+        XCTAssertNil(model.coreMLModelURL)
+        XCTAssertNotNil(model.bridgeConfiguration)
+        XCTAssertEqual(
+            model.engineNotice,
+            "No Core ML model was found; using the Python bridge."
+        )
+        XCTAssertEqual(recorder.recorded, ["lookup", "bridge"])
+
+        model.disconnect()
+        XCTAssertEqual(recorder.recorded, ["lookup", "bridge", "stop"])
+        XCTAssertNil(model.activeBackend)
+        XCTAssertEqual(model.connection, .offline)
+    }
+
+    func testAutomaticFallsBackToBridgeWhenNativeFails() async throws {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let modelURL = URL(fileURLWithPath: "/tmp/inknet_byclass.mlpackage")
+        let bridgeEngine = StubEngine()
+        let recorder = TestRecorder()
+
+        let model = StudioModel(
+            defaults: defaults,
+            modelLookup: { _ in modelURL },
+            nativeEngineFactory: { _ in
+                recorder.record("native")
+                throw TestFailure(message: "model is corrupt")
+            },
+            bridgeLauncher: { _ in
+                recorder.record("bridge")
+                return BridgeLaunch(engine: bridgeEngine, stop: {})
+            }
+        )
+        await model.connectIfNeeded()
+
+        guard case .ready = model.connection else {
+            return XCTFail("expected a ready bridge fallback, got \(model.connection)")
+        }
+        XCTAssertEqual(model.activeBackend, .pythonBridge)
+        XCTAssertEqual(model.coreMLModelURL, modelURL)
+        XCTAssertEqual(recorder.recorded, ["native", "bridge"])
+        XCTAssertTrue(model.engineNotice?.contains("Native Core ML failed") == true)
+        XCTAssertTrue(model.engineNotice?.contains("model is corrupt") == true)
+        model.shutdown()
+    }
+
+    func testExplicitNativeFailureDoesNotFallBack() async throws {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(
+            EnginePreference.nativeCoreML.rawValue,
+            forKey: StudioModel.enginePreferenceDefaultsKey
+        )
+        let recorder = TestRecorder()
+
+        let model = StudioModel(
+            defaults: defaults,
+            modelLookup: { _ in
+                recorder.record("lookup")
+                return nil
+            },
+            nativeEngineFactory: { _ in
+                recorder.record("native")
+                throw TestFailure(message: "native should not launch")
+            },
+            bridgeLauncher: { _ in
+                recorder.record("bridge")
+                throw TestFailure(message: "bridge must not be used")
+            }
+        )
+        await model.connectIfNeeded()
+
+        guard case let .failed(message) = model.connection else {
+            return XCTFail("expected native failure, got \(model.connection)")
+        }
+        XCTAssertTrue(message.contains("No Core ML model was found"))
+        XCTAssertNil(model.activeBackend)
+        XCTAssertEqual(recorder.recorded, ["lookup"])
+    }
+
+    func testExplicitPythonBridgeSkipsNativeModel() async throws {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(
+            EnginePreference.pythonBridge.rawValue,
+            forKey: StudioModel.enginePreferenceDefaultsKey
+        )
+        let modelURL = URL(fileURLWithPath: "/tmp/inknet_byclass.mlpackage")
+        let bridgeEngine = StubEngine()
+        let recorder = TestRecorder()
+
+        let model = StudioModel(
+            defaults: defaults,
+            modelLookup: { _ in
+                recorder.record("lookup")
+                return modelURL
+            },
+            nativeEngineFactory: { _ in
+                recorder.record("native")
+                throw TestFailure(message: "native must not launch")
+            },
+            bridgeLauncher: { _ in
+                recorder.record("bridge")
+                return BridgeLaunch(engine: bridgeEngine, stop: {})
+            }
+        )
+        await model.connectIfNeeded()
+
+        guard case .ready = model.connection else {
+            return XCTFail("expected a ready bridge connection, got \(model.connection)")
+        }
+        XCTAssertEqual(model.activeBackend, .pythonBridge)
+        XCTAssertEqual(model.coreMLModelURL, modelURL)
+        XCTAssertEqual(recorder.recorded, ["lookup", "bridge"])
+        model.shutdown()
+    }
+
+    func testPreferencePersistsAndSwitchesBackends() async throws {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let modelURL = URL(fileURLWithPath: "/tmp/inknet_byclass.mlpackage")
+        let nativeEngine = StubEngine()
+        let bridgeEngine = StubEngine()
+        let recorder = TestRecorder()
+
+        let model = StudioModel(
+            defaults: defaults,
+            modelLookup: { _ in modelURL },
+            nativeEngineFactory: { _ in
+                recorder.record("native")
+                return nativeEngine
+            },
+            bridgeLauncher: { _ in
+                recorder.record("bridge")
+                return BridgeLaunch(
+                    engine: bridgeEngine,
+                    stop: { recorder.record("stop") }
+                )
+            }
+        )
+        await model.connectIfNeeded()
+        XCTAssertEqual(model.activeBackend, .nativeCoreML)
+
+        await model.setEnginePreference(.pythonBridge)
+        XCTAssertEqual(model.enginePreference, .pythonBridge)
+        XCTAssertEqual(
+            defaults.string(forKey: StudioModel.enginePreferenceDefaultsKey),
+            EnginePreference.pythonBridge.rawValue
+        )
+        XCTAssertEqual(model.activeBackend, .pythonBridge)
+        XCTAssertEqual(recorder.recorded, ["native", "bridge"])
+
+        await model.setEnginePreference(.automatic)
+        XCTAssertEqual(model.enginePreference, .automatic)
+        XCTAssertEqual(model.activeBackend, .nativeCoreML)
+        XCTAssertEqual(recorder.recorded, ["native", "bridge", "stop", "native"])
+
+        let restored = StudioModel(
+            defaults: defaults,
+            modelLookup: { _ in modelURL },
+            nativeEngineFactory: { _ in nativeEngine },
+            bridgeLauncher: { _ in
+                BridgeLaunch(engine: bridgeEngine, stop: {})
+            }
+        )
+        XCTAssertEqual(restored.enginePreference, .automatic)
+        model.shutdown()
+    }
+
+    func testRecognizesThroughTheAutomaticEngineWhenEnabled() async throws {
+        guard ProcessInfo.processInfo.environment["INK2TEXT_INTEGRATION"] == "1" else {
+            throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the live engine test.")
+        }
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let model = StudioModel(defaults: defaults)
         await model.connectIfNeeded()
         guard model.connection.isReady else {
             return XCTFail("expected a ready connection, got \(model.connection)")
         }
+        XCTAssertNotNil(model.activeBackend)
 
         model.debounce = .milliseconds(10)
         model.addStroke(points: stroke())
@@ -533,15 +804,22 @@ final class StudioModelTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["INK2TEXT_INTEGRATION"] == "1" else {
             throw XCTSkip("Set INK2TEXT_INTEGRATION=1 to run the Python bridge test.")
         }
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(
+            EnginePreference.pythonBridge.rawValue,
+            forKey: StudioModel.enginePreferenceDefaultsKey
+        )
 
-        let model = StudioModel()
+        let model = StudioModel(defaults: defaults)
         await model.connectIfNeeded()
 
         guard case let .ready(health) = model.connection else {
             return XCTFail("expected a ready connection, got \(model.connection)")
         }
         XCTAssertEqual(health.status, "ok")
-        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.21")
+        XCTAssertEqual(model.activeBackend, .pythonBridge)
+        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.22")
 
         model.disconnect()
         XCTAssertEqual(model.connection, .offline)

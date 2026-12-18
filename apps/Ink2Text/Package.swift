@@ -6,17 +6,27 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "Ink2TextCore", targets: ["Ink2TextCore"]),
+        .library(name: "Ink2TextNative", targets: ["Ink2TextNative"]),
         .library(name: "Ink2TextStudio", targets: ["Ink2TextStudio"]),
         .executable(name: "Ink2Text", targets: ["Ink2Text"]),
     ],
     targets: [
         .target(name: "Ink2TextCore"),
-        .target(name: "Ink2TextStudio", dependencies: ["Ink2TextCore"]),
+        .target(
+            name: "Ink2TextNative",
+            dependencies: ["Ink2TextCore"],
+            resources: [.copy("Resources/words.txt")]
+        ),
+        .target(name: "Ink2TextStudio", dependencies: ["Ink2TextCore", "Ink2TextNative"]),
         .executableTarget(
             name: "Ink2Text",
-            dependencies: ["Ink2TextCore", "Ink2TextStudio"]
+            dependencies: ["Ink2TextCore", "Ink2TextNative", "Ink2TextStudio"]
         ),
         .testTarget(name: "Ink2TextCoreTests", dependencies: ["Ink2TextCore"]),
+        .testTarget(
+            name: "Ink2TextNativeTests",
+            dependencies: ["Ink2TextCore", "Ink2TextNative"]
+        ),
         .testTarget(
             name: "Ink2TextStudioTests",
             dependencies: ["Ink2TextCore", "Ink2TextStudio"]

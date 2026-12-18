@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.21 specification
+# Ink2Text — Beta 0.22 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.21**
+Version display: **Ink2Text - Beta 0.22**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -45,7 +45,7 @@ packaged app exists.
 - **Support:** one small button beside Settings, no prompts, no nagging.
   One-time and monthly options are added once a donation account exists.
 - **Platforms:** macOS foundation now; Windows later; iPad is the eventual
-  target. No `.app` or `.exe` is produced in 0.21.
+  target. No `.app` or `.exe` is produced in 0.22.
 - **Versioning:** feature pull request → minor bump; bug fix → patch bump.
 
 ## 3. Architecture
@@ -73,9 +73,12 @@ ink2text/
   version.py         version and display string
 apps/Ink2Text/
   Sources/Ink2TextCore/    JSON models, options, bridge client, process
-  Sources/Ink2TextStudio/  observable drawing, history, scheduling state
+  Sources/Ink2TextNative/  Swift port of segment/render/decode/corrections,
+                           Core ML classifier wrapper, and InkNativeEngine
+  Sources/Ink2TextStudio/  observable drawing, history, scheduling state,
+                           backend preference and fallback
   Sources/Ink2Text/        App/ entry point, Canvas/ AppKit drawing, Views/
-  Tests/                   contract and state tests
+  Tests/                   contract, native engine, and state tests
 tests/
   test_<module>.py         one test file per package module
 ```
@@ -87,8 +90,13 @@ Rules:
   `synthetic.py`, and all recognition/bridge modules are torch-free.
 - The bridge and the SwiftUI app use the same JSON contract.
 - The model uses only ONNX- and Core ML-friendly operations.
-- `Ink2TextCore` has no UI imports, so it ports to iPad; `Ink2TextStudio`
-  holds app state; `Ink2Text` holds SwiftUI and AppKit views.
+- `Ink2TextCore` has no UI imports, so it ports to iPad; `Ink2TextNative`
+  conforms to `InkRecognitionEngine` with Core ML and shares the Python
+  correction-memory format; `Ink2TextStudio` holds app state; `Ink2Text` holds
+  SwiftUI and AppKit views.
+- The macOS app prefers the native Core ML engine when an exported model is
+  available and falls back to the Python bridge otherwise; Settings also
+  allows forcing either backend.
 
 ## 4. JSON contract, version 1
 
@@ -117,7 +125,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.21.0",
+  "version": "0.22.0",
   "text": "Hi",
   "lines": [
     {
@@ -207,7 +215,7 @@ Data plan:
   fonts, with affine jitter and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
-- Local corrections stay on the device. No sample upload in 0.21.
+- Local corrections stay on the device. No sample upload in 0.22.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
@@ -240,9 +248,10 @@ Simple mode:
   printable non-space ASCII glyph. The model card can release the lock.
 - A compact model card shows the top three guesses, confidence bars, the
   64×64 crop, and a confident/unsure/blank status.
-- Settings exposes space, character-gap, and line-gap thresholds with reset,
-  plus learned correction sample counts and a clear action; changing a
-  recognition option triggers a fresh pass.
+- Settings exposes a backend picker (automatic, native Core ML, Python
+  bridge), active engine and model-path/status details, space, character-gap,
+  and line-gap thresholds with reset, plus learned correction sample counts
+  and a clear action. Changing a recognition option triggers a fresh pass.
 - Support button beside Settings.
 
 Advanced mode:
@@ -282,13 +291,18 @@ the system browser.
   JSON schemas are the compatibility layer.
 
 The SwiftUI shell now lives in `apps/Ink2Text` as an unshipped development
-target. It launches the bridge itself, draws on an AppKit canvas, and shows
-text, character confidence, and a model-view crop. It does not change the
-protocol, and no `.app` is produced in 0.21. For the later Core ML path,
+target. It draws on an AppKit canvas and shows text, character confidence, and
+a model-view crop. It does not change the protocol, and no `.app` is produced
+in 0.22. For the Core ML path,
 `python -m ink2text.inknet.model --checkpoint PATH --coreml PATH.mlpackage`
 exports a fixed-batch mlprogram package using the optional
-`requirements-coreml.txt` dependency on Python 3.12; the app still uses the
-Python bridge at runtime.
+`requirements-coreml.txt` dependency on Python 3.12. `Ink2TextNative` loads
+that package through Core ML (discovered via `INK2TEXT_COREML`, the app/bundle
+resources, or walking up from the working directory), runs the Swift port of
+segmentation, rendering, decoding, locks, and correction memory, and shares
+`corrections.json` with the Python bridge. Automatic mode prefers native Core
+ML when a model is found; explicit backend choices and fallback status are in
+Settings.
 
 App Store note: external donation links are not allowed in the iPad App Store
 build. The Support button is for the macOS build; the iPad build uses an
@@ -382,6 +396,25 @@ build. The Support button is for the macOS build; the iPad build uses an
   and Swift live-bridge smoke coverage updated for 0.21.
 - Still open pending a real drawing corpus: multi-line and space threshold
   tuning on real handwriting and real screenshots. Packaging follows later.
+
+### 0.22 — Native Core ML recognition engine
+
+- `Ink2TextNative` implements `InkRecognitionEngine` directly in Swift,
+  porting Python segmentation, 64x64 crop rendering and features, decoder and
+  lock store, context scoring with bundled words, and local correction memory.
+- `InkCoreMLClassifier` loads the exported `.mlpackage`/`.mlmodelc` through
+  Core ML and validates the `image_0_1` `[1,1,64,64]` float32 input and
+  `probabilities` `[1,95]` float32 output contract; normalisation and softmax
+  stay inside the model.
+- Prediction caching is opt-in (`cachesPredictions`) and enabled for Core ML,
+  matching the Python engine's pixel-keyed cache without changing test fakes.
+- `StudioModel` gains backend preference (automatic, native Core ML, Python
+  bridge) persisted in `UserDefaults`; automatic prefers native when a model is
+  found and falls back to the Python bridge when the model is missing or fails
+  to load. Settings shows the active backend, model status/path, and fallback
+  notice; explicit backend changes reconnect cleanly with stale-connect guards.
+- Native and Python engines share `~/Library/Application Support/Ink2Text/corrections.json`
+  on macOS, and manual overrides remain authoritative and never stale.
 
 ## 11. Risks
 

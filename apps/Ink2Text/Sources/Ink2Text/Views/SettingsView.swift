@@ -11,6 +11,24 @@ struct SettingsView: View {
 
         Form {
             Section("Engine") {
+                Picker(
+                    "Backend",
+                    selection: Binding(
+                        get: { studio.enginePreference },
+                        set: { preference in
+                            Task { await studio.setEnginePreference(preference) }
+                        }
+                    )
+                ) {
+                    ForEach(EnginePreference.allCases) { preference in
+                        Text(preference.title).tag(preference)
+                    }
+                }
+                Text(studio.enginePreference.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 LabeledContent("Status") {
                     HStack(spacing: 6) {
                         Circle()
@@ -21,9 +39,38 @@ struct SettingsView: View {
                     }
                 }
 
+                if let backend = studio.activeBackend {
+                    LabeledContent("Active engine", value: backend.title)
+                }
+
                 if case let .ready(health) = studio.connection {
                     LabeledContent("Model", value: health.modelLoaded ? "Loaded" : "Not loaded")
                     LabeledContent("Protocol", value: "v\(health.protocolVersion)")
+                }
+
+                LabeledContent("Core ML model") {
+                    if studio.activeBackend == .nativeCoreML {
+                        Text("Loaded")
+                    } else if studio.coreMLModelURL != nil {
+                        Text("Found (not active)")
+                    } else {
+                        Text("Not found")
+                    }
+                }
+                if let modelURL = studio.coreMLModelURL {
+                    LabeledContent("Model path") {
+                        Text(modelURL.path)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                    }
+                }
+                if let notice = studio.engineNotice {
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if let configuration = studio.bridgeConfiguration {

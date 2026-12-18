@@ -5,18 +5,19 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.21.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.22.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.21 builds on
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.22 builds on
 the UI-independent Python recognition core, local JSON bridge, full-ASCII
-InkNet training pipeline, and native macOS SwiftUI/AppKit shell with incremental
-crop-prediction caching, stale-result protection, optional Core ML export, and
-an accessibility pass. The iPad app is the eventual product target; Windows
-follows later.
+InkNet training pipeline, and native macOS SwiftUI/AppKit shell with a native
+Core ML recognition engine (automatic or selectable, with Python bridge
+fallback), incremental crop-prediction caching, stale-result protection,
+optional Core ML export, and an accessibility pass. The iPad app is the eventual
+product target; Windows follows later.
 
 ## Features
 
@@ -28,6 +29,13 @@ follows later.
   pixels and batches only changed 64x64 crops, so earlier characters are not
   re-classified while later ones are being drawn. The Swift shell also drops
   in-flight results from superseded recognition passes in the same document.
+- **Native Core ML engine.** On macOS, `Ink2TextNative` implements
+  `InkRecognitionEngine` in Swift — segmentation, 64x64 rendering, decoding,
+  locks, and correction memory — and loads an exported InkNet `.mlpackage`
+  through Core ML. Automatic mode prefers native Core ML when a model is found
+  and falls back to the Python bridge; Settings lets you choose the backend and
+  shows the active engine, model path, and fallback status. Both engines share
+  `corrections.json`.
 - **95 printable ASCII target.** The charset covers `0x20`-`0x7E`, case
   sensitive. Space is inferred from stroke geometry rather than predicted by
   the classifier; separate lines become newlines.
@@ -58,8 +66,9 @@ follows later.
 - **Model view.** A card shows a 64x64 crop of the selected character, its top
   guesses with clickable lock actions, confidence bars, lock/stale state, and
   whether the signal is confident, unsure, or empty.
-- **Local bridge.** The Swift shell and any other local client talk to the
-  Python core over loopback HTTP with a one-time bearer token, or over stdio.
+- **Local bridge.** The Swift shell falls back to the Python core over loopback
+  HTTP with a one-time bearer token (or stdio for other local clients) when the
+  native Core ML engine is unavailable or explicitly not selected.
 - **Training pipeline.** `python -m ink2text.inknet.train` mixes EMNIST ByClass
   (62 handwritten classes) with locally rendered synthetic glyphs for all 94
   non-space printable ASCII classes (`inknet/synthetic.py`), maps labels into
@@ -72,7 +81,8 @@ follows later.
 - **Optional Core ML export.** `python -m ink2text.inknet.model --coreml`
   converts a checkpoint to a fixed-batch Core ML `mlprogram` `.mlpackage` with
   the same raw `[0, 1]` input, normalisation, softmax, and 95-class output as
-  the ONNX model, using the optional `requirements-coreml.txt` dependency.
+  the ONNX model, using the optional `requirements-coreml.txt` dependency. The
+  macOS app's native engine consumes that package directly.
 - **Accessible controls.** Icon-only toolbar actions, the drawing canvas,
   character chips, crop preview, candidate locks, and sliders expose
   VoiceOver labels, values, and help.
@@ -245,13 +255,14 @@ pull request.
 │   ├── Sources/Ink2TextCore/   # Foundation-only JSON contract and bridge
 │   │   ├── Models/             # Document, options, recognition, version
 │   │   └── Bridge/             # Loopback client and bridge process
+│   ├── Sources/Ink2TextNative/ # Swift Core ML recognition engine + pipeline port
 │   ├── Sources/Ink2TextStudio/ # Observable drawing and recognition state
 │   ├── Sources/Ink2Text/       # App, Canvas, and Views subfolders
-│   └── Tests/                  # Contract and state tests
+│   └── Tests/                  # Contract, native engine, and state tests
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
-│   └── SPEC.md                 # Beta 0.21 product and wire specification
+│   └── SPEC.md                 # Beta 0.22 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI

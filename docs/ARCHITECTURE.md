@@ -9,23 +9,32 @@ setup and evaluation see [`MODEL_CARD.md`](MODEL_CARD.md).
 ```text
 macOS SwiftUI shell (apps/Ink2Text)
         |
-        | loopback HTTP with bearer token, or stdio JSON
-        v
-Python bridge (ink2text/bridge.py)
+        +--> Ink2TextNative (Swift segment/render/decode/corrections + Core ML)
+        |        |
+        |        v
+        |    exported InkNet.mlpackage / .mlmodelc
         |
-        v
-recognition pipeline (ink2text/recognition/)
-  strokes -> segment -> render -> InkNet -> decode -> engine
-                                      ^
-                                      |
-                         model + trainer (ink2text/inknet/)
+        +--> loopback HTTP with bearer token, or stdio JSON (fallback)
+                 |
+                 v
+        Python bridge (ink2text/bridge.py)
+                 |
+                 v
+        recognition pipeline (ink2text/recognition/)
+          strokes -> segment -> render -> InkNet -> decode -> engine
+                                              ^
+                                              |
+                                 model + trainer (ink2text/inknet/)
 ```
 
 Drawings stay as vector strokes until the recogniser renders one 64x64 crop per
 character cluster. Space and newline are derived from stroke geometry, never
 from the classifier. Characters are locked automatically at high confidence or
-manually through `/v1/lock`, keyed by `document_id` + cluster id; `/v1/unlock`
-returns a character to automatic decoding.
+manually through `/v1/lock` (or the native engine's matching lock methods),
+keyed by `document_id` + cluster id; unlocking returns a character to automatic
+decoding. `StudioModel` prefers `Ink2TextNative` in automatic mode when a Core
+ML model is available and falls back to the Python bridge when it is missing or
+fails to load; both engines share `corrections.json` on macOS.
 
 ## Repository map
 
@@ -49,7 +58,7 @@ returns a character to automatic decoding.
 ├── docs/
 │   ├── ARCHITECTURE.md           This file: flow and file ownership
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
-│   └── SPEC.md                   Beta 0.21 product/wire specification
+│   └── SPEC.md                   Beta 0.22 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── paths.py                  Platform data directories
@@ -59,13 +68,14 @@ returns a character to automatic decoding.
 │   └── inknet/                   Model definition, glyph data, and trainer
 ├── tests/                        Python tests, split by module
 └── apps/Ink2Text/                Native macOS Swift package
-    ├── Package.swift             Three library/executable targets
+    ├── Package.swift             Four library/executable targets
     ├── Makefile                  Xcode-aware build/test/run shortcuts
     ├── README.md                 App features, env vars, limitations
     ├── Sources/
     │   ├── Ink2TextCore/
     │   │   ├── Models/           JSON contract, options, version constants
     │   │   └── Bridge/           Loopback client + bridge process
+    │   ├── Ink2TextNative/       Swift pipeline port + Core ML engine
     │   ├── Ink2TextStudio/       Observable app state + recognition schedule
     │   └── Ink2Text/
     │       ├── App/              Entry point + support link
@@ -75,7 +85,8 @@ returns a character to automatic decoding.
         ├── Ink2TextCoreTests/
         │   ├── Models/           Document, option, and recognition tests
         │   └── Bridge/           Locator + integration tests
-        └── Ink2TextStudioTests/  Studio state tests
+        ├── Ink2TextNativeTests/  Native pipeline, locks, corrections, Core ML
+        └── Ink2TextStudioTests/  Studio state + backend selection/fallback
 ```
 
 ## Python package: `ink2text/`
@@ -133,11 +144,30 @@ bridge do not require torch unless a checkpoint is configured.
 | `BridgeClient.swift` | Authenticated HTTP calls to the loopback bridge, including recognize, lock, unlock, correction summary, and clearing corrections. |
 | `BridgeProcess.swift` | Launches/stops the Python bridge, reads the handshake, finds Python/repo/checkpoint (`BridgeLocator`), cleans up on termination. |
 
+### `Ink2TextNative` — Swift pipeline port + Core ML engine
+
+| File | Responsibility |
+| --- | --- |
+| `InkASCII.swift` | 95 printable ASCII classes and predictable-character helpers mirroring `charset.py`. |
+| `InkSegmenter.swift` | Swift port of `segment.py`: line bands, character clusters, spaces, and geometry ordering. |
+| `InkGlyph.swift` | 64x64 glyph storage, quantised area-average features, and CoreGraphics crop rendering mirroring `render.py`/`personalize.py`. |
+| `InkContextModel.swift` | Bundled `Resources/words.txt` loading, word/trigram/case/digit priors used by beam decoding. |
+| `InkDecoder.swift` | Candidate normalisation, beam decoding, context scoring, and `InkLockStore` auto/manual locks. |
+| `InkCorrectionMemory.swift` | Local correction prototypes, atomic JSON persistence, cosine matching, soft reranking, and validation matching `personalize.py`. |
+| `InkCoreMLClassifier.swift` | `InkGlyphClassifier` protocol, Core ML wrapper validating the fixed input/output contract, `InkCoreMLModelLocator`, and `INK2TEXT_COREML`/bundle/repository discovery. |
+| `InkNativeEngine.swift` | Actor conforming to `InkRecognitionEngine`: full-canvas pipeline, opt-in pixel-keyed prediction cache, warnings, health/version, overrides, and correction learning/clearing. |
+| `InkNativeError.swift` | Localised native engine errors. |
+
+The native classifier takes the raw `[1, 1, 64, 64]` float32 input named
+`image_0_1` and returns `[1, 95]` float32 `probabilities`; normalisation and
+softmax are inside the exported Core ML graph. Native and Python engines share
+`~/Library/Application Support/Ink2Text/corrections.json` on macOS.
+
 ### `Ink2TextStudio` — observable state
 
 | File | Responsibility |
 | --- | --- |
-| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, generation-guarded stale-result rejection, text override editing/restore, manual and custom-character override actions, correction summary/clear, segmentation option reset, connection lifecycle, bridge configuration. |
+| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, generation-guarded stale-result rejection, text override editing/restore, manual and custom-character override actions, correction summary/clear, segmentation option reset, persisted backend preference (automatic/native/bridge), generation-guarded connection lifecycle, native preference and bridge fallback, and bridge configuration. |
 
 ### `Ink2Text` — SwiftUI + AppKit UI
 
@@ -150,11 +180,12 @@ bridge do not require torch unless a checkpoint is configured.
 | `Views/StudioView.swift` | Main split layout, toolbar with accessibility labels, copy text, save PNG. |
 | `Views/InspectorPanel.swift` | Editable text panel with Edited/Restore, character strip/chips with spoken state, model card with clickable candidate locks, custom-character lock field and release, warnings, footer. |
 | `Views/CharacterCrop.swift` | Accessible 64x64 crop preview for the selected character. |
-| `Views/SettingsView.swift` | Accessible engine status, connection controls, recognition and segmentation options with reset, correction-memory count/clear, about, support. |
+| `Views/SettingsView.swift` | Accessible engine backend picker, active engine/model path/fallback status, connection controls, recognition and segmentation options with reset, correction-memory count/clear, about, support. |
 
 The Swift wire format mirrors the Python JSON contract and must not invent
 fields. Manual character alternatives, text edits, and correction-memory
-actions all stay local; corrections are cleared with `DELETE /v1/corrections`.
+actions all stay local; corrections are cleared through the active engine
+(HTTP `DELETE /v1/corrections` on the bridge, or the matching native method).
 
 ## Where to change what
 
@@ -162,10 +193,12 @@ actions all stay local; corrections are cleared with `DELETE /v1/corrections`.
 | --- | --- |
 | Supported characters or look-alike priors | `ink2text/recognition/charset.py` |
 | Stroke JSON shape, validation, or limits | `ink2text/recognition/strokes.py` and `apps/Ink2Text/Sources/Ink2TextCore/Models/Document.swift` |
-| Line/character merging or space threshold | `ink2text/recognition/segment.py` (and `RecognitionOptions` if exposed) |
-| Crop framing for the classifier | `ink2text/recognition/render.py`; keep `fit_glyph` in `inknet/preprocess.py` in sync |
-| Candidate ranking, context, locking, and manual overrides | `ink2text/recognition/decode.py` and `engine.py` |
-| Correction memory features, persistence, and reranking | `ink2text/recognition/personalize.py` and `Engine` wiring |
+| Line/character merging or space threshold | `ink2text/recognition/segment.py` (and `RecognitionOptions` if exposed); Swift `InkSegmenter.swift` |
+| Crop framing for the classifier | `ink2text/recognition/render.py`; keep `fit_glyph` in `inknet/preprocess.py` and `InkGlyph.swift` in sync |
+| Candidate ranking, context, locking, and manual overrides | `ink2text/recognition/decode.py` and `engine.py`; Swift `InkDecoder.swift` and `InkNativeEngine.swift` |
+| Correction memory features, persistence, and reranking | `ink2text/recognition/personalize.py` and `Engine` wiring; Swift `InkCorrectionMemory.swift` |
+| Native Core ML model loading, contract validation, or locator | `apps/Ink2Text/Sources/Ink2TextNative/InkCoreMLClassifier.swift` |
+| Engine backend preference, native selection, or bridge fallback | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` and `Views/SettingsView.swift` |
 | Text editing, custom-character locks, and correction UI | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` and `Views/InspectorPanel.swift` |
 | Whole-canvas response shape or warnings | `ink2text/recognition/engine.py` and `Ink2TextCore/Models/Recognition.swift` |
 | Bridge routes, auth, handshake, override payloads | `ink2text/bridge.py` and `Ink2TextCore/Bridge/BridgeClient.swift` / `BridgeProcess.swift` |
@@ -195,7 +228,8 @@ actions all stay local; corrections are cleared with `DELETE /v1/corrections`.
 | `tests/test_synthetic.py` | Synthetic charset coverage, font discovery, glyph rendering, deterministic balanced dataset |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options and segmentation ratios, response and health decoding |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |
-| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, old-document and superseded in-flight stale results, model-view state, override actions, text edits, correction summary, segmentation options |
+| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/locks/correction memory, Core ML contract/model locator, bundled context, live local Core ML smoke |
+| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, old-document and superseded in-flight stale results, model-view state, override actions, text edits, correction summary, segmentation options, backend preference/fallback, live engine integration |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake
 classifier; it is not a test file itself.
