@@ -106,6 +106,36 @@ print("ok")
         )
         self.assertEqual(result.stdout.strip(), "ok")
 
+    def test_evaluation_imports_without_torch_or_torchvision(self):
+        script = """
+import importlib.abc
+import sys
+
+class Blocker(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split(".", 1)[0] in {"torch", "torchvision"}:
+            raise ModuleNotFoundError(f"blocked {fullname}", name=fullname)
+        return None
+
+sys.meta_path.insert(0, Blocker())
+from ink2text import evaluation
+assert evaluation.score_predictions(["a"], ["a"])["cer"] == 0.0
+print("ok")
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            result.returncode,
+            0,
+            msg=f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+        )
+        self.assertEqual(result.stdout.strip(), "ok")
+
     def test_top_level_recognition_exports_load_lazily(self):
         import ink2text
 

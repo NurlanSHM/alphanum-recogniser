@@ -36,6 +36,12 @@ decoding. `StudioModel` prefers `Ink2TextNative` in automatic mode when a Core
 ML model is available and falls back to the Python bridge when it is missing or
 fails to load; both engines share `corrections.json` on macOS.
 
+Offline evaluation is a sidecar to the same engines: `ink2text.evaluation`
+loads local JSONL fixtures and runs them through the Python `Engine` and/or
+the native helper executable `ink2text-native-eval` (`InkNativeEvaluation`),
+then writes per-class metrics, spacing/line-break checks, parity, and baseline
+gates. See [`EVALUATION.md`](EVALUATION.md); no fixture data is bundled.
+
 ## Repository map
 
 ```text
@@ -57,10 +63,12 @@ fails to load; both engines share `corrections.json` on macOS.
 │   └── pull_request_template.md
 ├── docs/
 │   ├── ARCHITECTURE.md           This file: flow and file ownership
+│   ├── EVALUATION.md             Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
-│   └── SPEC.md                   Beta 0.23 product/wire specification
+│   └── SPEC.md                   Beta 0.24 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
+│   ├── evaluation.py             Offline local fixture evaluation, parity, baselines
 │   ├── paths.py                  Platform data directories
 │   ├── support.py                Optional donation link
 │   ├── version.py                Version/display constants
@@ -68,7 +76,7 @@ fails to load; both engines share `corrections.json` on macOS.
 │   └── inknet/                   Model definition, glyph data, and trainer
 ├── tests/                        Python tests, split by module
 └── apps/Ink2Text/                Native macOS Swift package
-    ├── Package.swift             Four library/executable targets
+    ├── Package.swift             Five library/executable products
     ├── Makefile                  Xcode-aware build/test/run/bundle/package shortcuts
     ├── README.md                 App features, env vars, packaging, limitations
     ├── Packaging/
@@ -81,6 +89,7 @@ fails to load; both engines share `corrections.json` on macOS.
     │   │   ├── Models/           JSON contract, options, version constants
     │   │   └── Bridge/           Loopback client + bridge process
     │   ├── Ink2TextNative/       Swift pipeline port + Core ML engine
+    │   ├── Ink2TextNativeEval/   Headless `ink2text-native-eval` fixture helper
     │   ├── Ink2TextStudio/       Observable app state + recognition schedule
     │   └── Ink2Text/
     │       ├── App/              Entry point, --self-check, support link
@@ -126,10 +135,14 @@ fails to load; both engines share `corrections.json` on macOS.
 | `paths.py` | OS-appropriate data/settings directories and bridge token files. |
 | `support.py` | Optional `DONATE_URL` lookup and browser opener; no payment code. |
 | `version.py` | `__version__`, `DISPLAY_NAME`, `PROTOCOL_VERSION`. Mirrored by `Ink2TextCore/Models/Version.swift`. |
+| `evaluation.py` | Offline local JSONL fixture loader/validator, Python engine evaluation, metrics (CER, 95-class per-class/macro/weighted, confusions, spacing, line breaks), native-helper invocation and parity, baseline gates, CLI summary/JSON reports. Torch is imported lazily only for `--checkpoint`. |
 
 Only `ink2text/inknet/model.py` and `ink2text/inknet/train.py` import torch (or
-torchvision). `preprocess.py`, `synthetic.py`, the recognition modules, and the
-bridge do not require torch unless a checkpoint is configured.
+torchvision). `preprocess.py`, `synthetic.py`, the recognition modules, the
+bridge, and the evaluation module (at import time) do not require torch unless
+a checkpoint is configured; `evaluation.py` imports `TorchClassifier` lazily
+only when `--checkpoint` is used. See [`EVALUATION.md`](EVALUATION.md) for the
+fixture schema, metrics, parity, and baseline rules.
 
 ## Swift package: `apps/Ink2Text/`
 
@@ -161,12 +174,19 @@ bridge do not require torch unless a checkpoint is configured.
 | `InkCorrectionMemory.swift` | Local correction prototypes, atomic JSON persistence, cosine matching, soft reranking, and validation matching `personalize.py`. |
 | `InkCoreMLClassifier.swift` | `InkGlyphClassifier` protocol, Core ML wrapper validating the fixed input/output contract, `InkCoreMLModelLocator`, and `INK2TEXT_COREML`/bundle/repository discovery. |
 | `InkNativeEngine.swift` | Actor conforming to `InkRecognitionEngine`: full-canvas pipeline, opt-in pixel-keyed prediction cache, warnings, health/version, overrides, and correction learning/clearing. |
+| `InkNativeEvaluation.swift` | `InkEvaluationFixture`/`InkNativePrediction` JSONL models and `InkNativeEvaluation.run` used by the native evaluation helper and tests. |
 | `InkNativeError.swift` | Localised native engine errors. |
 
 The native classifier takes the raw `[1, 1, 64, 64]` float32 input named
 `image_0_1` and returns `[1, 95]` float32 `probabilities`; normalisation and
 softmax are inside the exported Core ML graph. Native and Python engines share
 `~/Library/Application Support/Ink2Text/corrections.json` on macOS.
+
+### `Ink2TextNativeEval` — headless native evaluation helper
+
+| File | Responsibility |
+| --- | --- |
+| `main.swift` | `ink2text-native-eval` CLI: loads a verified Core ML model and `--options-json`, reads a local JSONL fixture file, runs each fixture through a fresh `InkNativeEngine`, and writes per-fixture text/warnings/latency JSONL for `ink2text.evaluation` parity checks. |
 
 ### `Ink2TextStudio` — observable state
 
@@ -219,6 +239,8 @@ actions all stay local; corrections are cleared through the active engine
 | Bridge routes, auth, handshake, override payloads | `ink2text/bridge.py` and `Ink2TextCore/Bridge/BridgeClient.swift` / `BridgeProcess.swift` |
 | Bridge launch location or environment | `Ink2TextCore/Bridge/BridgeProcess.swift` (`BridgeLocator`) |
 | Model architecture, ONNX/Core ML export | `ink2text/inknet/model.py` |
+| Evaluation fixture format, metrics, parity, or baseline gates | `ink2text/evaluation.py`, `docs/EVALUATION.md`, `tests/test_evaluation.py` |
+| Native evaluation helper output or fixture decoding | `apps/Ink2Text/Sources/Ink2TextNative/InkNativeEvaluation.swift` and `Sources/Ink2TextNativeEval/main.swift` |
 | Training data, synthetic glyphs, augmentation, metrics, checkpointing | `ink2text/inknet/train.py`, `synthetic.py`, `preprocess.py`, `tests/test_training.py`, `tests/test_synthetic.py` |
 | Canvas pan/zoom/drawing | `apps/Ink2Text/Sources/Ink2Text/Canvas/DrawingCanvas.swift` |
 | App layout or model card UI | `apps/Ink2Text/Sources/Ink2Text/Views/` |
@@ -240,13 +262,14 @@ actions all stay local; corrections are cleared through the active engine
 | `tests/test_personalize.py` | Correction features, persistence, validation, and candidate reranking |
 | `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, correction learning, warnings, crop prediction cache, JSON shape |
 | `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, corrections, error responses, non-loopback bind, stdio mode, one-shot CLI |
+| `tests/test_evaluation.py` | Local JSONL fixture validation, CER/per-class/confusion/spacing/line-break metrics, Python engine evaluation, baseline gating, native helper invocation/parity, CLI reports and exit codes |
 | `tests/test_support.py` | Optional donation link behaviour |
 | `tests/test_training.py` | IDX parsing, label mapping, glyph framing, rich metrics, synthetic mix/only training, worker seeding, compact model/ONNX contract, optional Core ML contract, safe checkpoint loading, CLI validation |
 | `tests/test_package.py` | Lazy package exports, torch/torchvision import isolation, torch-free preprocessing/synthetic imports, Swift/Python version parity |
 | `tests/test_synthetic.py` | Synthetic charset coverage, font discovery, glyph rendering, deterministic balanced dataset |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options and segmentation ratios, response and health decoding |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |
-| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/locks/correction memory, Core ML contract/model locator (including `.app/Contents/Resources`), bundled context, live local Core ML smoke |
+| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/locks/correction memory, native fixture evaluation (`InkNativeEvaluation`), Core ML contract/model locator (including `.app/Contents/Resources`), bundled context, live local Core ML smoke |
 | `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, old-document and superseded in-flight stale results, model-view state, override actions, text edits, correction summary, segmentation options, backend preference/fallback, live engine integration |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake
