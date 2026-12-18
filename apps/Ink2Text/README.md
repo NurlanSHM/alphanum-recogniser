@@ -4,11 +4,14 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.23 adds local `.app` packaging: `make package` assembles
-`dist/Ink2Text.app` with its icon, version metadata, bundled context words,
-and a compiled Core ML model supplied from a local export. A signed and
-notarized public release still waits on distribution credentials; no model
-weights are committed to git.
+Beta 0.24 keeps local `.app` packaging and adds a headless evaluation helper:
+`make package` assembles `dist/Ink2Text.app` with its icon, version metadata,
+bundled context words, and a compiled Core ML model supplied from a local
+export. `swift build --product ink2text-native-eval` builds the helper used by
+`ink2text.evaluation` for Python/native parity checks on local fixtures (see
+[`docs/EVALUATION.md`](../../docs/EVALUATION.md)). A signed and notarized
+public release still waits on distribution credentials; no model weights are
+committed to git.
 
 ## What works
 
@@ -99,7 +102,7 @@ From this folder:
 ```bash
 make run          # build and launch the development app
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.23.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.24.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -176,7 +179,7 @@ Useful packaging variables:
 | `CONFIGURATION` | `release` (default) or `debug` Swift build configuration. |
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.23.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.24.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |

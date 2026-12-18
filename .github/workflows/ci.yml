@@ -56,6 +56,9 @@ jobs:
       - name: Run Swift tests
         run: swift test
 
+      - name: Build native evaluation CLI
+        run: swift build --product ink2text-native-eval
+
       - name: Assemble app bundle (layout check)
         run: make bundle CONFIGURATION=debug ALLOW_MISSING_MODEL=1
 

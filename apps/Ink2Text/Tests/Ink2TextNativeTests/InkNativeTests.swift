@@ -1003,6 +1003,67 @@ final class InkNativeEngineTests: XCTestCase {
     }
 }
 
+final class InkNativeEvaluationTests: XCTestCase {
+    func testDecodesFixtureAndDefaultsID() throws {
+        let document = makeDocument(makeStroke("a", 10, 10, 10, 90))
+        let documentJSON = String(
+            data: try JSONEncoder().encode(document),
+            encoding: .utf8
+        )!
+        let line = #"{"expected":"H","tags":["unit"],"document":\#(documentJSON)}"#
+
+        let (id, fixture) = try InkNativeEvaluation.decodeFixture(
+            Data(line.utf8),
+            recordIndex: 0
+        )
+
+        XCTAssertEqual(id, "fixture-0001")
+        XCTAssertEqual(fixture.expected, "H")
+        XCTAssertEqual(fixture.document.strokes.count, 1)
+    }
+
+    func testRunsFixturesThroughNativeEngineWithFakeClassifier() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ink2text-eval-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let document = makeDocument(makeStroke("a", 10, 10, 10, 90))
+        let documentJSON = String(
+            data: try JSONEncoder().encode(document),
+            encoding: .utf8
+        )!
+        let input = directory.appendingPathComponent("fixtures.jsonl")
+        let output = directory.appendingPathComponent("native.jsonl")
+        let contents = [
+            #"{"expected":"H","document":\#(documentJSON)}"#,
+            #"{"id":"second","expected":"H","document":\#(documentJSON)}"#,
+        ].joined(separator: "\n") + "\n"
+        try contents.write(to: input, atomically: true, encoding: .utf8)
+
+        let classifier = FakeClassifier(
+            rounds: [[InkCandidate(char: "H", confidence: 0.99)]]
+        )
+        let count = try await InkNativeEvaluation.run(
+            inputURL: input,
+            outputURL: output,
+            classifier: classifier,
+            context: InkContextModel(),
+            options: InkRecognitionOptions(stableFrames: 1)
+        )
+
+        XCTAssertEqual(count, 2)
+        let lines = try String(contentsOf: output, encoding: .utf8)
+            .split(whereSeparator: \.isNewline)
+        XCTAssertEqual(lines.count, 2)
+        let predictions = try lines.map {
+            try JSONDecoder().decode(InkNativePrediction.self, from: Data($0.utf8))
+        }
+        XCTAssertEqual(predictions.map(\.id), ["fixture-0001", "second"])
+        XCTAssertEqual(predictions.map(\.text), ["H", "H"])
+    }
+}
+
 final class InkCoreMLClassifierTests: XCTestCase {
     private func modelURL() -> URL? {
         InkCoreMLModelLocator.defaultModelURL()

@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.23 specification
+# Ink2Text — Beta 0.24 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.23**
+Version display: **Ink2Text - Beta 0.24**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -12,9 +12,9 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 `ink2text` core is the executable specification. The native macOS SwiftUI shell
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
-The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, with patch
-releases such as `0.23.1` for fixes. The product stays in beta until a signed,
-notarized distribution exists.
+The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
+with patch releases such as `0.24.1` for fixes. The product stays in beta
+until a signed, notarized distribution exists.
 
 ## 2. Locked decisions
 
@@ -44,15 +44,23 @@ notarized distribution exists.
   training, corrections, and export.
 - **Support:** one small button beside Settings, no prompts, no nagging.
   One-time and monthly options are added once a donation account exists.
-- **Platforms:** macOS `.app` bundle built locally in 0.23 with a bundled Core
-  ML model; Windows later; iPad is the eventual target. No `.exe` is produced.
+- **Platforms:** macOS `.app` bundle built locally since 0.23 with a bundled
+  Core ML model; Windows later; iPad is the eventual target. No `.exe` is
+  produced.
+- **Evaluation:** labelled local JSONL fixtures are scored offline by
+  `ink2text.evaluation` through the Python and/or native Core ML engines,
+  producing per-class 95-ASCII metrics, confusion pairs, spacing and
+  line-break regressions, Python/native parity, and baseline gates. Fixtures
+  and reports stay local and are never committed or uploaded.
 - **Versioning:** feature pull request → minor bump; bug fix → patch bump.
 
 ## 3. Architecture
 
 ```
 docs/ARCHITECTURE.md   file-by-file ownership and "where to change what" map
+docs/EVALUATION.md     local fixture format, metrics, parity, and baselines
 ink2text/
+  evaluation.py      offline JSONL fixture evaluation, metrics, parity, baselines
   recognition/
     charset.py       95 printable ASCII, index maps, confusion sets
     strokes.py       Point, Stroke, BBox, InkDocument, JSON validation
@@ -75,12 +83,13 @@ apps/Ink2Text/
   Sources/Ink2TextCore/    JSON models, options, bridge client, process
   Sources/Ink2TextNative/  Swift port of segment/render/decode/corrections,
                            Core ML classifier wrapper, and InkNativeEngine
+  Sources/Ink2TextNativeEval/ headless ink2text-native-eval CLI helper
   Sources/Ink2TextStudio/  observable drawing, history, scheduling state,
                            backend preference and fallback
   Sources/Ink2Text/        App/ entry point, Canvas/ AppKit drawing, Views/
   Tests/                   contract, native engine, and state tests
 tests/
-  test_<module>.py         one test file per package module
+  test_<module>.py         one test file per package module (incl. evaluation)
 ```
 
 Rules:
@@ -88,6 +97,8 @@ Rules:
 - `recognition/` modules do not import torch or platform UI modules.
 - Only `inknet/model.py` and `inknet/train.py` import torch; `preprocess.py`,
   `synthetic.py`, and all recognition/bridge modules are torch-free.
+  `evaluation.py` is torch-free at import time and loads `TorchClassifier`
+  lazily only for `--checkpoint` runs.
 - The bridge and the SwiftUI app use the same JSON contract.
 - The model uses only ONNX- and Core ML-friendly operations.
 - `Ink2TextCore` has no UI imports, so it ports to iPad; `Ink2TextNative`
@@ -125,7 +136,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.23.0",
+  "version": "0.24.0",
   "text": "Hi",
   "lines": [
     {
@@ -215,7 +226,7 @@ Data plan:
   fonts, with affine jitter and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
-- Local corrections stay on the device. No sample upload in 0.23.
+- Local corrections stay on the device. No sample upload in 0.24.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
@@ -231,8 +242,10 @@ Metrics: top-1/top-5, macro and weighted precision/recall/F1, per-class
 precision/recall/F1/support, unseen class characters, the most frequent
 non-diagonal confusion pairs, per-epoch history, and a separate synthetic
 holdout score when mixing sources. The best primary-test checkpoint is saved
-atomically. Sequence character error rate on real multi-character drawings
-remains deferred.
+atomically. Sequence character error rate on real multi-character drawings is
+measured by the offline evaluation harness (`ink2text.evaluation`; see
+`docs/EVALUATION.md`) on local fixtures; no real-handwriting corpus is
+bundled.
 
 ## 7. UI
 
@@ -278,6 +291,11 @@ data directory. Correction prototypes store only compact downsampled features
 in `corrections.json`, can be cleared from Settings or `DELETE /v1/corrections`,
 and are never uploaded. The only network action is opening the Support link in
 the system browser.
+
+The optional evaluation harness is equally local: it reads a local JSONL
+fixture file, runs the existing local engines, and writes/prints a report. It
+never uploads fixtures or reports, and personal samples/reports are kept out
+of git (see `docs/EVALUATION.md`).
 
 ## 9. Packaging path
 
@@ -448,6 +466,30 @@ build. The Support button is for the macOS build; the iPad build uses an
 - Adds the packaged app icon and generator, docs, and version 0.23 metadata;
   a signed/notarized public release still awaits distribution credentials.
 
+### 0.24 — Local handwriting evaluation harness
+
+- Adds `ink2text/evaluation.py`, an offline, torch-free-at-import CLI and
+  library that scores labelled local JSONL whole-canvas fixtures through the
+  Python `Engine` and/or the native Core ML engine. Fixture documents are
+  isolated by fixture id with fresh correction-free state; fixture and report
+  data stay local and are never committed or uploaded.
+- Reports schema-versioned JSON with whole-string CER/character accuracy,
+  exact match, per-class precision/recall/F1 for all 95 printable ASCII
+  classes (space included), macro/weighted F1 over seen classes, unseen
+  classes, top confusion pairs, spacing and line-break precision/recall/F1,
+  line-count exactness, per-fixture warnings/latency, and recognized text.
+- Adds `ink2text-native-eval` (`InkNativeEvaluation`) and `--native-eval` /
+  `--model` integration to compute native predictions from the same fixture
+  file and a Python/native parity report; mismatches above
+  `--max-parity-mismatches` exit `1`.
+- Adds `--report`, `--baseline`, and `--baseline-tolerance` regression gates:
+  baseline fixture-id sets must match, and worse CER or lower accuracy/F1/
+  spacing/line-break metrics fail the run. `make eval` wraps the CLI.
+- Adds recognition option flags matching the bridge, docs in
+  `docs/EVALUATION.md`, CI build of the native helper, Python/Swift tests with
+  synthetic fixtures, version 0.24 metadata, and updates README/SPEC/
+  ARCHITECTURE/MODEL_CARD references.
+
 ## 11. Risks
 
 - Case-sensitive handwriting is inherently ambiguous; context only reduces it.
@@ -457,3 +499,6 @@ build. The Support button is for the macOS build; the iPad build uses an
 - App Store rules block external donation links on iPad.
 - EMNIST is CC BY-SA 4.0; model-asset licensing needs review.
 - Large-canvas recognition needs debouncing and batch inference.
+- Real-handwriting validation currently depends on local fixtures: no
+  redistributable real-handwriting corpus is bundled, so evaluation results
+  vary with the user's own samples.

@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.23)
+# Model Card: InkNet (Beta 0.24)
 
 ## Model details
 
@@ -16,7 +16,7 @@
   layer, and the 95-class linear output. 688,447 parameters total.
 - **Checkpoint compatibility:** Beta 0.20 shrank the classifier input from
   128 x 8 x 8 = 8192 (Beta 0.19's 2,261,311-parameter model) to
-  128 x 4 x 4 = 2048; Beta 0.21 through 0.23 keep that 4x4 pooled head. Checkpoints from
+  128 x 4 x 4 = 2048; Beta 0.21 through 0.24 keep that 4x4 pooled head. Checkpoints from
   Beta 0.19 and earlier have incompatible classifier shapes and must be
   retrained. Checkpoints store only tensors and primitive metadata and are
   loaded with `weights_only=True` by default; legacy pickle files require an
@@ -137,7 +137,7 @@ class characters, and the most frequent non-diagonal confusion pairs
 (`expected`, `predicted`, `count`).
 
 No checkpoint is distributed in the repository. A fresh local 4-epoch mixed
-run on the **current Beta 0.23 4x4 architecture** (`--epochs 4 --batch-size
+run on the **current Beta 0.24 4x4 architecture** (`--epochs 4 --batch-size
 256 --workers 2 --device mps`, 12,000 default synthetic glyphs, seed 0; 709,932
 training samples made of 697,932 EMNIST and 12,000 synthetic, 116,323 EMNIST
 test samples, 2,400 synthetic holdout samples) produced:
@@ -168,9 +168,14 @@ Best checkpoint: epoch 4, selected on EMNIST test top-1. Final report figures:
 Training took about 17m51s on MPS; the report is written next to the
 checkpoint as `inknet_byclass.report.json` and is ignored by git. The synthetic
 holdout measures rendered-font generalisation, not real handwritten punctuation
-or end-to-end multi-character accuracy. Sequence character error rate on real
-multi-character drawings remains a later milestone. The older Beta 0.19
-8x8-head baseline is superseded and not directly comparable.
+or end-to-end multi-character accuracy. Sequence character error rate,
+spacing, and line breaks are measured end-to-end by the local evaluation
+harness (`python -m ink2text.evaluation`; see
+[`EVALUATION.md`](EVALUATION.md)) on user-supplied local fixtures through the
+Python and/or native Core ML engines, with per-class metrics, confusions,
+Python/native parity, and baseline gates. No real-handwriting corpus is
+bundled, so real-world accuracy still needs local validation. The older
+Beta 0.19 8x8-head baseline is superseded and not directly comparable.
 
 ## Intended use
 
@@ -213,7 +218,7 @@ This model is not intended for:
   run the training command to create one locally, or train your own and compare
   with the fresh mixed reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
-  0.21, 0.22, 0.23, and later versions.
+  0.21, 0.22, 0.23, 0.24, and later versions.
 
 ## Data licensing and privacy
 
@@ -230,7 +235,7 @@ This model is not intended for:
 
 ## Maintenance
 
-This card describes the InkNet baseline shipped with Beta 0.23 (architecture
+This card describes the InkNet baseline shipped with Beta 0.24 (architecture
 unchanged since Beta 0.22) and training pipeline. Update the evaluation section
 with concrete mixed-class metrics whenever a checkpoint distribution process
 exists, and record font and dataset licence/provenance details before shipping

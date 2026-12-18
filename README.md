@@ -5,20 +5,22 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.23.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.24.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.23 builds on
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.24 builds on
 the UI-independent Python recognition core, local JSON bridge, full-ASCII
 InkNet training pipeline, native macOS SwiftUI/AppKit shell with a native
 Core ML recognition engine (automatic or selectable, with Python bridge
 fallback), incremental crop-prediction caching, stale-result protection,
-optional Core ML export, and an accessibility pass, and adds local `.app`
+optional Core ML export, and an accessibility pass; it keeps the local `.app`
 packaging with a bundled Core ML model, app icon, and signing/notarization
-hooks. The iPad app is the eventual product target; Windows follows later.
+hooks, and adds an offline evaluation harness for local real-handwriting
+fixtures with per-class metrics, Python/native parity, and regression
+baselines. The iPad app is the eventual product target; Windows follows later.
 
 ## Features
 
@@ -37,6 +39,13 @@ hooks. The iPad app is the eventual product target; Windows follows later.
   and falls back to the Python bridge; Settings lets you choose the backend and
   shows the active engine, model path, and fallback status. Both engines share
   `corrections.json`.
+- **Local evaluation harness.** `python -m ink2text.evaluation` scores local
+  JSONL fixtures of whole-canvas drawings through the Python engine and/or
+  the native Core ML helper. Reports cover whole-string exact match and CER,
+  per-class precision/recall/F1 for all 95 printable ASCII classes, confusion
+  pairs, spacing and line-break precision/recall/F1, engine parity, and
+  baseline regression gates. Fixtures and reports stay local; no samples are
+  uploaded or committed.
 - **Self-contained macOS app bundle.** `make app-package` assembles
   `Ink2Text.app` (and a zip) with `Info.plist`, version metadata, icon, bundled
   context words, and a locally exported Core ML model compiled to `.mlmodelc`.
@@ -149,13 +158,41 @@ retrained. No model weights or datasets are committed. See
 [`MODEL_CARD.md`](docs/MODEL_CARD.md) for the fresh mixed baseline metrics,
 training setup, and current limitations.
 
+### Evaluate on local handwriting fixtures
+
+Fixtures are JSON Lines files of protocol-1 stroke documents with an
+`expected` text string. Keep personal samples and reports out of git (for
+example outside the repo or in the ignored `data/` directory).
+
+```bash
+# Score a checkpoint with the Python engine.
+python -m ink2text.evaluation my-fixtures.jsonl \
+  --checkpoint inknet_byclass.pth --report eval.report.json
+
+# Build the native helper once, then check native Core ML and parity.
+(cd apps/Ink2Text && swift build --product ink2text-native-eval)
+python -m ink2text.evaluation my-fixtures.jsonl \
+  --checkpoint inknet_byclass.pth \
+  --native-eval auto --model inknet_byclass.mlpackage \
+  --report eval.report.json
+
+# Compare a later run against the saved baseline (exit 1 on regression).
+python -m ink2text.evaluation my-fixtures.jsonl \
+  --checkpoint inknet_byclass.pth --report new.report.json \
+  --baseline eval.report.json
+```
+
+`make eval FIXTURES=my-fixtures.jsonl` wraps the Python run. See
+[`docs/EVALUATION.md`](docs/EVALUATION.md) for the fixture schema, metrics,
+report fields, parity rules, and exit codes.
+
 ### Run or package the macOS app
 
 ```bash
 cd apps/Ink2Text
 make run            # development run
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.23.0.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.24.0.zip
 ```
 
 Packaging requires a locally exported Core ML model. By default it uses
@@ -278,6 +315,7 @@ pull request.
 │   │   ├── synthetic.py        # Offline 94-class printable-ASCII glyph dataset
 │   │   └── train.py            # EMNIST + synthetic training, metrics, CLI
 │   ├── bridge.py               # HTTP and stdio JSON bridge
+│   ├── evaluation.py           # Offline fixture evaluation, parity, baselines
 │   ├── paths.py                # Platform data and token directories
 │   ├── support.py              # Donation link foundation (unconfigured)
 │   ├── version.py              # Version and protocol constants
@@ -287,14 +325,16 @@ pull request.
 │   │   ├── Models/             # Document, options, recognition, version
 │   │   └── Bridge/             # Loopback client and bridge process
 │   ├── Sources/Ink2TextNative/ # Swift Core ML recognition engine + pipeline port
+│   ├── Sources/Ink2TextNativeEval/ # Headless native fixture evaluation helper
 │   ├── Sources/Ink2TextStudio/ # Observable drawing and recognition state
 │   ├── Sources/Ink2Text/       # App, Canvas, and Views subfolders
 │   ├── Packaging/              # Info.plist, package-app.sh, AppIcon.icns, icon generator
 │   └── Tests/                  # Contract, native engine, and state tests
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
+│   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
-│   └── SPEC.md                 # Beta 0.23 product and wire specification
+│   └── SPEC.md                 # Beta 0.24 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
@@ -322,6 +362,10 @@ downsampled features stored locally in `corrections.json`; they can be cleared
 from Settings. There are no accounts, analytics, telemetry, or network requests
 during recognition. The only network access in the project is an explicit
 EMNIST dataset download when you run the training command.
+
+The optional evaluation harness is also local-only: it reads local JSONL
+fixture files, writes reports on disk, and makes no uploads. Personal
+handwriting fixtures and reports are never committed to git.
 
 ## Support
 

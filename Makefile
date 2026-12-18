@@ -1,7 +1,10 @@
 PYTHON ?= python3
 RUFF ?= ruff
+FIXTURES ?=
+CHECKPOINT ?= inknet_byclass.pth
+EVAL_ARGS ?=
 
-.PHONY: test lint check train bridge export export-coreml app-test app-smoke app-run app-build app-bundle app-package
+.PHONY: test lint check train bridge export export-coreml eval app-test app-smoke app-run app-build app-bundle app-package
 
 test:
 	$(PYTHON) -m unittest discover -s tests -v
@@ -22,6 +25,12 @@ export:
 
 export-coreml:
 	$(PYTHON) -m ink2text.inknet.model --checkpoint inknet_byclass.pth --coreml inknet_byclass.mlpackage
+
+# Offline evaluation on local JSONL fixtures. Set CHECKPOINT= to skip Python,
+# e.g. EVAL_ARGS="--native-eval auto --model inknet_byclass.mlpackage".
+eval:
+	@test -n "$(FIXTURES)" || { echo "usage: make eval FIXTURES=path/to/fixtures.jsonl [CHECKPOINT=inknet_byclass.pth] [EVAL_ARGS='...']" >&2; exit 2; }
+	$(PYTHON) -m ink2text.evaluation "$(FIXTURES)" $(if $(CHECKPOINT),--checkpoint "$(CHECKPOINT)") $(EVAL_ARGS)
 
 app-test:
 	$(MAKE) -C apps/Ink2Text test

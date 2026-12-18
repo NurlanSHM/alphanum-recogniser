@@ -17,6 +17,7 @@ checkpoint. Test files are grouped by the module they cover:
 - `test_personalize.py` — correction features, persistence, and reranking
 - `test_synthetic.py` — synthetic glyph rendering, augmentation, and dataset validation
 - `test_engine.py` — whole-canvas recognition, locking, and correction learning
+- `test_evaluation.py` — local JSONL fixtures, CER/per-class/confusion/spacing/line-break metrics, Python and native parity, baseline gates, CLI reports
 - `test_bridge.py` — loopback HTTP auth/routes, lock/unlock, corrections, stdio, one-shot CLI
 - `test_support.py` — optional donation link
 - `test_training.py` — EMNIST layout, synthetic mix, rich metrics, worker seeding, model/ONNX contract, safe checkpoints, CLI validation

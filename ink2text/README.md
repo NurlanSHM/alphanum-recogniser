@@ -23,6 +23,7 @@ Swift-side mirror.
   - `train.py` — EMNIST + synthetic training, rich metrics, evaluation CLI
 - Top level:
   - `bridge.py` — loopback HTTP and stdio JSON bridge (recognize, lock, unlock, corrections)
+  - `evaluation.py` — offline local JSONL fixture evaluation, parity, and baselines
   - `paths.py` — platform data/token directories
   - `support.py` — optional donation link
   - `version.py` — version constants
@@ -49,6 +50,9 @@ python -m ink2text.inknet.model --checkpoint inknet_byclass.pth --coreml inknet_
 
 # HTTP bridge for the macOS app or any local client
 python -m ink2text.bridge --serve --checkpoint inknet_byclass.pth
+
+# Offline evaluation on local labelled fixtures (no uploads)
+python -m ink2text.evaluation samples.jsonl --checkpoint inknet_byclass.pth --report eval.report.json
 
 # Persist correction memory somewhere other than the app data directory
 python -m ink2text.bridge --serve --corrections ./corrections.json
