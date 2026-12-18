@@ -22,6 +22,7 @@ checkpoint. Test files are grouped by the module they cover:
 - `test_support.py` — optional donation link
 - `test_training.py` — EMNIST layout, synthetic mix, rich metrics, worker seeding, model/ONNX contract, safe checkpoints, CLI validation
 - `test_package.py` — lazy top-level exports and torch-import isolation boundaries
+- `test_release.py` — packaging notary auth validation, model archive download/checksum/token checks, release workflow wiring, and release docs/licensing checks
 - `_helpers.py` — shared fixtures (not collected as a test)
 
 See [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) for what each source file

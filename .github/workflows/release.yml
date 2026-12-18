@@ -1,0 +1,244 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag matching v<Version.swift> (for example v0.25.0)"
+        required: false
+        type: string
+      draft:
+        description: "Create a draft GitHub Release (manual runs only)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Signed and notarized macOS release
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Resolve and validate release tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version_file="apps/Ink2Text/Sources/Ink2TextCore/Models/Version.swift"
+          version="$(sed -n 's/.*semantic = "\([0-9][0-9.]*\)".*/\1/p' "$version_file" | head -n 1)"
+          [[ -n "$version" ]] || { echo "::error::could not read version from $version_file"; exit 1; }
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="${INPUT_TAG:-v${version}}"
+          fi
+          if [[ "$tag" != "v${version}" ]]; then
+            echo "::error::tag '$tag' does not match app version v${version}"
+            exit 1
+          fi
+          python_version="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' ink2text/version.py)"
+          if [[ "$python_version" != "$version" ]]; then
+            echo "::error::version mismatch: Version.swift is $version, ink2text/version.py is $python_version"
+            exit 1
+          fi
+          {
+            echo "TAG=$tag"
+            echo "VERSION=$version"
+          } >> "$GITHUB_ENV"
+          echo "Release tag: $tag (app version $version)"
+
+      - name: Preflight release secrets
+        env:
+          MODEL_URL: ${{ secrets.INK2TEXT_MODEL_URL }}
+          MODEL_SHA256: ${{ secrets.INK2TEXT_MODEL_SHA256 }}
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPSTORE_CONNECT_API_KEY: ${{ secrets.APPSTORE_CONNECT_API_KEY }}
+          APPSTORE_CONNECT_API_KEY_ID: ${{ secrets.APPSTORE_CONNECT_API_KEY_ID }}
+        run: |
+          set -euo pipefail
+          missing=0
+          check() {
+            local name="$1" value="$2"
+            if [[ -z "$value" ]]; then
+              echo "::error::required secret $name is not configured"
+              missing=1
+            fi
+          }
+          check INK2TEXT_MODEL_URL "$MODEL_URL"
+          check INK2TEXT_MODEL_SHA256 "$MODEL_SHA256"
+          check MACOS_CERTIFICATE_P12 "$MACOS_CERTIFICATE_P12"
+          check MACOS_CERTIFICATE_PASSWORD "$MACOS_CERTIFICATE_PASSWORD"
+          check APPSTORE_CONNECT_API_KEY "$APPSTORE_CONNECT_API_KEY"
+          check APPSTORE_CONNECT_API_KEY_ID "$APPSTORE_CONNECT_API_KEY_ID"
+          if [[ "$missing" -ne 0 ]]; then
+            echo "::error::See docs/RELEASE.md for the required release secrets."
+            exit 1
+          fi
+          if ! [[ "$MODEL_SHA256" =~ ^[0-9A-Fa-f]{64}$ ]]; then
+            echo "::error::INK2TEXT_MODEL_SHA256 must be a 64-character hex SHA-256"
+            exit 1
+          fi
+
+      - name: Download and verify Core ML model artifact
+        env:
+          INK2TEXT_MODEL_URL: ${{ secrets.INK2TEXT_MODEL_URL }}
+          INK2TEXT_MODEL_SHA256: ${{ secrets.INK2TEXT_MODEL_SHA256 }}
+          INK2TEXT_MODEL_TOKEN: ${{ secrets.INK2TEXT_MODEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          model_path="$(apps/Ink2Text/Packaging/fetch-model.sh \
+            --url "$INK2TEXT_MODEL_URL" \
+            --sha256 "$INK2TEXT_MODEL_SHA256" \
+            --output "$RUNNER_TEMP/ink2text-model")"
+          echo "INK2TEXT_COREML=$model_path" >> "$GITHUB_ENV"
+          echo "Verified model archive; extracted $model_path"
+
+      - name: Import Developer ID signing certificate
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keychain_path="$RUNNER_TEMP/ink2text-signing.keychain-db"
+          keychain_password="${KEYCHAIN_PASSWORD:-$(openssl rand -base64 32)}"
+          cert_path="$RUNNER_TEMP/ink2text-cert.p12"
+          printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$cert_path"
+          chmod 600 "$cert_path"
+          security create-keychain -p "$keychain_password" "$keychain_path"
+          echo "KEYCHAIN_PATH=$keychain_path" >> "$GITHUB_ENV"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$keychain_password" "$keychain_path"
+          security import "$cert_path" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$keychain_path"
+          rm -f "$cert_path"
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain_path" >/dev/null
+          existing_keychains="$(security list-keychains -d user | tr -d '"')"
+          # shellcheck disable=SC2086
+          security list-keychain -d user -s "$keychain_path" $existing_keychains
+          identity="$(security find-identity -v -p codesigning "$keychain_path" \
+            | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -n 1)"
+          if [[ -z "$identity" ]]; then
+            echo "::error::MACOS_CERTIFICATE_P12 does not contain a Developer ID Application identity"
+            security find-identity -v -p codesigning "$keychain_path" || true
+            exit 1
+          fi
+          {
+            echo "CODESIGN_IDENTITY=$identity"
+          } >> "$GITHUB_ENV"
+          echo "Signing identity: $identity"
+
+      - name: Configure notarization credentials
+        env:
+          APPSTORE_CONNECT_API_KEY: ${{ secrets.APPSTORE_CONNECT_API_KEY }}
+          APPSTORE_CONNECT_API_KEY_ID: ${{ secrets.APPSTORE_CONNECT_API_KEY_ID }}
+          APPSTORE_CONNECT_API_ISSUER_ID: ${{ secrets.APPSTORE_CONNECT_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          case "$APPSTORE_CONNECT_API_KEY" in
+            *"BEGIN PRIVATE KEY"*) ;;
+            *)
+              echo "::error::APPSTORE_CONNECT_API_KEY must contain the App Store Connect .p8 key text"
+              exit 1
+              ;;
+          esac
+          key_path="$RUNNER_TEMP/AuthKey_${APPSTORE_CONNECT_API_KEY_ID}.p8"
+          printf '%s\n' "$APPSTORE_CONNECT_API_KEY" > "$key_path"
+          chmod 600 "$key_path"
+          {
+            echo "NOTARY_KEY=$key_path"
+            echo "NOTARY_KEY_ID=$APPSTORE_CONNECT_API_KEY_ID"
+            echo "NOTARY_ISSUER=$APPSTORE_CONNECT_API_ISSUER_ID"
+          } >> "$GITHUB_ENV"
+          if [[ -n "$APPSTORE_CONNECT_API_ISSUER_ID" ]]; then
+            echo "Notarization: App Store Connect Team API key $APPSTORE_CONNECT_API_KEY_ID (with issuer)"
+          else
+            echo "Notarization: App Store Connect Individual API key $APPSTORE_CONNECT_API_KEY_ID (no issuer)"
+          fi
+
+      - name: Build, sign, notarize, and package
+        run: make -C apps/Ink2Text package
+
+      - name: Verify stapled archive
+        run: |
+          set -euo pipefail
+          zip="apps/Ink2Text/dist/Ink2Text-${VERSION}.zip"
+          [[ -f "$zip" ]] || { echo "::error::missing release archive: $zip"; exit 1; }
+          verify_dir="$RUNNER_TEMP/ink2text-verify"
+          rm -rf "$verify_dir"
+          mkdir -p "$verify_dir"
+          ditto -x -k "$zip" "$verify_dir"
+          app="$verify_dir/Ink2Text.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          (cd apps/Ink2Text/dist && shasum -a 256 "Ink2Text-${VERSION}.zip" > "Ink2Text-${VERSION}.zip.sha256")
+          rm -rf "$verify_dir"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRAFT: ${{ inputs.draft }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          zip="apps/Ink2Text/dist/Ink2Text-${VERSION}.zip"
+          checksum="${zip}.sha256"
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<EOF
+          **Ink2Text - Beta ${VERSION}** — free, open-source, local-only handwriting-to-text (MIT).
+
+          This release is signed with a Developer ID certificate, notarized by Apple, and stapled. It bundles the native Core ML recognition engine and does not need Python at runtime.
+
+          Verify the download:
+
+          \`\`\`bash
+          shasum -a 256 -c Ink2Text-${VERSION}.zip.sha256
+          spctl --assess --type execute --verbose=2 /Applications/Ink2Text.app
+          xcrun stapler validate /Applications/Ink2Text.app
+          \`\`\`
+
+          Model weights, training datasets, and fonts are not in the source repository. This archive includes the compiled Core ML model built from a checksum-pinned release artifact. See docs/RELEASE.md and docs/MODEL_CARD.md for model asset provenance, credential setup, and licensing notes.
+          EOF
+          args=(release create "$TAG" "$zip" "$checksum" --title "Ink2Text - Beta ${VERSION}" --notes-file "$notes")
+          if [[ "$REF_TYPE" != "tag" ]]; then
+            args+=(--target "$GITHUB_SHA")
+          fi
+          if [[ "${DRAFT:-false}" == "true" ]]; then
+            args+=(--draft)
+          fi
+          gh "${args[@]}"
+          echo "Published release $TAG"
+
+      - name: Clean up signing material
+        if: always()
+        run: |
+          set +e
+          if [[ -n "${KEYCHAIN_PATH:-}" ]]; then
+            security delete-keychain "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
+          fi
+          rm -rf \
+            "$RUNNER_TEMP/ink2text-model" \
+            "$RUNNER_TEMP/ink2text-verify" \
+            "$RUNNER_TEMP"/ink2text-cert.p12 \
+            "$RUNNER_TEMP"/ink2text-signing.keychain-db \
+            "$RUNNER_TEMP"/AuthKey_*.p8 \
+            "$RUNNER_TEMP/release-notes.md"

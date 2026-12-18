@@ -12,6 +12,9 @@ BUNDLE_ID="${BUNDLE_ID:-com.ink2text.Ink2Text}"
 BUILD_NUMBER="${BUILD_NUMBER:-}"
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"
+NOTARY_KEY="${NOTARY_KEY:-}"
+NOTARY_KEY_ID="${NOTARY_KEY_ID:-}"
+NOTARY_ISSUER="${NOTARY_ISSUER:-}"
 ALLOW_MISSING_MODEL="${ALLOW_MISSING_MODEL:-0}"
 SKIP_VERIFY="${SKIP_VERIFY:-0}"
 MAKE_ZIP=0
@@ -39,22 +42,31 @@ Options:
   --sign IDENTITY         codesign identity; "-" is ad-hoc (default: "-")
   --notarize PROFILE      notarytool keychain profile; requires a Developer ID
                           signing identity and submits the zip before stapling
+  --notary-key PATH       App Store Connect API key (.p8) for notarytool;
+                          requires --notary-key-id and a Developer ID identity
+  --notary-key-id ID      App Store Connect API key ID
+  --notary-issuer ID      App Store Connect issuer ID (required for Team keys;
+                          omit for Individual keys)
   --zip                   Also write Ink2Text-<version>.zip
   --allow-missing-model   Package without a Core ML model (development/layout
                           checks only; automatic recognition needs the bridge)
   --skip-verify           Skip running the packaged app's --self-check
   -h, --help              Show this help
 
+Notarization uses either --notarize PROFILE / NOTARY_PROFILE or App Store
+Connect API key auth (--notary-key, --notary-key-id, and optional
+--notary-issuer), never both.
+
 Environment:
   CONFIGURATION, OUTPUT_DIR, INK2TEXT_COREML, BUNDLE_ID, BUILD_NUMBER,
-  CODESIGN_IDENTITY, NOTARY_PROFILE, ALLOW_MISSING_MODEL, SKIP_VERIFY,
-  MODEL, DEVELOPER_DIR
+  CODESIGN_IDENTITY, NOTARY_PROFILE, NOTARY_KEY, NOTARY_KEY_ID, NOTARY_ISSUER,
+  ALLOW_MISSING_MODEL, SKIP_VERIFY, MODEL, DEVELOPER_DIR
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --configuration|--output|--model|--bundle-id|--build-number|--sign|--notarize)
+        --configuration|--output|--model|--bundle-id|--build-number|--sign|--notarize|--notary-key|--notary-key-id|--notary-issuer)
             [[ $# -ge 2 ]] || die "option $1 requires a value"
             case "$1" in
                 --configuration) CONFIGURATION="$2" ;;
@@ -64,6 +76,9 @@ while [[ $# -gt 0 ]]; do
                 --build-number) BUILD_NUMBER="$2" ;;
                 --sign) CODESIGN_IDENTITY="$2" ;;
                 --notarize) NOTARY_PROFILE="$2" ;;
+                --notary-key) NOTARY_KEY="$2" ;;
+                --notary-key-id) NOTARY_KEY_ID="$2" ;;
+                --notary-issuer) NOTARY_ISSUER="$2" ;;
             esac
             shift 2
             ;;
@@ -166,9 +181,25 @@ if [[ -z "${MODEL_SOURCE}" && "${ALLOW_MISSING_MODEL}" != "1" ]]; then
 or pass --model PATH / INK2TEXT_COREML. Use --allow-missing-model only for layout checks."
 fi
 
+NOTARY_AUTH_MODE=0
 if [[ -n "${NOTARY_PROFILE}" ]]; then
+    NOTARY_AUTH_MODE=$((NOTARY_AUTH_MODE + 1))
+fi
+if [[ -n "${NOTARY_KEY}" || -n "${NOTARY_KEY_ID}" || -n "${NOTARY_ISSUER}" ]]; then
+    NOTARY_AUTH_MODE=$((NOTARY_AUTH_MODE + 1))
+    [[ -n "${NOTARY_KEY}" ]] \
+        || die "App Store Connect API key auth requires --notary-key PATH (or NOTARY_KEY)"
+    [[ -n "${NOTARY_KEY_ID}" ]] \
+        || die "App Store Connect API key auth requires --notary-key-id ID (or NOTARY_KEY_ID)"
+    [[ -f "${NOTARY_KEY}" ]] || die "App Store Connect API key not found: ${NOTARY_KEY}"
+    [[ -r "${NOTARY_KEY}" ]] || die "App Store Connect API key is not readable: ${NOTARY_KEY}"
+fi
+if [[ "${NOTARY_AUTH_MODE}" -gt 1 ]]; then
+    die "use either --notarize PROFILE / NOTARY_PROFILE or App Store Connect API key auth (--notary-key, --notary-key-id, optional --notary-issuer), not both"
+fi
+if [[ "${NOTARY_AUTH_MODE}" -eq 1 ]]; then
     [[ "${CODESIGN_IDENTITY}" != "-" && -n "${CODESIGN_IDENTITY}" ]] \
-        || die "--notarize requires a Developer ID signing identity (--sign / CODESIGN_IDENTITY)"
+        || die "notarization requires a Developer ID signing identity (--sign / CODESIGN_IDENTITY)"
 fi
 
 echo "==> Building Ink2Text ${VERSION} (${CONFIGURATION})"
@@ -280,15 +311,24 @@ if [[ -n "${MODEL_SOURCE}" && "${SKIP_VERIFY}" != "1" ]]; then
 fi
 
 ZIP=""
-if [[ "${MAKE_ZIP}" == "1" || -n "${NOTARY_PROFILE}" ]]; then
+if [[ "${MAKE_ZIP}" == "1" || "${NOTARY_AUTH_MODE}" -eq 1 ]]; then
     ZIP="${OUTPUT_DIR}/Ink2Text-${VERSION}.zip"
     rm -f "${ZIP}"
     ditto -c -k --sequesterRsrc --keepParent "${APP}" "${ZIP}"
 fi
 
-if [[ -n "${NOTARY_PROFILE}" ]]; then
+if [[ "${NOTARY_AUTH_MODE}" -eq 1 ]]; then
     echo "==> Submitting archive to Apple notary service"
-    xcrun notarytool submit "${ZIP}" --keychain-profile "${NOTARY_PROFILE}" --wait
+    NOTARY_ARGS=()
+    if [[ -n "${NOTARY_PROFILE}" ]]; then
+        NOTARY_ARGS+=(--keychain-profile "${NOTARY_PROFILE}")
+    else
+        NOTARY_ARGS+=(--key "${NOTARY_KEY}" --key-id "${NOTARY_KEY_ID}")
+        if [[ -n "${NOTARY_ISSUER}" ]]; then
+            NOTARY_ARGS+=(--issuer "${NOTARY_ISSUER}")
+        fi
+    fi
+    xcrun notarytool submit "${NOTARY_ARGS[@]}" --wait "${ZIP}"
     xcrun stapler staple "${APP}"
     xcrun stapler validate "${APP}"
     spctl --assess --type execute --verbose=2 "${APP}"
