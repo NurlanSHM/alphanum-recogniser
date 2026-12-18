@@ -1031,6 +1031,52 @@ final class InkCoreMLClassifierTests: XCTestCase {
         )
     }
 
+    func testLocatorFindsCompiledModelInAppBundleResources() throws {
+        let app = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Ink2Text-\(UUID().uuidString).app")
+        let contents = app.appendingPathComponent("Contents")
+        let resources = contents.appendingPathComponent("Resources")
+        let model = resources.appendingPathComponent("inknet_byclass.mlmodelc")
+        try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: app) }
+
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" \
+        "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>com.ink2text.locator-test</string>
+            <key>CFBundleExecutable</key>
+            <string>Ink2Text</string>
+            <key>CFBundleName</key>
+            <string>Ink2Text</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+        </dict>
+        </plist>
+        """
+        try plist.write(
+            to: contents.appendingPathComponent("Info.plist"),
+            atomically: true,
+            encoding: .utf8
+        )
+        guard let bundle = Bundle(url: app) else {
+            XCTFail("could not open temporary app bundle")
+            return
+        }
+
+        XCTAssertEqual(
+            InkCoreMLModelLocator.defaultModelURL(
+                environment: [:],
+                additionalStarts: [],
+                bundles: [bundle]
+            )?.standardizedFileURL,
+            model.standardizedFileURL
+        )
+    }
+
     func testBundledWordsLoadContext() {
         let context = InkContextModel.loadBundled()
         XCTAssertTrue(context.words.contains("the"))

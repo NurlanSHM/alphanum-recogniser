@@ -287,9 +287,13 @@ public enum InkCoreMLModelLocator {
     }
 
     /// Search the explicit override, app bundles, and repository folders.
+    ///
+    /// `bundles` defaults to `Bundle.main` and the bundled resource module;
+    /// tests can inject a temporary `.app` bundle to verify resource lookup.
     public static func defaultModelURL(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        additionalStarts: [URL] = []
+        additionalStarts: [URL] = [],
+        bundles: [Bundle]? = nil
     ) -> URL? {
         if let override = environment[InkCoreMLContract.environmentVariable],
            !override.isEmpty,
@@ -297,8 +301,9 @@ public enum InkCoreMLModelLocator {
             return url
         }
 
+        let searchBundles = bundles ?? [Bundle.main, Bundle.module]
         var seenBundles = Set<String>()
-        for bundle in [Bundle.main, Bundle.module] {
+        for bundle in searchBundles {
             let key = bundle.bundleURL.path
             guard seenBundles.insert(key).inserted else { continue }
             if let url = modelURL(in: bundle.bundleURL) {

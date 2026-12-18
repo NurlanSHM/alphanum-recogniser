@@ -1,13 +1,14 @@
-# Ink2Text for macOS (SwiftUI foundation)
+# Ink2Text for macOS (native SwiftUI shell)
 
-This folder is the start of the native Ink2Text app: SwiftUI for the shell,
-AppKit for the drawing surface, a native Core ML recognition engine
-(`Ink2TextNative`), and the Python core behind the JSON bridge as fallback.
+This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
+drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
+the Python core behind the JSON bridge as fallback.
 
-It is a development shell, not a packaged release. There is no `.app`, no
-bundled Core ML model, and no App Store build yet. Beta 0.22 ships the Python
-core (including optional Core ML export), the Swift native recognition engine,
-and this SwiftUI macOS foundation.
+Beta 0.23 adds local `.app` packaging: `make package` assembles
+`dist/Ink2Text.app` with its icon, version metadata, bundled context words,
+and a compiled Core ML model supplied from a local export. A signed and
+notarized public release still waits on distribution credentials; no model
+weights are committed to git.
 
 ## What works
 
@@ -49,44 +50,60 @@ and this SwiftUI macOS foundation.
   slider controls, character chips, candidate locks, and crop preview.
 - Clean shutdown of native inference work and the bridge process on quit and on
   `SIGTERM`/`SIGINT`/`SIGHUP`.
+- Local app packaging: `make bundle` / `make package` build a self-contained
+  `dist/Ink2Text.app` (and zip) with `Info.plist`, `AppIcon.icns`, bundled
+  `words.txt`, and a locally exported Core ML model compiled to `.mlmodelc`.
+  Bundles are ad-hoc signed by default, with Developer ID signing and
+  notarization/stapling hooks. `Ink2Text --self-check` verifies model discovery,
+  Core ML inference, bundled context, and native engine setup without opening
+  a window or needing Python.
 
 ## What is deliberately missing
 
-- A published 95-class InkNet checkpoint. Train the default mixed baseline
-  locally with `python -m ink2text.inknet.train` from the repository root and
-  the app will pick up `inknet_byclass.pth`. Retrain checkpoints created before
-  Beta 0.20 (the pooled classifier head is now 4x4 instead of 8x8). The
-  default recipe supervises all 94 non-space classes with EMNIST plus synthetic
-  glyphs; punctuation is not validated on real handwriting yet. Fresh mixed
-  baseline metrics are in [`MODEL_CARD.md`](../../docs/MODEL_CARD.md).
+- A published 95-class InkNet checkpoint or prebuilt Core ML model. Train the
+  default mixed baseline locally with `python -m ink2text.inknet.train` from
+  the repository root and the app will pick up `inknet_byclass.pth`. Retrain
+  checkpoints created before Beta 0.20 (the pooled classifier head is now 4x4
+  instead of 8x8). The default recipe supervises all 94 non-space classes with
+  EMNIST plus synthetic glyphs; punctuation is not validated on real
+  handwriting yet. Fresh mixed baseline metrics are in
+  [`MODEL_CARD.md`](../../docs/MODEL_CARD.md). Export a local
+  `.mlpackage` and packaging compiles it into the app bundle without ever
+  committing weights.
 - Character-level replacement of ranges inside the text editor. Text edits are
   currently a whole-text local override; per-character overrides use manual
   locks and the correction memory.
-- A published/bundled Core ML model. Export a locally trained checkpoint with
-  `python -m ink2text.inknet.model --checkpoint inknet_byclass.pth --coreml inknet_byclass.mlpackage`
-  in a Python 3.12 environment with `requirements-coreml.txt`; the native engine
-  loads it automatically. Without a local model, automatic mode falls back to
-  the Python bridge.
-- App packaging, signing, notarisation, and an app icon.
+- Developer ID signing/notarization credentials and a published release. The
+  packaging script supports `CODESIGN_IDENTITY` and `NOTARY_PROFILE`, but no
+  certificate, notary profile, or prebuilt model is distributed with the repo.
+- An App Store build, a Windows executable, and the iPad app.
+- A bundled Python runtime for the bridge fallback. The packaged app's native
+  Core ML path is self-contained; the Python bridge remains a development
+  fallback that finds a local repository and interpreter via environment
+  variables.
 
 ## Requirements
 
 - macOS 14 or later
 - Xcode (SwiftUI's `@State`/`@Environment` macros need the Xcode toolchain, not
-  only the Command Line Tools)
+  only the Command Line Tools, and packaging uses `xcrun coremlcompiler`)
 - Python 3.12+ with the packages in the repository `requirements.txt` for
   training, Core ML export, and the Python bridge fallback. Native Core ML
-  recognition does not require Python once an exported model exists.
+  recognition and running a packaged app do not require Python. Regenerating
+  the app icon uses Pillow (already in `requirements.txt`) and `iconutil`.
 
 ## Build and run
 
 From this folder:
 
 ```bash
-make run          # build and launch the app
+make run          # build and launch the development app
+make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.23.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
+make clean        # remove Swift build products and dist/
 ```
 
 or directly:
@@ -118,6 +135,78 @@ to `127.0.0.1` only. Override discovery when needed:
 | `INK2TEXT_SUPPORT_URL` | Shows the Support button when set to an `https` URL. |
 | `INK2TEXT_INTEGRATION` | `1` enables the live bridge test. |
 
+## Packaging the app
+
+`make bundle` runs `Packaging/package-app.sh` in release mode and writes:
+
+```text
+dist/Ink2Text.app/Contents/
+├── Info.plist                  # rendered from Packaging/Info.plist
+├── PkgInfo
+├── MacOS/Ink2Text
+└── Resources/
+    ├── AppIcon.icns
+    ├── Ink2Text_Ink2TextNative.bundle/Contents/Resources/words.txt
+    └── inknet_byclass.mlmodelc   # compiled from the local export
+```
+
+The model is never committed. The script looks for a `.mlpackage` or
+`.mlmodelc` at `--model PATH`, `INK2TEXT_COREML`, `MODEL`, or the repository
+root (`inknet_byclass.mlpackage` / `.mlmodelc`). Compile a `.mlpackage` from a
+local checkpoint first:
+
+```bash
+python -m ink2text.inknet.model --checkpoint inknet_byclass.pth --coreml inknet_byclass.mlpackage
+make -C apps/Ink2Text package
+```
+
+The `.mlpackage` is compiled with `xcrun coremlcompiler` into
+`inknet_byclass.mlmodelc` and discovery resolves it from the app bundle
+(`Bundle.main.resourceURL`), so the packaged app needs neither Python nor the
+repository checkout. Without a model, automatic mode still falls back to the
+Python bridge in a development checkout. Passing `--allow-missing-model`
+(or `ALLOW_MISSING_MODEL=1`) is for layout checks such as CI and emits a
+warning.
+
+Useful packaging variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `MODEL` / `INK2TEXT_COREML` | Explicit `.mlpackage`, `.mlmodelc`, or model directory. |
+| `CONFIGURATION` | `release` (default) or `debug` Swift build configuration. |
+| `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
+| `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.23.0`). |
+| `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
+| `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
+| `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |
+
+Sign and notarize a release once credentials exist:
+
+```bash
+CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+NOTARY_PROFILE=ink2text \
+make -C apps/Ink2Text package
+```
+
+The script checks that `Version.swift` and `ink2text/version.py` agree, signs
+the nested resource bundle and app (hardened runtime with a timestamp for
+Developer IDs), and validates the signature. After packaging with a model it
+runs `Ink2Text.app/Contents/MacOS/Ink2Text --self-check` from a temporary
+directory with a clean environment and verifies that the model path is inside
+the bundle and reports `status: ok`. The check loads the bundled context,
+validates the Core ML contract, scores a sample crop, and initialises
+`InkNativeEngine`.
+
+Run the same diagnostic manually after copying the app:
+
+```bash
+/Applications/Ink2Text.app/Contents/MacOS/Ink2Text --self-check
+```
+
+Regenerate `Packaging/AppIcon.icns` with
+`python Packaging/make_icon.py` (Pillow + `iconutil`).
+
 ## Architecture
 
 ```text
@@ -129,9 +218,11 @@ Ink2TextNative    Core ML + CoreGraphics: InkCoreMLClassifier and model
 Ink2TextStudio    StudioModel.swift: @Observable drawing, undo/redo, debounce,
                   generation-guarded recognition, selection, model-view state,
                   backend preference/fallback, connection lifecycle.
-Ink2Text          App/ entry point + support link; Canvas/ AppKit drawing +
-                  VoiceOver canvas + PNG export; Views/ window, inspector,
-                  settings, character crop.
+Ink2Text          App/ entry point, support link, --self-check; Canvas/ AppKit
+                  drawing + VoiceOver canvas + PNG export; Views/ window,
+                  inspector, settings, character crop.
+Packaging         package-app.sh, Info.plist template, AppIcon.icns, and
+                  make_icon.py.
 ```
 
 See [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md) for the file-by-file
@@ -162,8 +253,11 @@ Rules worth keeping:
 validation limits, option ranges, handshake and correction decoding, and (opt-in)
 a real bridge round trip including lock/unlock overrides and correction memory.
 `Tests/Ink2TextNativeTests` covers the Swift segmentation/decoding/lock/correction
-port, Core ML model validation/locator, bundled context, and a local Core ML
-smoke test when a model exists.
+port, Core ML model validation/locator (including `.app/Contents/Resources`
+discovery), bundled context, and a local Core ML smoke test when a model
+exists. CI also assembles a layout-only app bundle and validates its
+`Info.plist`, resources, executable, and ad-hoc signature. `--self-check`
+covers full packaged-bundle model discovery and inference locally.
 `Tests/Ink2TextStudioTests` covers undo/redo, debounce coalescing,
 stale-result rejection after `New Drawing` and for superseded in-flight passes
 in the same document, brush clamping, model-view status, text editing/restore,
@@ -230,6 +324,6 @@ No binary screenshots are committed yet. When preparing documentation images:
 2. Decide how to distribute the mixed 94-class baseline; fresh metrics are in
    [`MODEL_CARD.md`](../../docs/MODEL_CARD.md), and you can train locally
    meanwhile with `python -m ink2text.inknet.train`.
-3. Bundle an exported Core ML model inside the signed app, then package, sign,
-   and notarise macOS releases after the Beta 0.22 native-engine pass; the JSON
-   bridge stays available as a compatibility fallback.
+3. Obtain Developer ID signing and notarization credentials, then publish a
+   signed `Ink2Text.app` release using the packaging hooks; keep the JSON
+   bridge available as a compatibility fallback for development.

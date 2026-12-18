@@ -8,6 +8,12 @@ struct Ink2TextApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var studio = StudioModel()
 
+    init() {
+        if CommandLine.arguments.contains("--self-check") {
+            Ink2TextSelfCheck.run()
+        }
+    }
+
     var body: some Scene {
         WindowGroup("Ink2Text") {
             StudioView()

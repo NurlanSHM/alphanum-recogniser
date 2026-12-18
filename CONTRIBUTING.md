@@ -47,6 +47,12 @@ make -C apps/Ink2Text test       # contract and state tests, no Python needed
 make -C apps/Ink2Text test-all   # also runs the live bridge test
 ```
 
+To check app-bundle assembly without a Core ML model (layout only):
+
+```bash
+make -C apps/Ink2Text bundle CONFIGURATION=debug ALLOW_MISSING_MODEL=1
+```
+
 ## Pull requests
 
 Medium and major code changes must go through a pull request; do not commit
@@ -86,10 +92,11 @@ a pull request.
 
 Do not commit:
 
-- `*.pth`, `*.pt`, `*.onnx`, or `*.mlpackage` files (or report files)
+- `*.pth`, `*.pt`, `*.onnx`, `*.mlpackage`, `*.mlmodelc`, or report files
 - EMNIST data under `data/`
 - generated training reports (`*.report.json`)
-- Swift build products under `apps/Ink2Text/.build/`
+- Swift build products under `apps/Ink2Text/.build/` and bundles under
+  `apps/Ink2Text/dist/` or `*.app/`
 - local environment files or virtual environments
 
 These are ignored by `.gitignore` and are not part of the source distribution.
