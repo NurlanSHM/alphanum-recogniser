@@ -175,9 +175,9 @@ echo "==> Building Ink2Text ${VERSION} (${CONFIGURATION})"
 (cd "${APP_ROOT}" && swift build -c "${CONFIGURATION}" --product Ink2Text)
 BIN_DIR="$(cd "${APP_ROOT}" && swift build -c "${CONFIGURATION}" --show-bin-path)"
 EXECUTABLE="${BIN_DIR}/Ink2Text"
-RESOURCE_BUNDLE="${BIN_DIR}/Ink2Text_Ink2TextNative.bundle"
+RESOURCE_SOURCE="${APP_ROOT}/Sources/Ink2TextNative/Resources/words.txt"
 [[ -x "${EXECUTABLE}" ]] || die "missing built executable: ${EXECUTABLE}"
-[[ -d "${RESOURCE_BUNDLE}" ]] || die "missing built resource bundle: ${RESOURCE_BUNDLE}"
+[[ -f "${RESOURCE_SOURCE}" ]] || die "missing bundled context words: ${RESOURCE_SOURCE}"
 
 mkdir -p "${OUTPUT_DIR}"
 OUTPUT_DIR="$(cd "${OUTPUT_DIR}" && pwd)"
@@ -187,9 +187,35 @@ RESOURCE_BUNDLE_DEST="${RESOURCES}/Ink2Text_Ink2TextNative.bundle"
 MODEL_DEST="${RESOURCES}/inknet_byclass.mlmodelc"
 
 rm -rf "${APP}"
-mkdir -p "${APP}/Contents/MacOS" "${RESOURCES}"
+mkdir -p "${APP}/Contents/MacOS" "${RESOURCES}" "${RESOURCE_BUNDLE_DEST}/Contents/Resources"
 install -m 755 "${EXECUTABLE}" "${APP}/Contents/MacOS/Ink2Text"
-ditto "${RESOURCE_BUNDLE}" "${RESOURCE_BUNDLE_DEST}"
+install -m 644 "${RESOURCE_SOURCE}" "${RESOURCE_BUNDLE_DEST}/Contents/Resources/words.txt"
+# Build the resource bundle explicitly rather than copying SwiftPM's build
+# output: older SwiftPM releases omit Info.plist, which makes codesign reject
+# the nested bundle and can confuse Foundation bundle lookup.
+cat > "${RESOURCE_BUNDLE_DEST}/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleIdentifier</key>
+    <string>ink2text.Ink2TextNative.resources</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Ink2Text_Ink2TextNative</string>
+    <key>CFBundlePackageType</key>
+    <string>BNDL</string>
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+        <string>MacOSX</string>
+    </array>
+</dict>
+</plist>
+PLIST
+plutil -lint "${RESOURCE_BUNDLE_DEST}/Contents/Info.plist" >/dev/null
 ditto "${SCRIPT_DIR}/AppIcon.icns" "${RESOURCES}/AppIcon.icns"
 printf 'APPL????' > "${APP}/Contents/PkgInfo"
 

@@ -62,6 +62,7 @@ jobs:
       - name: Validate app bundle
         run: |
           plutil -lint dist/Ink2Text.app/Contents/Info.plist
+          plutil -lint dist/Ink2Text.app/Contents/Resources/Ink2Text_Ink2TextNative.bundle/Contents/Info.plist
           test -x dist/Ink2Text.app/Contents/MacOS/Ink2Text
           test -f dist/Ink2Text.app/Contents/Resources/Ink2Text_Ink2TextNative.bundle/Contents/Resources/words.txt
           test -f dist/Ink2Text.app/Contents/Resources/AppIcon.icns
