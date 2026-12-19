@@ -284,6 +284,30 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(payload["lines"][0]["characters"][0]["char"], "H")
         self.assertIn("bbox", payload["lines"][0])
 
+    def test_line_geometry_resolves_case_without_touching_confidence(self):
+        short = make_stroke("c", 10, 52, 10, 90)
+        tall = make_stroke("l", 50, 10, 50, 90)
+        document = make_document(short, tall)
+        classifier = FakeClassifier(
+            [[("C", 0.55), ("c", 0.50)], [("l", 0.99)]],
+            [[("C", 0.55), ("c", 0.50)], [("l", 0.99)]],
+        )
+        engine = Engine(classifier)
+
+        shaped = engine.recognize(document, RecognitionOptions(stable_frames=1))
+        self.assertEqual(shaped.text, "cl")
+        self.assertEqual(shaped.lines[0].characters[0].confidence, 0.50)
+        self.assertEqual(
+            shaped.lines[0].characters[0].candidates[0][0],
+            "C",
+        )
+
+        plain = engine.recognize(
+            document,
+            RecognitionOptions(context=False, stable_frames=1),
+        )
+        self.assertEqual(plain.text, "Cl")
+
 
 if __name__ == "__main__":
     unittest.main()

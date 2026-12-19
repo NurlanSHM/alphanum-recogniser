@@ -6,6 +6,7 @@ import bisect
 import math
 import threading
 from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -255,8 +256,15 @@ def decode(
     context: ContextModel | None = None,
     spaces_before: list[bool] | None = None,
     beam_width: int = 8,
+    geometry: Sequence[Mapping[str, float] | None] | None = None,
 ) -> list[str]:
-    """Beam-search the candidate lattice, honouring locked characters."""
+    """Beam-search the candidate lattice, honouring locked characters.
+
+    ``geometry`` optionally supplies per-position, per-character soft score
+    adjustments (see :mod:`ink2text.recognition.geometry`).  They are applied
+    to the beam score only, leaving raw model probabilities and locking
+    behaviour untouched.
+    """
     if not candidates:
         return []
 
@@ -282,6 +290,13 @@ def decode(
                 score = new_log
                 if context is not None:
                     score += context.score_sequence(new_chars, prefix_spaces)
+                if geometry is not None:
+                    for position, chosen_char in enumerate(new_chars):
+                        if position >= len(geometry):
+                            break
+                        mapping = geometry[position]
+                        if mapping is not None:
+                            score += float(mapping.get(chosen_char, 0.0))
                 expanded.append((score, new_chars, new_log))
 
         expanded.sort(key=lambda item: item[0], reverse=True)

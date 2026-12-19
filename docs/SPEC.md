@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.27 specification
+# Ink2Text — Beta 0.28 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.27**
+Version display: **Ink2Text - Beta 0.28**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,8 +13,9 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, with patch releases such as `0.27.1` for fixes. The
-product stays in beta until a signed, notarized distribution exists.
+`0.25`, `0.26`, `0.27`, `0.28`, with patch releases such as `0.28.1` for
+fixes. The product stays in beta until a signed, notarized distribution
+exists.
 
 ## 2. Locked decisions
 
@@ -152,7 +153,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.27.0",
+  "version": "0.28.0",
   "text": "Hi",
   "lines": [
     {
@@ -210,7 +211,11 @@ applies to the drawing where it was made and lasts until it is released.
    (lowercase word and prefix bonuses from the bundled list, derived character
    trigrams, sentence-aware initial-uppercase and uppercase/mixed-case
    penalties favoring lowercase output, standalone-`I` bonus, digit/letter
-   priors, and case-consistency transitions), and locks.
+   priors, and case-consistency transitions), line-relative glyph geometry
+   cues (short x-height glyphs favour lowercase and disfavour uppercase/digits;
+   full-height glyphs disfavour x-height lowercase; uniform or isolated lines
+   stay neutral), and locks. Geometry adjustments run when context is enabled
+   and affect beam scores only; they never rewrite raw candidate confidences.
 8. Observe confidence; lock stable characters at or above the threshold.
    Manual overrides take precedence, are never marked stale, and record a
    compact crop feature when the crop is known.
@@ -225,13 +230,17 @@ instead of pretending certainty.
 - Input: `1×64×64` grayscale, values in `[0, 1]`.
 - Output: 95 logits; softmax is applied before export.
 - Compact CNN with batch norm and dropout: three stride-2 pooling stages,
-  `AdaptiveAvgPool2d((4, 4))`, and a 2048 -> 256 -> 95 classifier head
-  (688,447 parameters total since Beta 0.20).
+  a lightweight channel and spatial attention block (CBAM-style: squeeze
+  ratio 8 channel MLP plus a 3x3 spatial gate over channel mean/max) after
+  each stage, `AdaptiveAvgPool2d((4, 4))`, and a 2048 -> 256 -> 95
+  classifier head (694,132 parameters total since Beta 0.28).
 - Checkpoints are plain state dictionaries with primitive metadata, loaded with
   `torch.load(..., weights_only=True)` by default; legacy pickle files require an
-  explicit `allow_legacy=True` opt-in. The 4x4 pooled head is incompatible with
-  checkpoints from Beta 0.19 and earlier (8x8 head, 2,261,311 parameters), so
-  retrain them with the current trainer.
+  explicit `allow_legacy=True` opt-in. The Beta 0.28 attention blocks are
+  incompatible with earlier checkpoints (Beta 0.20 to 0.27 had the same 4x4
+  pooled head without attention and 688,447 parameters; Beta 0.19 and earlier
+  used an 8x8 head with 2,261,311 parameters), so retrain them with the
+  current trainer.
 - Export: ONNX opset 17 with input `image_0_1` `[N, 1, 64, 64]` and output
   `probabilities` `[N, 95]`. Optional Core ML export writes an mlprogram
   `.mlpackage` with input `image_0_1` `[1, 1, 64, 64]` and output
@@ -245,7 +254,7 @@ Data plan:
   fonts, with affine jitter and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
-- Local corrections stay on the device. No sample upload in 0.27.
+- Local corrections stay on the device. No sample upload in 0.28.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
@@ -602,6 +611,29 @@ build. The Support button is for the macOS build; the iPad build uses an
   and byte parity.
 - Updates version metadata to 0.27 and README/SPEC/ARCHITECTURE/MODEL_CARD
   references; no model, wire schema, or lock-contract changes.
+
+### 0.28 — Attention feature extractor and line-relative case geometry
+
+- Adds `BasicAttention` to InkNet after each of its three convolutional
+  stages: channel squeeze-and-excitation (reduction ratio 8 via 1x1
+  convolutional gates) and a 3x3 spatial gate from channel mean/max. The
+  model grows to 694,132 parameters; ONNX/Core ML `[N, 1, 64, 64]` ->
+  `[N, 95]` contracts, normalisation/softmax placement, and wire schema stay
+  unchanged. Beta 0.27 and earlier checkpoints must be retrained.
+- Adds a soft line-relative geometry prior in Python (`geometry.py`) and
+  Swift (`InkGeometryPrior.swift`), applied during beam decoding only. Lines
+  that mix short x-height clusters (22%-82% of the tallest box) with
+  full-height clusters (>=90%) softly favour lowercase on short glyphs and
+  disfavour x-height lowercase on tall glyphs; isolated characters, tiny
+  punctuation, and uniform-height lines stay neutral. Raw candidate
+  probabilities, displayed confidences, the 95% lock threshold, manual
+  overrides, and context-off behavior are unchanged.
+- Fixes the trainer's default `--data` path to the repository-root `data/`
+  directory and updates tests/docs/version metadata to 0.28.
+- The local 8-epoch reference run reaches 86.68% EMNIST top-1, 73.05% macro
+  F1, and 91.79% synthetic-holdout top-1 (90.13% macro F1); see
+  `docs/MODEL_CARD.md` for the epoch table, confusions, and comparison with
+  the earlier attention-free baseline.
 
 ## 11. Risks
 

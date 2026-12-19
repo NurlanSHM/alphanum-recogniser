@@ -1,4 +1,4 @@
-# Ink2Text bundled context word list (Beta 0.27).
+# Ink2Text bundled context word list (Beta 0.28).
 #
 # Source: /usr/share/dict/web2 (Webster's Second International, 1934;
 # copyright lapsed according to the supplier's README), filtered to lowercase

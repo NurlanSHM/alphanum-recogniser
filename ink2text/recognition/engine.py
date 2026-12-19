@@ -18,6 +18,7 @@ from .decode import (
     decode,
     normalize_candidates,
 )
+from .geometry import geometry_adjustments
 from .personalize import CorrectionMemory, extract_feature
 from .render import render_cluster
 from .segment import (
@@ -348,11 +349,17 @@ class Engine:
                     is not None
                 }
                 spaces = [cluster.space_before for cluster in line.characters]
+                geometry = (
+                    geometry_adjustments([cluster.bbox for cluster in line.characters])
+                    if options.context
+                    else None
+                )
                 chars = decode(
                     line_candidates,
                     locked=locked,
                     context=self.context if options.context else None,
                     spaces_before=spaces,
+                    geometry=geometry,
                 )
 
                 characters: list[CharacterResult] = []

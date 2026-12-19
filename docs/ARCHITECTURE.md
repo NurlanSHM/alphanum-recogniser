@@ -81,7 +81,7 @@ README).
 │   ├── EVALUATION.md             Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
 │   ├── RELEASE.md                Release secrets, model pipeline, licensing
-│   └── SPEC.md                   Beta 0.27 product/wire specification
+│   └── SPEC.md                   Beta 0.28 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── evaluation.py             Offline local fixture evaluation, parity, baselines
@@ -131,7 +131,8 @@ README).
 | `strokes.py` | `Point`, `Stroke`, `BBox`, `InkDocument`, and strict JSON validation/limits. |
 | `segment.py` | Groups strokes into line bands, merges strokes into characters, infers spaces and line breaks. |
 | `render.py` | Draws one cluster or a whole document to a PIL image; creates centred 64x64 crops for the model. |
-| `decode.py` | Candidate normalisation, beam-search decoding, soft word/prefix/trigram/sentence-aware case/class/standalone-`I` context model, automatic and manual locks (`LockStore`). |
+| `decode.py` | Candidate normalisation, beam-search decoding, soft word/prefix/trigram/sentence-aware case/class/standalone-`I` context model, optional per-position geometry adjustments, automatic and manual locks (`LockStore`). |
+| `geometry.py` | Line-relative glyph height cues for soft case/digit disambiguation (`geometry_adjustments`): mild score nudges only when a line mixes short x-height and full-height clusters; raw probabilities, confidences, and locks are untouched. Mirrored by Swift `InkGeometryPrior.swift`. |
 | `personalize.py` | Local correction memory: compact crop features, atomic JSON persistence, cosine matching, soft candidate reranking, clearable stats. |
 | `engine.py` | Whole-canvas contract: runs segmentation, renders crops, batches uncached crops through the classifier while reusing a bounded pixel-keyed prediction cache, applies correction memory and automatic/manual locks, learns from manual overrides, returns positioned `RecognitionResult`. |
 | `data/words.txt` | Bundled context list (222,036 lowercase ASCII words ≤14 chars: filtered 1934 `web2` plus curated modern/technical terms and contractions). `decode.load_context()` derives character trigram scores from it and uses sorted binary search for prefix guidance. |
@@ -140,7 +141,7 @@ README).
 
 | File | Responsibility |
 | --- | --- |
-| `model.py` | `InkNet` CNN with a 4x4 pooled classifier head, `TorchClassifier` safe checkpoint loader/inference (opting into prediction caching), ONNX export with normalisation and softmax inside the graph, and optional lazy-imported Core ML `mlprogram` export. |
+| `model.py` | `InkNet` CNN with three CBAM-style channel/spatial attention blocks, a 4x4 pooled classifier head, `TorchClassifier` safe checkpoint loader/inference (opting into prediction caching), ONNX export with normalisation and softmax inside the graph, and optional lazy-imported Core ML `mlprogram` export. |
 | `preprocess.py` | Torch-free shared glyph framing (`fit_glyph`), NumPy normalisation (`glyph_array`/`input_array`), and Pillow stroke-weight/affine augmentation. |
 | `synthetic.py` | Torch-free local-font renderer and balanced deterministic dataset for all 94 non-space printable ASCII glyphs; optional extra font paths. |
 | `train.py` | EMNIST ByClass download/IDX parsing and label mapping, per-worker RNG seeding, torch dataset wrappers (`_TorchSynthetic`), synthetic mix/`--synthetic-only`, rich evaluation metrics (macro/weighted precision/recall/F1, per-class metrics, unseen classes, confusion pairs, synthetic holdout), atomic primitive-metadata checkpoint saving, CLI (`python -m ink2text.inknet.train`). |
@@ -188,7 +189,8 @@ fixture schema, metrics, parity, and baseline rules.
 | `InkSegmenter.swift` | Swift port of `segment.py`: line bands, character clusters, spaces, and geometry ordering. |
 | `InkGlyph.swift` | 64x64 glyph storage, quantised area-average features, and CoreGraphics crop rendering mirroring `render.py`/`personalize.py`. |
 | `InkContextModel.swift` | Bundled `Resources/words.txt` loading (cached, lowercased, sorted for binary-search prefix checks) and sentence-aware word/prefix/case/standalone-`I`/trigram priors mirroring Python `ContextModel`. |
-| `InkDecoder.swift` | Candidate normalisation, beam decoding, context scoring, and `InkLockStore` auto/manual locks. |
+| `InkDecoder.swift` | Candidate normalisation, beam decoding, context and geometry-prior scoring, and `InkLockStore` auto/manual locks. |
+| `InkGeometryPrior.swift` | Swift mirror of `geometry.py`: line-relative short/tall glyph height adjustments for soft case/digit disambiguation without changing candidate confidences or locks. |
 | `InkCorrectionMemory.swift` | Local correction prototypes, atomic JSON persistence, cosine matching, soft reranking, and validation matching `personalize.py`. |
 | `InkCoreMLClassifier.swift` | `InkGlyphClassifier` protocol, Core ML wrapper validating the fixed input/output contract, `InkCoreMLModelLocator`, and `INK2TEXT_COREML`/bundle/repository discovery. |
 | `InkNativeEngine.swift` | Actor conforming to `InkRecognitionEngine`: full-canvas pipeline, opt-in pixel-keyed prediction cache, warnings, health/version, overrides, and correction learning/clearing. |
@@ -283,9 +285,9 @@ actions all stay local; corrections are cleared through the active engine
 | `tests/test_strokes.py` | Document JSON round trip and validation errors |
 | `tests/test_segment.py` | Characters, spaces, dots/crossbars, line bands |
 | `tests/test_render.py` | 64x64 cluster crops and full-document export |
-| `tests/test_decode.py` | Candidate normalisation, word/prefix/trigram/sentence-aware case/standalone-`I` context decoding, word-list parity/content, automatic and manual locks |
+| `tests/test_decode.py` | Candidate normalisation, word/prefix/trigram/sentence-aware case/standalone-`I` context decoding, line-relative geometry prior, word-list parity/content, automatic and manual locks |
 | `tests/test_personalize.py` | Correction features, persistence, validation, and candidate reranking |
-| `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, correction learning, warnings, crop prediction cache, JSON shape |
+| `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, correction learning, warnings, crop prediction cache, line geometry case disambiguation, JSON shape |
 | `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, corrections, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_evaluation.py` | Local JSONL fixture validation, CER/per-class/confusion/spacing/line-break metrics, Python engine evaluation, baseline gating, native helper invocation/parity, CLI reports and exit codes |
 | `tests/test_support.py` | Optional donation link behaviour |
@@ -296,6 +298,7 @@ actions all stay local; corrections are cleared through the active engine
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options and segmentation ratios, response and health decoding |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |
 | `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/locks/correction memory, native fixture evaluation (`InkNativeEvaluation`), Core ML contract/model locator (including `.app/Contents/Resources`), bundled context, live local Core ML smoke |
+| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkGeometryPriorTests.swift` | Swift geometry-prior rules and parity with Python, neutral single/uniform lines, beam scoring without rewriting raw candidates |
 | `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, old-document and superseded in-flight stale results, model-view state, override actions, text edits, correction summary, segmentation options, backend preference/fallback, live engine integration |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake

@@ -186,11 +186,15 @@ public actor InkNativeEngine: InkRecognitionEngine {
             }
 
             let spaces = line.characters.map(\.spaceBefore)
+            let geometry = (options.context ?? true)
+                ? InkGeometryPrior.adjustments(for: line.characters.map(\.bbox))
+                : nil
             let chars = InkCandidateDecoder.decode(
                 lineCandidates,
                 locked: locked,
                 context: (options.context ?? true) ? context : nil,
-                spacesBefore: spaces
+                spacesBefore: spaces,
+                geometry: geometry
             )
 
             var characters: [InkCharacter] = []
