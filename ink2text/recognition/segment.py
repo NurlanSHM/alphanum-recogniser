@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from .strokes import BBox, InkDocument, Stroke
 
 DEFAULT_SPACE_RATIO = 0.60
-DEFAULT_CHAR_GAP_RATIO = 0.30
+DEFAULT_CHAR_GAP_RATIO = 0.06
 DEFAULT_LINE_GAP_RATIO = 0.45
 MIN_JOIN_OVERLAP_RATIO = 0.25
 MAX_LINE_SPAN_FACTOR = 1.6

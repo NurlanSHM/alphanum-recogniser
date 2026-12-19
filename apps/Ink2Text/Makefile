@@ -18,7 +18,7 @@ MODEL ?=
 PACKAGER := ./Packaging/package-app.sh
 PACKAGE_ARGS = --configuration "$(CONFIGURATION)" $(if $(MODEL),--model "$(MODEL)")
 
-.PHONY: build test test-all smoke run clean bundle package
+.PHONY: build test test-all smoke run clean bundle package dev dev-install xcode
 
 bundle package: export CONFIGURATION := $(CONFIGURATION)
 bundle package: export ALLOW_MISSING_MODEL := $(ALLOW_MISSING_MODEL)
@@ -49,6 +49,21 @@ bundle:
 
 package:
 	$(PACKAGER) $(PACKAGE_ARGS) --zip
+
+# Fast local debug build. Writes to dist/dev so it does not replace a release
+# bundle, and allows a missing model so the Python bridge can be used while
+# iterating on UI code.
+dev:
+	$(PACKAGER) --configuration debug --allow-missing-model $(if $(MODEL),--model "$(MODEL)") --output "$(CURDIR)/dist/dev"
+	open "$(CURDIR)/dist/dev/Ink2Text.app"
+
+# Build, install, and open a standalone debug app in ~/Applications.
+dev-install:
+	./Packaging/install-dev-app.sh
+
+# Open the Swift package in Xcode for breakpoints and the view debugger.
+xcode:
+	open "$(CURDIR)/Package.swift"
 
 clean:
 	swift package clean

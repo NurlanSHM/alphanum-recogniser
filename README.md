@@ -5,13 +5,13 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.25.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.28.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.25 builds on
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.28 builds on
 the UI-independent Python recognition core, local JSON bridge, full-ASCII
 InkNet training pipeline, native macOS SwiftUI/AppKit shell with a native
 Core ML recognition engine (automatic or selectable, with Python bridge
@@ -19,10 +19,20 @@ fallback), incremental crop-prediction caching, stale-result protection,
 optional Core ML export, and an accessibility pass; it keeps the local `.app`
 packaging with a bundled Core ML model, app icon, and signing/notarization
 hooks, adds an offline evaluation harness for local real-handwriting fixtures
-with per-class metrics, Python/native parity, and regression baselines, and
-adds a tag/manual signed-release workflow with App Store Connect API-key
-notarization and checksum-pinned model artifact download. The iPad app is the
-eventual product target; Windows follows later.
+with per-class metrics, Python/native parity, and regression baselines, adds a
+tag/manual signed-release workflow with App Store Connect API-key
+notarization and checksum-pinned model artifact download, adds local debug
+app targets (`make app-dev`, `make app-dev-install`, `make app-xcode`), and
+fixes native glyph orientation and close-letter segmentation. Beta 0.27 adds
+a 222,036-word bundled context vocabulary with prefix guidance and
+sentence-aware casing and standalone-`I` priors to reduce letter and case
+mix-ups while keeping confident model choices primary. Beta 0.28 adds
+lightweight three-stage channel and spatial (CBAM-style) attention to InkNet
+to help the model focus on handwritten stroke features, plus a soft
+line-relative glyph-height prior that helps casing on mixed-case lines
+without changing raw confidences or locks; the architecture change requires
+retraining earlier checkpoints. The iPad app is the eventual product target;
+Windows follows later.
 
 ## Features
 
@@ -30,6 +40,16 @@ eventual product target; Windows follows later.
   stroke document and returns lines, characters, bounding boxes, candidates,
   and confidence. Internally it segments strokes into lines and character
   clusters and classifies normalised 64x64 crops.
+- **Attention-equipped InkNet.** Three lightweight CBAM-style blocks combine
+  channel squeeze-and-excitation with spatial stroke gating across the
+  32/64/128-channel stages before the fixed 4x4 pool and 2048 -> 256 -> 95
+  head. The 64x64-to-95 contract stays unchanged for ONNX, Core ML, and the
+  local app.
+- **Line-aware casing.** In Python and Swift, when context is enabled, lines
+  that mix short x-height clusters with full-height clusters softly prefer
+  lowercase forms on short glyphs and penalise x-height lowercase on
+  full-height glyphs. It is a beam-scoring prior only: raw candidate
+  probabilities, the 95% auto-lock rule, and manual overrides are unchanged.
 - **Incremental recognition.** `Engine` caches predictions by rendered crop
   pixels and batches only changed 64x64 crops, so earlier characters are not
   re-classified while later ones are being drawn. The Swift shell also drops
@@ -54,6 +74,10 @@ eventual product target; Windows follows later.
   `--self-check` verifies model discovery, contract validation, bundled words,
   and inference without Python or the repository checkout. Bundles are ad-hoc
   signed locally, with Developer ID signing and notarization hooks available.
+- **Local debug app.** `make app-dev` builds `dist/dev/Ink2Text.app` and opens
+  it, `make app-dev-install` installs `~/Applications/Ink2Text Dev.app` with
+  bundle ID `com.ink2text.Ink2Text.Dev` and the local Core ML model, and
+  `make app-xcode` opens `Package.swift` for breakpoints and the view debugger.
 - **Signed release workflow.** `.github/workflows/release.yml` runs on pushed
   `v*` tags or by manual dispatch: validates tag/version parity, downloads a
   SHA-256-pinned Core ML model archive (optional bearer token) with
@@ -81,10 +105,13 @@ eventual product target; Windows follows later.
   correction memory (`corrections.json` in the app data directory). Similar
   crops get a soft candidate boost in later drawings; nothing is uploaded and
   Settings shows the learned sample count with a clear action.
-- **Context disambiguation.** A candidate lattice combines the bundled word
-  list and its derived character trigram scores with letter/digit and
-  case-consistency priors for look-alikes such as `O/0`, `l/1/I`, `S/5`,
-  `Z/2`, and `B/8`.
+- **Context disambiguation.** A candidate lattice combines a bundled
+  222,036-word context list and derived character trigram scores with scaled
+  prefix guidance, sentence-aware casing penalties that favor lowercase
+  against the model's uppercase bias, a standalone-`I` bonus, and
+  letter/digit priors for look-alikes such as `O/0`, `l/1/I`, `S/5`, `Z/2`,
+  and `B/8`. Context stays soft, so titlecase, all-caps, codes, and confident
+  model choices still win.
 - **Segmentation controls.** Settings exposes space, character-gap, and
   line-gap thresholds with a reset; changing an option triggers a fresh
   recognition pass.
@@ -164,9 +191,10 @@ Python 3.12; install `requirements-coreml.txt` in that environment, or run
 Core ML callers score one crop per `prediction` call.
 
 Training uses MPS automatically on Apple silicon and falls back to CUDA or CPU.
-InkNet has used the smaller 4x4 pooled classifier head (688,447 parameters)
-since Beta 0.20, so checkpoints from Beta 0.19 and earlier need to be
-retrained. No model weights or datasets are committed. See
+InkNet's current 4x4 pooled head with three-stage attention has 694,132
+parameters (Beta 0.28), so checkpoints from Beta 0.27 and earlier—including
+the attention-free 688,447-parameter head—must be retrained. No model weights
+or datasets are committed. See
 [`MODEL_CARD.md`](docs/MODEL_CARD.md) for the fresh mixed baseline metrics,
 training setup, and current limitations.
 
@@ -203,9 +231,17 @@ report fields, parity rules, and exit codes.
 ```bash
 cd apps/Ink2Text
 make run            # development run
+make dev            # debug build in dist/dev + open it
+make dev-install    # install and open ~/Applications/Ink2Text Dev.app
+make xcode          # open Package.swift in Xcode
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.25.0.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.28.0.zip
 ```
+
+For a double-clickable debug app without opening a terminal, run
+`make app-dev-install` from the repository root, or use the **Ink2Text Dev**
+app in `~/Applications` after it is installed. The debug app uses a separate
+bundle identifier from release builds and bundles the local model.
 
 Packaging requires a locally exported Core ML model. By default it uses
 `inknet_byclass.mlpackage` from the repository root (or `--model` /
@@ -272,9 +308,9 @@ current pipeline without changing clients.
 
 Checkpoints are loaded with `torch.load(..., weights_only=True)` by default and
 must contain only tensors and primitive metadata; legacy pickle files require
-an explicit `allow_legacy=True` opt-in. InkNet uses a 4x4 pooled classifier
-head (688,447 parameters) since Beta 0.20; checkpoints trained with the earlier
-8x8 head must be retrained.
+an `allow_legacy=True` opt-in. InkNet uses a 4x4 pooled classifier head with
+three-stage attention (694,132 parameters) since Beta 0.28; checkpoints
+trained before Beta 0.28 (including the earlier 8x8 head) must be retrained.
 
 For a file-by-file map of the Python package, Swift shell, tests, and "where to
 change what", see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The full wire
@@ -326,7 +362,7 @@ pull request.
 │   │   ├── decode.py           # Candidate lattice, context, auto/manual locks
 │   │   ├── personalize.py      # Local correction memory and crop reranking
 │   │   ├── engine.py           # Whole-canvas contract and crop prediction cache
-│   │   └── data/words.txt      # Small bundled context word list
+│   │   └── data/words.txt      # Bundled lowercase context list (222,036 words)
 │   ├── inknet/                 # Model and training (torch-importing modules)
 │   │   ├── model.py            # InkNet definition, checkpoints, ONNX/Core ML export
 │   │   ├── preprocess.py       # Shared crop framing, normalisation, augmentation
@@ -346,14 +382,14 @@ pull request.
 │   ├── Sources/Ink2TextNativeEval/ # Headless native fixture evaluation helper
 │   ├── Sources/Ink2TextStudio/ # Observable drawing and recognition state
 │   ├── Sources/Ink2Text/       # App, Canvas, and Views subfolders
-│   ├── Packaging/              # Info.plist, package-app.sh, fetch-model.sh, icon
+│   ├── Packaging/              # Info.plist, package-app.sh, install-dev-app.sh, fetch-model.sh, icon
 │   └── Tests/                  # Contract, native engine, and state tests
 ├── docs/
 │   ├── ARCHITECTURE.md         # Flow and file-by-file ownership map
 │   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
 │   ├── RELEASE.md              # Release secrets, model pipeline, licensing
-│   └── SPEC.md                 # Beta 0.25 product and wire specification
+│   └── SPEC.md                 # Beta 0.28 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI

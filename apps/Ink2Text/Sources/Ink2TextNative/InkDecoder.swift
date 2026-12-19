@@ -43,7 +43,8 @@ public enum InkCandidateDecoder {
         locked: [Int: String] = [:],
         context: InkContextModel? = nil,
         spacesBefore: [Bool]? = nil,
-        beamWidth: Int = 8
+        beamWidth: Int = 8,
+        geometry: [[String: Double]]? = nil
     ) -> [String] {
         guard !candidates.isEmpty else { return [] }
         let spaces = spacesBefore ?? Array(repeating: false, count: candidates.count)
@@ -80,6 +81,14 @@ public enum InkCandidateDecoder {
                     if let context {
                         let prefix = Array(spaces.prefix(index + 1))
                         score += context.scoreSequence(chars, spacesBefore: prefix)
+                    }
+                    if let geometry {
+                        for (position, chosenChar) in chars.enumerated() {
+                            guard position < geometry.count else { break }
+                            if let adjustment = geometry[position][chosenChar] {
+                                score += adjustment
+                            }
+                        }
                     }
                     expanded.append(
                         (

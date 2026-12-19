@@ -157,8 +157,6 @@ public enum InkGlyphRenderer {
                 height: newHeight
             ) else { return }
             context.interpolationQuality = .high
-            context.translateBy(x: 0, y: CGFloat(newHeight))
-            context.scaleBy(x: 1, y: -1)
             context.draw(
                 cropped,
                 in: CGRect(x: 0, y: 0, width: newWidth, height: newHeight)

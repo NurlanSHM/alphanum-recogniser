@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.25)
+# Model Card: InkNet (Beta 0.28)
 
 ## Model details
 
@@ -11,14 +11,18 @@
 - **Output:** 95 probabilities, one per printable ASCII character
   (`0x20`-`0x7E`), after softmax
 - **Architecture:** Convolutional feature extractor (three stride-2 pooling
-  stages, channels 32 -> 64 -> 128, batch norm, ReLU) followed by a fixed
-  4x4 average pool (`AdaptiveAvgPool2d((4, 4))`), dropout, a 256-unit hidden
-  layer, and the 95-class linear output. 688,447 parameters total.
+  stages, channels 32 -> 64 -> 128, batch norm, ReLU) with a lightweight
+  CBAM-style attention block after each stage: channel squeeze-and-excitation
+  (reduction ratio 8 via 1x1 convolutions) followed by a 3x3 spatial gate
+  computed from channel mean and max. A fixed 4x4 average pool
+  (`AdaptiveAvgPool2d((4, 4))`), dropout, a 256-unit hidden layer, and the
+  95-class linear output follow. 694,132 parameters total.
 - **Checkpoint compatibility:** Beta 0.20 shrank the classifier input from
   128 x 8 x 8 = 8192 (Beta 0.19's 2,261,311-parameter model) to
-  128 x 4 x 4 = 2048; Beta 0.21 through 0.25 keep that 4x4 pooled head. Checkpoints from
-  Beta 0.19 and earlier have incompatible classifier shapes and must be
-  retrained. Checkpoints store only tensors and primitive metadata and are
+  128 x 4 x 4 = 2048; Beta 0.21 through 0.27 kept that 4x4 pooled head
+  without attention. Beta 0.28 adds three attention blocks (694,132
+  parameters), so checkpoints from Beta 0.27 and earlier are incompatible and
+  must be retrained. Checkpoints store only tensors and primitive metadata and are
   loaded with `weights_only=True` by default; legacy pickle files require an
   explicit `allow_legacy=True` opt-in.
 - **Framework:** PyTorch for training and reference inference. ONNX export
@@ -31,7 +35,7 @@
   inference, with the Python bridge as fallback; the packaging script compiles
   a local export into `Ink2Text.app` as
   `Contents/Resources/inknet_byclass.mlmodelc` without committing weights.
-  Beta 0.25's release workflow downloads a SHA-256-pinned model archive at
+  Beta 0.28's release workflow downloads a SHA-256-pinned model archive at
   build time (see [`RELEASE.md`](RELEASE.md)) and bundles only the compiled
   model in the signed, notarized release zip; the app never fetches a model.
 - **Source:** [`ink2text/inknet/model.py`](../ink2text/inknet/model.py),
@@ -49,6 +53,31 @@ probabilities with context priors and locks stable characters at or above 95%
 confidence. The macOS native engine ports this same contract to Swift and uses
 Core ML for crop classification; the Python core remains the executable
 specification and JSON bridge fallback.
+
+The decoder's context model is a soft prior applied over candidate log
+probabilities in Python (`ContextModel`) and Swift (`InkContextModel`, kept in
+parity and covered by cross-language score tests). It uses a bundled
+222,036-word lowercase list (`data/words.txt`, filtered 1934 `web2` plus
+curated modern/technical vocabulary and contractions; provenance in its
+header), lowercased and sorted for binary-search prefix guidance. Word and
+prefix bonuses, derived character trigrams, sentence-aware casing penalties,
+a standalone-`I` bonus, and digit/letter and case-consistency transitions only
+rerank model candidates; confident non-dictionary text, codes, titlecase,
+all-caps, and manual locks remain governed by model evidence and lock rules.
+Beta 0.27 added that context model without changing model parameters; Beta
+0.28 changes the InkNet feature extractor with attention.
+
+Beta 0.28 also adds a soft line-relative geometry prior
+(`ink2text/recognition/geometry.py`, mirrored by `InkGeometryPrior.swift`) to
+recover case information lost when every character cluster is max-fitted into
+the same 64x64 crop. On lines that mix short x-height clusters (box height
+22%-82% of the tallest cluster) with full-height clusters (>=90%), short
+glyphs softly favour x-height lowercase and disfavour uppercase/digits, while
+full-height glyphs disfavour x-height lowercase. Isolated characters, tiny
+punctuation, and uniform-height lines receive no adjustment. The prior only
+nudges beam-search scores; candidate probabilities, displayed confidences, and
+95% automatic locks still come from the raw classifier output, and manual
+overrides remain authoritative.
 
 ## Training data
 
@@ -109,6 +138,9 @@ The baseline run in this repository is local only and is not committed
 # Full-ASCII default: EMNIST ByClass + 12,000 synthetic glyphs
 python -m ink2text.inknet.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
 
+# Reference Beta 0.28 attention run (8 epochs; metrics above)
+python -m ink2text.inknet.train --epochs 8 --batch-size 256 --output inknet_byclass.pth
+
 # Fast offline synthetic-only run over all 94 non-space classes
 python -m ink2text.inknet.train --synthetic-only --synthetic 1880 --epochs 2
 
@@ -139,41 +171,60 @@ weighted precision/recall/F1, per-class precision/recall/F1/support, unseen
 class characters, and the most frequent non-diagonal confusion pairs
 (`expected`, `predicted`, `count`).
 
-No checkpoint is distributed in the repository. A fresh local 4-epoch mixed
-run on the **current Beta 0.25 4x4 architecture** (`--epochs 4 --batch-size
-256 --workers 2 --device mps`, 12,000 default synthetic glyphs, seed 0; 709,932
-training samples made of 697,932 EMNIST and 12,000 synthetic, 116,323 EMNIST
-test samples, 2,400 synthetic holdout samples) produced:
+No checkpoint is distributed in the repository. A fresh local 8-epoch mixed
+run on the **current Beta 0.28 attention architecture** (`--epochs 8
+--batch-size 256 --workers 2 --device mps`, 12,000 default synthetic glyphs,
+seed 0; 709,932 training samples made of 697,932 EMNIST and 12,000 synthetic,
+116,323 EMNIST test samples, 2,400 synthetic holdout samples) produced:
 
 | Epoch | Train loss | EMNIST top-1 | EMNIST top-5 | Synthetic top-1 | Synthetic top-5 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 0.5697 | 85.55% | 99.60% | 84.83% | 99.92% |
-| 2 | 0.4362 | 85.75% | 99.69% | 90.29% | 100.00% |
-| 3 | 0.4034 | 86.55% | 99.73% | 90.00% | 100.00% |
-| 4 | 0.3802 | **86.60%** | **99.75%** | **90.79%** | **100.00%** |
+| 1 | 0.5930 | 84.93% | 99.50% | 84.50% | 99.29% |
+| 2 | 0.4356 | 85.45% | 99.65% | 90.67% | 100.00% |
+| 3 | 0.4077 | 85.76% | 99.75% | 91.46% | 100.00% |
+| 4 | 0.3903 | 85.59% | 99.75% | 89.08% | 99.88% |
+| 5 | 0.3760 | 85.94% | 99.78% | 91.79% | 100.00% |
+| 6 | 0.3653 | 86.23% | 99.79% | 91.83% | 99.79% |
+| 7 | 0.3563 | **86.68%** | **99.79%** | **91.79%** | 99.46% |
+| 8 | 0.3512 | 86.53% | 99.79% | 91.62% | 99.67% |
 
-Best checkpoint: epoch 4, selected on EMNIST test top-1. Final report figures:
+Best checkpoint: epoch 7, selected on EMNIST test top-1. Metrics for that
+checkpoint (the trainer report's `final_test` is the last epoch; these figures
+were evaluated directly from the saved checkpoint):
 
-- **EMNIST ByClass (62 classes, 116,323 samples):** top-1 86.60%, top-5
-  99.75%, macro precision 80.39%, macro recall 73.25%, macro F1 72.65%,
-  weighted F1 85.08%. The 32 non-space punctuation/symbol classes plus space
+- **EMNIST ByClass (62 classes, 116,323 samples):** top-1 86.68%, top-5
+  99.79%, macro precision 80.12%, macro recall 73.66%, macro F1 73.05%,
+  weighted F1 85.41%. The 32 non-space punctuation/symbol classes plus space
   are unseen in this test split.
-- **Synthetic holdout (94 non-space classes, 2,400 samples):** top-1 90.79%,
-  top-5 100.00%, macro precision 89.77%, macro recall 90.75%, macro F1 88.80%,
-  weighted F1 88.82%. Space remains geometry-only and unseen.
-- **Top EMNIST confusions:** `O→0` (2,263), `l→1` (1,368), `1→l` (1,084),
-  `I→1` (988), `0→O` (588), `u→U` (425), `c→C` (422), `m→M` (411), `v→V`
-  (405), `s→S` (390). Case mismatches and narrow look-alikes dominate errors.
+- **Synthetic holdout (94 non-space classes, 2,400 samples):** top-1 91.79%,
+  top-5 99.46%, macro precision 92.81%, macro recall 91.73%, macro F1 90.13%,
+  weighted F1 90.18%. Space remains geometry-only and unseen.
+- **Top EMNIST confusions:** `O→0` (2,011), `1→l` (1,428), `l→1` (1,158),
+  `I→1` (820), `0→O` (800), `m→M` (437), `u→U` (433), `c→C` (425), `s→S`
+  (400), `f→F` (358). Case mismatches and narrow look-alikes dominate errors.
 - **Top synthetic holdout confusions:** case pairs on the rendered fonts
-  (`c→C` 26, `s→S` 26, `o→O` 25, `x→X` 25, `z→Z` 22, `v→V` 18, `w→W` 14)
-  plus `I→|` (12), `-→_` (14), and `l→/` (8).
+  (`c→C` 26, `x→X` 25, `o→O` 21, `w→W` 20, `v→V` 18, `z→Z` 17, `s→S` 13)
+  plus `I→|` (12), `.→"` (8), `l→/` (8), and `-→_` (6).
 
-Training took about 17m51s on MPS; the report is written next to the
-checkpoint as `inknet_byclass.report.json` and is ignored by git. The synthetic
-holdout measures rendered-font generalisation, not real handwritten punctuation
-or end-to-end multi-character accuracy. Sequence character error rate,
-spacing, and line breaks are measured end-to-end by the local evaluation
-harness (`python -m ink2text.evaluation`; see
+Training took about 44m21s on MPS; the report is written next to the
+checkpoint as `inknet_attention_v3_8ep.report.json` (or
+`inknet_byclass.report.json` with the default output name) and is ignored by
+git. For comparison, the earlier 4-epoch attention-free Beta 0.27 baseline
+reached EMNIST top-1 86.60% and macro F1 72.65%, and synthetic top-1 90.79%
+and macro F1 88.80% (synthetic top-5 100.00%). The attention model's top-1
+gain is small, but macro precision/recall/F1 and synthetic holdout accuracy
+improve; on a fixed 80-samples-per-class EMNIST subset its macro F1 is also
+slightly higher. The soft line-relative geometry prior was checked offline on
+400 random 3-8 letter words built from EMNIST test glyph top-5 candidates and
+font-derived glyph heights: with context enabled, lowercase word character
+accuracy rose from 92.0% to 95.6% on the Beta 0.27 model and from 91.4% to
+94.4% on the attention model, while all-caps lines stayed unchanged. That
+word simulation uses rendered font heights, not real handwriting drawings.
+
+The synthetic holdout measures rendered-font generalisation, not real
+handwritten punctuation or end-to-end multi-character accuracy. Sequence
+character error rate, spacing, and line breaks are measured end-to-end by the
+local evaluation harness (`python -m ink2text.evaluation`; see
 [`EVALUATION.md`](EVALUATION.md)) on user-supplied local fixtures through the
 Python and/or native Core ML engines, with per-class metrics, confusions,
 Python/native parity, and baseline gates. No real-handwriting corpus is
@@ -211,9 +262,18 @@ This model is not intended for:
   thickness, letter spacing, and canvas zoom. Training augmentation covers only
   modest affine and stroke-weight variation.
 - **Ambiguity:** characters such as `O/0`, `l/1/I`, `S/5`, and `Z/2` are
-  inherently ambiguous in isolation. The fresh mixed baseline additionally
-  confuses lowercase and uppercase forms (`u/U`, `c/C`, `m/M`, `v/V`, `s/S`,
-  and similar pairs). Context scoring is a soft prior, not a guarantee.
+  inherently ambiguous in isolation. The mixed baseline additionally confuses
+  lowercase and uppercase forms (`u/U`, `c/C`, `m/M`, `v/V`, `s/S`, and
+  similar pairs), with very low lowercase recall for several letters because
+  EMNIST uppercase classes dominate. Beta 0.27's soft context model counters
+  that bias with a large lowercase word list, prefix guidance,
+  sentence-aware capital penalties, and standalone-`I`/`1` separation; Beta
+  0.28's line-relative geometry prior adds height-based case cues when a line
+  mixes short x-height and full-height clusters. Both are soft priors, not
+  guarantees: isolated characters (no line-height reference), uniform-height
+  lines, descender-only contrasts, unusual casing, names, codes, and
+  non-dictionary words can still be mis-cased or misread as digits. Geometry
+  adjustments do not rewrite raw candidate confidences or automatic locks.
 - **Geometry thresholds:** spaces, line breaks, and character merging depend on
   gap ratios tuned to the renderer's coordinate system and need validation on
   real drawings.
@@ -221,7 +281,7 @@ This model is not intended for:
   run the training command to create one locally, or train your own and compare
   with the fresh mixed reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
-  0.21, 0.22, 0.23, 0.24, 0.25, and later versions.
+  0.21, 0.22, 0.23, 0.24, 0.25, 0.26, 0.27, 0.28, and later versions.
 
 ## Data licensing and privacy
 
@@ -260,8 +320,9 @@ This model is not intended for:
 
 ## Maintenance
 
-This card describes the InkNet baseline shipped with Beta 0.25 (architecture
-unchanged since Beta 0.22) and training pipeline. Update the evaluation section
+This card describes the InkNet baseline shipped with Beta 0.28 (three-stage
+attention added to the Beta 0.22 4x4-pooled architecture) and training
+pipeline. Update the evaluation section
 with concrete mixed-class metrics whenever a checkpoint distribution process
 exists, and record font and dataset licence/provenance details in
 `docs/RELEASE.md` before shipping trained weights.

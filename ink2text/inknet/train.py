@@ -689,7 +689,8 @@ def train(args: argparse.Namespace) -> Path:
             metadata: dict[str, object] = {
                 "dataset": dataset_name,
                 "architecture": (
-                    f"InkNet-v2 (4x4 pooled head, {parameter_count} parameters)"
+                    "InkNet-v3 (4x4 pooled head, 3-stage CBAM attention, "
+                    f"{parameter_count} parameters)"
                 ),
                 "input_size": INPUT_SIZE,
                 "normalization": {"mean": NORM_MEAN, "std": NORM_STD},
@@ -750,7 +751,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--data",
-        default=str(Path(__file__).resolve().parent.parent / "data"),
+        default=str(Path(__file__).resolve().parents[2] / "data"),
         help="data directory containing EMNIST/raw",
     )
     parser.add_argument("--output", default="inknet_byclass.pth", help="checkpoint path")

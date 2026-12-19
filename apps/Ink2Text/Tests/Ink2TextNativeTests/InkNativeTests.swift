@@ -17,8 +17,71 @@ private func makeStroke(
     )
 }
 
+private func makeStroke(
+    _ id: String,
+    points: [(Double, Double)],
+    width: Double = 6
+) -> InkStroke {
+    InkStroke(
+        id: id,
+        width: width,
+        points: points.map { InkPoint(x: $0.0, y: $0.1) }
+    )
+}
+
+private func makeHiStrokes() -> [InkStroke] {
+    [
+        makeStroke("h-stem", 23, 10, 23, 92),
+        makeStroke(
+            "h-hump",
+            points: [(23, 56), (31, 44), (41, 40), (52, 45), (57, 58), (57, 92)]
+        ),
+        makeStroke("i-stem", 77, 48, 77, 92),
+        makeStroke("i-dot", 77, 28, 77, 30),
+    ]
+}
+
+private func makeHelloStrokes() -> [InkStroke] {
+    [
+        makeStroke("h-stem", 23, 10, 23, 92),
+        makeStroke(
+            "h-hump",
+            points: [(23, 56), (31, 44), (41, 40), (52, 45), (57, 58), (57, 92)]
+        ),
+        makeStroke(
+            "e",
+            points: [
+                (76, 66), (94, 66), (94, 50), (86, 41),
+                (77, 46), (76, 63), (84, 80), (94, 76),
+            ]
+        ),
+        makeStroke("l1", 114, 10, 114, 92),
+        makeStroke("l2", 134, 10, 134, 92),
+        makeStroke(
+            "o",
+            points: [
+                (154, 62), (161, 47), (170, 44), (178, 54),
+                (176, 74), (164, 85), (151, 76), (154, 62),
+            ]
+        ),
+    ]
+}
+
 private func makeDocument(
     _ strokes: InkStroke...,
+    documentID: String = ""
+) -> InkCanvasDocument {
+    InkCanvasDocument(
+        documentID: documentID,
+        width: 400,
+        height: 300,
+        brushSize: 6,
+        strokes: strokes
+    )
+}
+
+private func makeDocument(
+    contentsOf strokes: [InkStroke],
     documentID: String = ""
 ) -> InkCanvasDocument {
     InkCanvasDocument(
@@ -202,8 +265,78 @@ final class InkSegmenterTests: XCTestCase {
         XCTAssertEqual(lines[1].characters.count, 1)
     }
 
+    func testCloseLettersSegmentSeparatelyByDefault() {
+        let document = makeDocument(
+            contentsOf: makeHelloStrokes()
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(
+            lines[0].characters.map(\.id),
+            [
+                "c:h-hump,h-stem",
+                "c:e",
+                "c:l1",
+                "c:l2",
+                "c:o",
+            ]
+        )
+        XCTAssertTrue(lines[0].characters.allSatisfy { !$0.spaceBefore })
+    }
+
+    func testMultiStrokeLettersJoinWhileNeighboursSplit() {
+        let document = makeDocument(contentsOf: makeHiStrokes())
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        let characters = lines[0].characters
+        XCTAssertEqual(
+            characters.map(\.id),
+            ["c:h-hump,h-stem", "c:i-dot,i-stem"]
+        )
+        XCTAssertEqual(characters[1].gapBefore, 14.0, accuracy: 0.001)
+    }
+
+    func testSegmentationDefaultsStayAligned() {
+        XCTAssertEqual(
+            InkSegmenter.defaultSpaceRatio,
+            InkRecognitionOptions.defaultSpaceRatio
+        )
+        XCTAssertEqual(
+            InkSegmenter.defaultCharGapRatio,
+            InkRecognitionOptions.defaultCharGapRatio
+        )
+        XCTAssertEqual(
+            InkSegmenter.defaultLineGapRatio,
+            InkRecognitionOptions.defaultLineGapRatio
+        )
+        XCTAssertEqual(InkSegmenter.defaultCharGapRatio, 0.06)
+    }
+
     func testEmptyDocument() {
         XCTAssertTrue(InkSegmenter.segment(makeDocument()).isEmpty)
+    }
+}
+
+final class InkGlyphRendererTests: XCTestCase {
+    func testRendererPreservesTopDownOrientation() {
+        let cluster = InkSegmenter.segment(
+            makeDocument(makeStroke("diag", 20, 10, 60, 90))
+        )[0].characters[0]
+        let glyph = InkGlyphRenderer.render(cluster)
+        var topLeft = 0
+        var topRight = 0
+        for y in 0..<(InkGlyph.size / 2) {
+            for x in 0..<InkGlyph.size {
+                let value = Int(glyph.pixels[y * InkGlyph.size + x])
+                if x < InkGlyph.size / 2 {
+                    topLeft += value
+                } else {
+                    topRight += value
+                }
+            }
+        }
+        XCTAssertGreaterThan(topLeft, 0)
+        XCTAssertGreaterThan(topLeft, topRight)
     }
 }
 
@@ -246,7 +379,12 @@ final class InkDecoderTests: XCTestCase {
     }
 
     func testTrigramsIgnoreCaseAndTokenBoundaries() {
-        let context = InkContextModel(trigrams: ["the": 0.5])
+        let context = InkContextModel(
+            trigrams: ["the": 0.5],
+            uppercasePenalty: 0,
+            initialUppercasePenalty: 0,
+            midSentenceInitialUppercasePenalty: 0
+        )
         XCTAssertEqual(context.scoreSequence(["T", "H", "E"]), 0.5)
         XCTAssertEqual(
             context.scoreSequence(
@@ -258,7 +396,13 @@ final class InkDecoderTests: XCTestCase {
     }
 
     func testClassPriorRespectsTokenBoundaries() {
-        let context = InkContextModel(classPenalty: 0.5)
+        let context = InkContextModel(
+            classPenalty: 0.5,
+            uppercasePenalty: 0,
+            initialUppercasePenalty: 0,
+            midSentenceInitialUppercasePenalty: 0,
+            mixedCasePenalty: 0
+        )
         XCTAssertEqual(context.scoreSequence(["A", "1"]), -0.5)
         XCTAssertEqual(
             context.scoreSequence(
@@ -270,7 +414,13 @@ final class InkDecoderTests: XCTestCase {
     }
 
     func testCasePriorPrefersConsistentCase() {
-        let context = InkContextModel(casePenalty: 0.5)
+        let context = InkContextModel(
+            casePenalty: 0.5,
+            uppercasePenalty: 0,
+            initialUppercasePenalty: 0,
+            midSentenceInitialUppercasePenalty: 0,
+            mixedCasePenalty: 0
+        )
         XCTAssertEqual(context.scoreSequence(["H", "e", "l", "l", "o"]), 0.0)
         XCTAssertEqual(context.scoreSequence(["h", "e", "l", "l", "o"]), 0.0)
         XCTAssertEqual(context.scoreSequence(["H", "E", "l", "l", "o"]), -0.5)
@@ -293,9 +443,205 @@ final class InkDecoderTests: XCTestCase {
                 candidates([("l", 0.99)]),
                 candidates([("o", 0.99)]),
             ],
-            context: InkContextModel(casePenalty: 0.5)
+            context: InkContextModel(
+                casePenalty: 0.5,
+                uppercasePenalty: 0,
+                initialUppercasePenalty: 0,
+                midSentenceInitialUppercasePenalty: 0,
+                mixedCasePenalty: 0
+            )
         )
         XCTAssertEqual(result, ["h", "e", "l", "l", "o"])
+    }
+
+    func testLowercaseContextOverridesUppercaseModelBias() {
+        let result = InkCandidateDecoder.decode(
+            [
+                candidates([("C", 0.8), ("c", 0.5)]),
+                candidates([("A", 0.8), ("a", 0.5)]),
+                candidates([("T", 0.8), ("t", 0.5)]),
+            ],
+            context: InkContextModel(words: ["cat"])
+        )
+        XCTAssertEqual(result, ["c", "a", "t"])
+    }
+
+    func testTitlecaseWordSurvivesCasePrior() {
+        let result = InkCandidateDecoder.decode(
+            [
+                candidates([("H", 0.99), ("h", 0.01)]),
+                candidates([("e", 0.8), ("E", 0.5)]),
+                candidates([("l", 0.8), ("L", 0.5)]),
+                candidates([("l", 0.8), ("L", 0.5)]),
+                candidates([("o", 0.8), ("O", 0.5)]),
+            ],
+            context: InkContextModel(words: ["hello"])
+        )
+        XCTAssertEqual(result, ["H", "e", "l", "l", "o"])
+    }
+
+    func testAllCapsWordSurvivesCasePrior() {
+        let result = InkCandidateDecoder.decode(
+            [
+                candidates([("H", 0.99), ("h", 0.01)]),
+                candidates([("E", 0.99), ("e", 0.01)]),
+                candidates([("L", 0.99), ("l", 0.01)]),
+                candidates([("L", 0.99), ("l", 0.01)]),
+                candidates([("O", 0.99), ("o", 0.01)]),
+            ],
+            context: InkContextModel(words: ["hello"])
+        )
+        XCTAssertEqual(result, ["H", "E", "L", "L", "O"])
+    }
+
+    func testMidSentenceCapitalIsPenalised() {
+        let context = InkContextModel(
+            words: ["hello", "world"],
+            trigrams: ["zzz": 0.0]
+        )
+        let spaces = Array(repeating: false, count: 5) + [true]
+            + Array(repeating: false, count: 4)
+        let lower = context.scoreSequence(
+            ["h", "e", "l", "l", "o", "w", "o", "r", "l", "d"],
+            spacesBefore: spaces
+        )
+        let title = context.scoreSequence(
+            ["h", "e", "l", "l", "o", "W", "o", "r", "l", "d"],
+            spacesBefore: spaces
+        )
+        XCTAssertEqual(
+            lower - title,
+            context.midSentenceInitialUppercasePenalty,
+            accuracy: 1e-9
+        )
+    }
+
+    func testSentenceInitialCapitalIsCheaperThanMidSentence() {
+        let context = InkContextModel(
+            words: ["hello"],
+            trigrams: ["zzz": 0.0]
+        )
+        let spaces = [false, true, false, false, false, false]
+        let start = context.scoreSequence(["H", "e", "l", "l", "o"])
+        let mid = context.scoreSequence(
+            ["x", "H", "e", "l", "l", "o"],
+            spacesBefore: spaces
+        )
+        XCTAssertEqual(
+            start - mid,
+            context.midSentenceInitialUppercasePenalty
+                - context.initialUppercasePenalty,
+            accuracy: 1e-9
+        )
+    }
+
+    func testPrefixBonusGuidesPartialWords() {
+        let context = InkContextModel(
+            words: ["hello"],
+            trigrams: ["zzz": 0.0]
+        )
+        let prefix = context.scoreSequence(["h", "e", "l"])
+        let other = context.scoreSequence(["h", "e", "x"])
+        XCTAssertEqual(prefix - other, 6.0, accuracy: 1e-9)
+    }
+
+    func testStandaloneIBonusSeparatesIFromOne() {
+        let result = InkCandidateDecoder.decode(
+            [candidates([("1", 0.6), ("I", 0.5)])],
+            context: InkContextModel(trigrams: ["zzz": 0.0])
+        )
+        XCTAssertEqual(result, ["I"])
+
+        let withoutBonus = InkCandidateDecoder.decode(
+            [candidates([("1", 0.6), ("I", 0.5)])],
+            context: InkContextModel(
+                trigrams: ["zzz": 0.0],
+                standaloneI: false
+            )
+        )
+        XCTAssertEqual(withoutBonus, ["1"])
+    }
+
+    func testWordsAreNormalisedToLowercase() {
+        let context = InkContextModel(words: ["Cat"])
+        XCTAssertTrue(context.words.contains("cat"))
+        XCTAssertGreaterThan(
+            context.scoreSequence(["c", "a", "t"]),
+            context.scoreSequence(["C", "A", "T"])
+        )
+    }
+
+    func testContextScoringMatchesPythonReference() {
+        let context = InkContextModel(
+            words: ["hello", "world", "cat", "don't"]
+        )
+        let sentenceSpace = [false, false, false, false, false, true]
+            + [false, false, false, false]
+        let punctuationSpace = [false, false, false, false, false, false, true]
+            + [false, false, false, false]
+
+        XCTAssertEqual(
+            context.scoreSequence(["H", "e", "l", "l", "o"]),
+            7.769861,
+            accuracy: 1e-6
+        )
+        XCTAssertEqual(
+            context.scoreSequence(
+                ["h", "e", "l", "l", "o", "W", "o", "r", "l", "d"],
+                spacesBefore: sentenceSpace
+            ),
+            15.539722,
+            accuracy: 1e-6
+        )
+        XCTAssertEqual(
+            context.scoreSequence(
+                ["h", "e", "l", "l", "o", ".", "W", "o", "r", "l", "d"],
+                spacesBefore: punctuationSpace
+            ),
+            16.289722,
+            accuracy: 1e-6
+        )
+        XCTAssertEqual(
+            context.scoreSequence(
+                ["h", "e", "l", "l", "o", ",", "W", "o", "r", "l", "d"],
+                spacesBefore: punctuationSpace
+            ),
+            15.539722,
+            accuracy: 1e-6
+        )
+        XCTAssertEqual(
+            context.scoreSequence(
+                ["H", "e", "l", "l", "o", "!", "w", "o", "r", "l", "d"],
+                spacesBefore: punctuationSpace
+            ),
+            16.289722,
+            accuracy: 1e-6
+        )
+        XCTAssertEqual(
+            context.scoreSequence(["d", "o", "n", "'", "t"]),
+            8.519861,
+            accuracy: 1e-6
+        )
+        XCTAssertEqual(
+            context.scoreSequence(["h", "e", "l"]),
+            6.173287,
+            accuracy: 1e-6
+        )
+        XCTAssertEqual(
+            context.scoreSequence(["c", "A", "t"]),
+            2.673287,
+            accuracy: 1e-6
+        )
+        XCTAssertEqual(
+            context.scoreSequence(["I"]),
+            1.0,
+            accuracy: 1e-6
+        )
+        XCTAssertEqual(
+            context.scoreSequence(["(", "c", "a", "t", ")"]),
+            8.173287,
+            accuracy: 1e-6
+        )
     }
 
     func testLockedCandidateIsForced() {
@@ -1141,6 +1487,10 @@ final class InkCoreMLClassifierTests: XCTestCase {
     func testBundledWordsLoadContext() {
         let context = InkContextModel.loadBundled()
         XCTAssertTrue(context.words.contains("the"))
+        XCTAssertTrue(context.words.contains("computer"))
+        XCTAssertTrue(context.words.contains("iphone"))
+        XCTAssertTrue(context.words.contains("don't"))
+        XCTAssertGreaterThan(context.words.count, 100_000)
         XCTAssertGreaterThan(context.trigrams["the"] ?? 0, 0)
     }
 

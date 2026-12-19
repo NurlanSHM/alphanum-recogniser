@@ -38,7 +38,7 @@ public struct InkLineCluster: Equatable, Sendable {
 /// Swift port of `ink2text/recognition/segment.py`.
 public enum InkSegmenter {
     public static let defaultSpaceRatio = 0.60
-    public static let defaultCharGapRatio = 0.30
+    public static let defaultCharGapRatio = 0.06
     public static let defaultLineGapRatio = 0.45
 
     private static let minJoinOverlapRatio = 0.25

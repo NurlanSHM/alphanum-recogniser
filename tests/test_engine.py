@@ -10,6 +10,11 @@ from ink2text.recognition.engine import (
     RecognitionOptions,
     UnavailableClassifier,
 )
+from ink2text.recognition.segment import (
+    DEFAULT_CHAR_GAP_RATIO,
+    DEFAULT_LINE_GAP_RATIO,
+    DEFAULT_SPACE_RATIO,
+)
 from ink2text.recognition.personalize import CorrectionMemory
 
 from _helpers import FakeClassifier, make_document, make_stroke
@@ -186,6 +191,12 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             RecognitionOptions.from_dict({"top_k": 0})
 
+    def test_default_options_match_segmentation_defaults(self):
+        options = RecognitionOptions()
+        self.assertEqual(options.space_ratio, DEFAULT_SPACE_RATIO)
+        self.assertEqual(options.char_gap_ratio, DEFAULT_CHAR_GAP_RATIO)
+        self.assertEqual(options.line_gap_ratio, DEFAULT_LINE_GAP_RATIO)
+
     def test_crop_prediction_cache_reuses_unchanged_characters(self):
         classifier = FakeClassifier([[("H", 0.99)]], [[("i", 0.98)]])
         classifier.cache_predictions = True
@@ -272,6 +283,30 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(payload["text"], "H")
         self.assertEqual(payload["lines"][0]["characters"][0]["char"], "H")
         self.assertIn("bbox", payload["lines"][0])
+
+    def test_line_geometry_resolves_case_without_touching_confidence(self):
+        short = make_stroke("c", 10, 52, 10, 90)
+        tall = make_stroke("l", 50, 10, 50, 90)
+        document = make_document(short, tall)
+        classifier = FakeClassifier(
+            [[("C", 0.55), ("c", 0.50)], [("l", 0.99)]],
+            [[("C", 0.55), ("c", 0.50)], [("l", 0.99)]],
+        )
+        engine = Engine(classifier)
+
+        shaped = engine.recognize(document, RecognitionOptions(stable_frames=1))
+        self.assertEqual(shaped.text, "cl")
+        self.assertEqual(shaped.lines[0].characters[0].confidence, 0.50)
+        self.assertEqual(
+            shaped.lines[0].characters[0].candidates[0][0],
+            "C",
+        )
+
+        plain = engine.recognize(
+            document,
+            RecognitionOptions(context=False, stable_frames=1),
+        )
+        self.assertEqual(plain.text, "Cl")
 
 
 if __name__ == "__main__":
