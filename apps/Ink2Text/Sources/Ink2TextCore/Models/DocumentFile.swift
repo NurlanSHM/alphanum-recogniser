@@ -1,0 +1,138 @@
+import Foundation
+
+/// A versioned local drawing file for the macOS app.
+///
+/// The file stores the same protocol-1 canvas document the bridge receives,
+/// plus the user's free-form text edit and the recognition options that were
+/// active when it was saved. It is deliberately separate from the wire
+/// contract: future app-only metadata can be added without changing
+/// recognition requests, and older files can be rejected with a clear error.
+public struct InkDocumentFile: Codable, Equatable, Sendable {
+    public static let formatIdentifier = "ink2text.document"
+    public static let currentVersion = 1
+    public static let fileExtension = "ink2text"
+
+    /// Refuse absurdly large files before decoding them into memory. Normal
+    /// drawings are far below this; the document limits cap strokes/points.
+    public static let maxFileBytes = 64 * 1024 * 1024
+    public static let maxTextLength = 200_000
+
+    public var format: String
+    public var version: Int
+    public var document: InkCanvasDocument
+    /// Whole-text local edit. `nil` means "show live recognition".
+    public var textOverride: String?
+    /// Options active when the drawing was saved, so reopening reproduces the
+    /// same segmentation and decoding settings.
+    public var options: InkRecognitionOptions?
+
+    public init(
+        document: InkCanvasDocument,
+        textOverride: String? = nil,
+        options: InkRecognitionOptions? = nil
+    ) {
+        self.format = Self.formatIdentifier
+        self.version = Self.currentVersion
+        self.document = document
+        self.textOverride = textOverride
+        self.options = options
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case format
+        case version
+        case document
+        case textOverride = "text_override"
+        case options
+    }
+
+    public func validate() throws {
+        guard format == Self.formatIdentifier else {
+            throw InkDocumentFileError(
+                "Unsupported drawing format: expected \(Self.formatIdentifier)."
+            )
+        }
+        guard version == Self.currentVersion else {
+            throw InkDocumentFileError(
+                "Unsupported drawing version \(version); this app opens version \(Self.currentVersion)."
+            )
+        }
+        try document.validate()
+        try options?.validate()
+        if let textOverride, textOverride.count > Self.maxTextLength {
+            throw InkDocumentFileError(
+                "The saved text is too long (limit \(Self.maxTextLength) characters)."
+            )
+        }
+    }
+
+    public func encoded() throws -> Data {
+        try validate()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(self)
+    }
+
+    public static func decode(_ data: Data) throws -> InkDocumentFile {
+        guard data.count <= maxFileBytes else {
+            throw InkDocumentFileError(
+                "The drawing file is too large (limit \(maxFileBytes / (1024 * 1024)) MB)."
+            )
+        }
+        let file: InkDocumentFile
+        do {
+            file = try JSONDecoder().decode(InkDocumentFile.self, from: data)
+        } catch {
+            throw InkDocumentFileError("Could not read the drawing file: \(error.localizedDescription)")
+        }
+        try file.validate()
+        return file
+    }
+
+    public static func load(from url: URL) throws -> InkDocumentFile {
+        let size: Int?
+        do {
+            size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        } catch {
+            throw InkDocumentFileError(
+                "Could not read \(url.lastPathComponent): \(error.localizedDescription)"
+            )
+        }
+        if let size, size > maxFileBytes {
+            throw InkDocumentFileError(
+                "The drawing file is too large (limit \(maxFileBytes / (1024 * 1024)) MB)."
+            )
+        }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            throw InkDocumentFileError(
+                "Could not read \(url.lastPathComponent): \(error.localizedDescription)"
+            )
+        }
+        return try decode(data)
+    }
+
+    public func write(to url: URL) throws {
+        let data = try encoded()
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            throw InkDocumentFileError(
+                "Could not save \(url.lastPathComponent): \(error.localizedDescription)"
+            )
+        }
+    }
+}
+
+public struct InkDocumentFileError: Error, LocalizedError, Equatable, Sendable {
+    public let message: String
+
+    public init(_ message: String) {
+        self.message = message
+    }
+
+    public var errorDescription: String? { message }
+}

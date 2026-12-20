@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.28.1 specification
+# Ink2Text — Beta 0.29 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.28.1**
+Version display: **Ink2Text - Beta 0.29**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,8 +13,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, with patch releases such as `0.28.1` for
-fixes. The product stays in beta until a signed, notarized distribution
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, with patch releases such as `0.28.1`
+for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
 ## 2. Locked decisions
@@ -67,6 +67,12 @@ exists.
   producing per-class 95-ASCII metrics, confusion pairs, spacing and
   line-break regressions, Python/native parity, and baseline gates. Fixtures
   and reports stay local and are never committed or uploaded.
+- **Local drawings:** the macOS app saves and opens versioned `.ink2text`
+  files containing the protocol-1 canvas document, any free-form text edit,
+  and the active recognition options. Files are validated strictly, stay on
+  the local disk chosen by the user, and never enter the bridge or network.
+  Unsaved changes prompt before New, Open, or Quit; manual text edits and
+  locks keep their existing semantics after reopening.
 - **Release assets:** signed/notarized release automation downloads a
   checksum-pinned Core ML model archive at build time into a temporary
   workspace; model weights, datasets, training fixtures, and `.mlpackage` /
@@ -165,7 +171,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.28.1",
+  "version": "0.29.0",
   "text": "Hi",
   "lines": [
     {
@@ -292,6 +298,10 @@ bundled.
 Simple mode:
 
 - Large pannable canvas, adjustable black brush, undo/redo, clear.
+- File menu saves and opens local `.ink2text` drawings (New, Open, Save,
+  Save As) with the drawing, free-form text edit, and recognition options;
+  the window title names the file and marks unsaved edits. New, Open, and Quit
+  prompt before discarding unsaved changes.
 - Save canvas as PNG; copy text; clear text.
 - Live text panel is directly editable: typing stores a local free-form edit,
   marks it as Edited, and Restore returns to live recognition.
@@ -309,6 +319,37 @@ Simple mode:
   and line-gap thresholds with reset, plus learned correction sample counts
   and a clear action. Changing a recognition option triggers a fresh pass.
 - Support button beside Settings.
+
+Local drawing file (`.ink2text`, app-only and separate from the wire contract):
+
+```json
+{
+  "format": "ink2text.document",
+  "version": 1,
+  "document": {
+    "protocol": 1,
+    "document_id": "saved-doc",
+    "canvas": {"width": 2400, "height": 1600},
+    "brush": {"size": 6},
+    "strokes": [
+      {"id": "s1", "width": 6, "points": [[10, 20], [11, 21.5]]}
+    ]
+  },
+  "text_override": "Hello",
+  "options": {"top_k": 5, "context": true}
+}
+```
+
+`document` uses the validated protocol-1 canvas shape from the recognition
+request body. `text_override` and `options` are optional (omitted when unset);
+`options` records the active recognition settings so reopening reproduces the
+same decoding. Files are rejected when `format` is not `ink2text.document`,
+`version` is not `1`, the embedded document or options fail validation, the
+saved text exceeds 200,000 characters, or the file exceeds 64 MB; saves are
+atomic. Opening validates before replacing the current drawing, clears
+undo/redo, and assigns a fresh runtime `document_id` so character locks never
+leak between drawings. The packaged app exports the type as
+`com.ink2text.document` and registers it as an Editor for `.ink2text`.
 
 Advanced mode:
 
@@ -333,8 +374,9 @@ technology. The VoiceOver checklist and screenshot guidance live in
 Local-only. Settings, corrections, and the bridge token live in the platform
 data directory. Correction prototypes store only compact downsampled features
 in `corrections.json`, can be cleared from Settings or `DELETE /v1/corrections`,
-and are never uploaded. The only network action is opening the Support link in
-the system browser.
+and are never uploaded. Drawings opened or saved through the macOS File menu
+are read and written only at the local path chosen in the system panels. The
+only network action is opening the Support link in the system browser.
 
 The optional evaluation harness is equally local: it reads a local JSONL
 fixture file, runs the existing local engines, and writes/prints a report. It
@@ -677,6 +719,29 @@ build. The Support button is for the macOS build; the iPad build uses an
   and selectable. Python/Swift parity tests, live `hello\nworld` repro, and
   docs/version metadata cover the patch; wire schema and model contract are
   unchanged.
+
+### 0.29 — Local drawing documents
+
+- Adds `InkDocumentFile` (versioned `ink2text.document` JSON, extension
+  `.ink2text`) storing the protocol-1 canvas document, an optional whole-text
+  local edit, and active recognition options. Decoding enforces format,
+  version, document/options validation, a 64 MB file cap, and a text-length
+  cap, with atomic writes and user-facing errors.
+- Adds File menu actions New (⌘N), Open (⌘O), Save (⌘S), Save As (⇧⌘S), and
+  Close Window (⌘W) in the macOS app. Opening restores strokes, brush, canvas
+  size, options, and text edit, clears undo/redo history, and assigns a fresh
+  runtime document id so character locks from a previous canvas cannot leak
+  across documents. Finder `open` events and cold launches with a `.ink2text`
+  file load into the single drawing window; external-event window spawning is
+  disabled so macOS does not open a duplicate blank window.
+- Tracks save/open file identity and unsaved changes from drawing edits, undo/
+  redo, text-edit changes, and recognition-option changes; successful saves
+  clear the marker. New, Open, and application quit prompt to Save, Don't
+  Save, or Cancel, and the window title shows the local file name plus an
+  Edited marker.
+- Exports `com.ink2text.document` in the app `Info.plist` with the `.ink2text`
+  extension. All file I/O remains local. Recognition, model contract, wire
+  schema, and protocol version are unchanged.
 
 ## 11. Risks
 

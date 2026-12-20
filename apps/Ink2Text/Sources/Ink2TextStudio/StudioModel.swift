@@ -116,15 +116,29 @@ public final class StudioModel {
 
     // MARK: Drawing
 
-    public var brushWidth: Double = 6
-    public let canvasWidth: Double = 2400
-    public let canvasHeight: Double = 1600
+    public var brushWidth: Double = 6 {
+        didSet {
+            if brushWidth != oldValue { markDirty() }
+        }
+    }
+    public private(set) var canvasWidth: Double = 2400
+    public private(set) var canvasHeight: Double = 1600
     public private(set) var strokes: [InkStroke] = []
     public private(set) var documentID = UUID().uuidString
 
+    /// Local file backing the current drawing, when it has been saved or
+    /// opened. `nil` means the drawing is untitled.
+    public private(set) var documentURL: URL?
+    /// Whether drawing, text, or saved options changed since the last save.
+    public private(set) var hasUnsavedChanges = false
+
     // MARK: Recognition
 
-    public var options = InkRecognitionOptions.studio
+    public var options = InkRecognitionOptions.studio {
+        didSet {
+            if options != oldValue { markDirty() }
+        }
+    }
     public var debounce: Duration = .milliseconds(350)
 
     /// Debounce as whole milliseconds, for `Slider` and `Stepper` bindings.
@@ -174,6 +188,7 @@ public final class StudioModel {
     private var redoStack: [[InkStroke]] = []
     private var recognizerTask: Task<Void, Never>?
     private var recognitionGeneration = 0
+    private var isRestoringDocument = false
 
     public convenience init(
         engine: (any InkRecognitionEngine)? = nil,
@@ -263,14 +278,28 @@ public final class StudioModel {
 
     public var isTextEdited: Bool { textOverride != nil }
 
+    /// File name without the extension, for save panels and menus.
+    public var documentName: String {
+        documentURL?.deletingPathExtension().lastPathComponent ?? "Untitled"
+    }
+
+    /// Window title with a lightweight unsaved marker.
+    public var windowTitle: String {
+        let name = documentURL?.lastPathComponent ?? "Untitled"
+        return hasUnsavedChanges ? "\(name) — Edited" : name
+    }
+
     /// Replace the displayed text with a local, free-form correction.
     public func setTextOverride(_ value: String) {
         textOverride = value
+        markDirty(force: true)
     }
 
     /// Return to the live recognised text.
     public func restoreRecognisedText() {
+        guard textOverride != nil else { return }
         textOverride = nil
+        markDirty(force: true)
     }
 
     public var characters: [InkCharacter] { recognition?.characters ?? [] }
@@ -373,6 +402,7 @@ public final class StudioModel {
         if undoStack.count > 60 { undoStack.removeFirst(undoStack.count - 60) }
         redoStack.removeAll()
         strokes.append(stroke)
+        markDirty(force: true)
         scheduleRecognition()
     }
 
@@ -380,6 +410,7 @@ public final class StudioModel {
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(strokes)
         strokes = previous
+        markDirty(force: true)
         afterGeometryChange()
     }
 
@@ -387,6 +418,7 @@ public final class StudioModel {
         guard let next = redoStack.popLast() else { return }
         undoStack.append(strokes)
         strokes = next
+        markDirty(force: true)
         afterGeometryChange()
     }
 
@@ -400,9 +432,11 @@ public final class StudioModel {
         selectedCharacterID = nil
         cancelRecognition()
         phase = .idle
+        markDirty(force: true)
     }
 
     public func clearText() {
+        if textOverride != nil { markDirty(force: true) }
         recognition = nil
         textOverride = nil
         selectedCharacterID = nil
@@ -423,6 +457,57 @@ public final class StudioModel {
         lastError = nil
         phase = .idle
         documentID = UUID().uuidString
+        canvasWidth = 2400
+        canvasHeight = 1600
+        documentURL = nil
+        hasUnsavedChanges = false
+    }
+
+    /// Replace the current drawing with a validated local file.
+    ///
+    /// A fresh runtime document id is assigned so character locks from the
+    /// previous canvas cannot leak into the opened drawing. The file URL is
+    /// kept for subsequent saves and window titles.
+    public func load(_ file: InkDocumentFile, from url: URL? = nil) throws {
+        try file.validate()
+        cancelRecognition()
+        isRestoringDocument = true
+        defer { isRestoringDocument = false }
+
+        canvasWidth = file.document.width
+        canvasHeight = file.document.height
+        brushWidth = min(max(file.document.brushSize, 1), 40)
+        options = file.options ?? .studio
+        strokes = file.document.strokes
+        textOverride = file.textOverride
+        documentID = UUID().uuidString
+        documentURL = url
+        hasUnsavedChanges = false
+        undoStack.removeAll()
+        redoStack.removeAll()
+        recognition = nil
+        selectedCharacterID = nil
+        lastError = nil
+        phase = .idle
+
+        if !strokes.isEmpty {
+            scheduleRecognition()
+        }
+    }
+
+    /// Snapshot the current state for local saving.
+    public func documentFile() -> InkDocumentFile {
+        InkDocumentFile(
+            document: makeDocument(),
+            textOverride: textOverride,
+            options: options
+        )
+    }
+
+    /// Record a successful save and clear the unsaved marker.
+    public func markSaved(to url: URL) {
+        documentURL = url
+        hasUnsavedChanges = false
     }
 
     public var clampedBrushWidth: Double {
@@ -437,6 +522,12 @@ public final class StudioModel {
             brushSize: clampedBrushWidth,
             strokes: strokes
         )
+    }
+
+    private func markDirty(force: Bool = false) {
+        guard !isRestoringDocument else { return }
+        guard force || !strokes.isEmpty || textOverride != nil else { return }
+        hasUnsavedChanges = true
     }
 
     private func afterGeometryChange() {
