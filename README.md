@@ -5,17 +5,22 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.28.1.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.29.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.28.1 builds on
-the UI-independent Python recognition core, local JSON bridge, full-ASCII
-InkNet training pipeline, native macOS SwiftUI/AppKit shell with a native
-Core ML recognition engine (automatic or selectable, with Python bridge
-fallback), incremental crop-prediction caching, stale-result protection,
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.29 adds local
+`.ink2text` drawing files to the macOS app: File > New/Open/Save/Save As keeps
+the strokes, text edits, and recognition options on this Mac, prompts before
+discarding unsaved changes, and marks the window title with the file name and
+Edited state.
+
+The project builds on the UI-independent Python recognition core, local JSON
+bridge, full-ASCII InkNet training pipeline, native macOS SwiftUI/AppKit shell
+with a native Core ML recognition engine (automatic or selectable, with Python
+bridge fallback), incremental crop-prediction caching, stale-result protection,
 optional Core ML export, and an accessibility pass; it keeps the local `.app`
 packaging with a bundled Core ML model, app icon, and signing/notarization
 hooks, adds an offline evaluation harness for local real-handwriting fixtures
@@ -127,9 +132,14 @@ The iPad app is the eventual product target; Windows follows later.
 - **Segmentation controls.** Settings exposes space, character-gap, and
   line-gap thresholds with a reset; changing an option triggers a fresh
   recognition pass.
-- **Pannable canvas.** The macOS shell draws with an adjustable black brush on
-  a zoomable, pannable canvas with undo/redo, new drawing, copy text, and save
-  canvas as PNG.
+- **Pannable canvas and local drawing files.** The macOS shell draws with an
+  adjustable black brush on a zoomable, pannable canvas with undo/redo, new
+  drawing, copy text, and save canvas as PNG. File > Open/Save/Save As writes
+  versioned `.ink2text` files containing the canvas document, text edits, and
+  recognition options; unsaved changes prompt before New, Open, or Quit, and
+  reopening assigns a fresh runtime document id so character locks do not leak
+  between drawings. The exported `com.ink2text.document` type registers
+  `.ink2text` with macOS.
 - **Model view.** A card shows the exact centred 64×64 white-on-black glyph
   raster the active engine sends to the classifier (re-rendered with current
   segmentation/render options), all of the selected character's candidates
@@ -250,7 +260,7 @@ make dev            # debug build in dist/dev + open it
 make dev-install    # install and open ~/Applications/Ink2Text Dev.app
 make xcode          # open Package.swift in Xcode
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.28.1.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.29.0.zip
 ```
 
 For a double-clickable debug app without opening a terminal, run
@@ -404,7 +414,7 @@ pull request.
 │   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
 │   ├── RELEASE.md              # Release secrets, model pipeline, licensing
-│   └── SPEC.md                 # Beta 0.28.1 product and wire specification
+│   └── SPEC.md                 # Beta 0.29 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI

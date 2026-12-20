@@ -33,11 +33,11 @@ private actor StubEngine: InkRecognitionEngine {
     }
 
     func health() async throws -> BridgeHealth {
-        BridgeHealth(status: "ok", version: "0.28.1", protocolVersion: 1, modelLoaded: true)
+        BridgeHealth(status: "ok", version: "0.29.0", protocolVersion: 1, modelLoaded: true)
     }
 
     func version() async throws -> BridgeVersionInfo {
-        BridgeVersionInfo(display: "Ink2Text - Beta 0.28.1", version: "0.28.1", protocolVersion: 1)
+        BridgeVersionInfo(display: "Ink2Text - Beta 0.29", version: "0.29.0", protocolVersion: 1)
     }
 
     func lockCharacter(
@@ -580,6 +580,102 @@ final class StudioModelTests: XCTestCase {
         XCTAssertEqual(model.text, "4")
     }
 
+    func testDocumentFileRoundTripsAndLoadRestoresState() throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.addStroke(
+            InkStroke(
+                id: "saved",
+                width: 4,
+                points: [InkPoint(x: 1, y: 2), InkPoint(x: 30, y: 40)]
+            )
+        )
+        model.setTextOverride("Edited text")
+        model.options.spaceRatio = 0.8
+        model.brushWidth = 9
+
+        let file = model.documentFile()
+        let decoded = try InkDocumentFile.decode(file.encoded())
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(InkDocumentFile.fileExtension)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let loaded = StudioModel(engine: engine)
+        try loaded.load(decoded, from: url)
+
+        XCTAssertEqual(loaded.strokes, model.strokes)
+        XCTAssertEqual(loaded.text, "Edited text")
+        XCTAssertEqual(loaded.options.spaceRatio, 0.8)
+        XCTAssertEqual(loaded.brushWidth, 9)
+        XCTAssertEqual(loaded.documentURL, url)
+        XCTAssertEqual(loaded.documentName, url.deletingPathExtension().lastPathComponent)
+        XCTAssertFalse(loaded.hasUnsavedChanges)
+        XCTAssertFalse(loaded.canUndo)
+        XCTAssertFalse(loaded.canRedo)
+        XCTAssertNotEqual(loaded.documentID, model.documentID)
+    }
+
+    func testUnsavedMarkerTracksEditsAndSuccessfulSaves() throws {
+        let model = StudioModel()
+        XCTAssertFalse(model.hasUnsavedChanges)
+
+        model.addStroke(points: stroke())
+        XCTAssertTrue(model.hasUnsavedChanges)
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(InkDocumentFile.fileExtension)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try model.documentFile().write(to: url)
+        model.markSaved(to: url)
+        XCTAssertFalse(model.hasUnsavedChanges)
+
+        model.options.spaceRatio = 0.75
+        XCTAssertTrue(model.hasUnsavedChanges)
+        model.markSaved(to: url)
+
+        model.setTextOverride("draft")
+        XCTAssertTrue(model.hasUnsavedChanges)
+        model.markSaved(to: url)
+
+        model.restoreRecognisedText()
+        XCTAssertTrue(model.hasUnsavedChanges)
+    }
+
+    func testNewDocumentClearsFileAndUnsavedState() {
+        let model = StudioModel()
+        model.addStroke(points: stroke())
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Ink2Text-\(UUID().uuidString)")
+            .appendingPathExtension(InkDocumentFile.fileExtension)
+        model.markSaved(to: url)
+        model.setTextOverride("draft")
+        XCTAssertTrue(model.hasUnsavedChanges)
+
+        model.newDocument()
+
+        XCTAssertNil(model.documentURL)
+        XCTAssertFalse(model.hasUnsavedChanges)
+        XCTAssertEqual(model.documentName, "Untitled")
+        XCTAssertEqual(model.canvasWidth, 2400)
+        XCTAssertEqual(model.canvasHeight, 1600)
+    }
+
+    func testLoadRejectsInvalidDocumentWithoutReplacingState() {
+        let model = StudioModel()
+        model.addStroke(points: stroke())
+        let originalID = model.documentID
+        let invalid = InkDocumentFile(
+            document: InkCanvasDocument(documentID: "bad", width: 0, height: 1600)
+        )
+
+        XCTAssertThrowsError(try model.load(invalid))
+        XCTAssertEqual(model.strokes.count, 1)
+        XCTAssertEqual(model.documentID, originalID)
+        XCTAssertTrue(model.hasUnsavedChanges)
+    }
+
     func testAutomaticPrefersNativeCoreMLWhenAvailable() async throws {
         let (defaults, suite) = isolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -872,7 +968,7 @@ final class StudioModelTests: XCTestCase {
         }
         XCTAssertEqual(health.status, "ok")
         XCTAssertEqual(model.activeBackend, .pythonBridge)
-        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.28.1")
+        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.29")
 
         model.disconnect()
         XCTAssertEqual(model.connection, .offline)

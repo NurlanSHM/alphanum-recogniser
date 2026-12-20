@@ -14,6 +14,7 @@ struct StudioView: View {
             InspectorPanel()
                 .frame(minWidth: 320, idealWidth: 360, maxWidth: 460)
         }
+        .background(WindowTitleUpdater(title: studio.windowTitle))
         .toolbar { toolbarContent }
     }
 
@@ -185,6 +186,28 @@ private struct ConnectionBanner: View {
         .overlay {
             RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(Color(nsColor: .separatorColor))
+        }
+    }
+}
+
+/// Keeps the containing window's title aligned with the current document
+/// without touching unrelated windows such as Settings.
+private struct WindowTitleUpdater: NSViewRepresentable {
+    let title: String
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            view.window?.title = title
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async {
+            if view.window?.title != title {
+                view.window?.title = title
+            }
         }
     }
 }

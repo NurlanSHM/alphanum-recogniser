@@ -21,6 +21,9 @@ struct Ink2TextApp: App {
                 .frame(minWidth: 980, minHeight: 640)
                 .task {
                     appDelegate.studio = studio
+                    if let url = appDelegate.takePendingOpenURL() {
+                        DocumentActions.open(url, in: studio)
+                    }
                     await studio.connectIfNeeded()
                 }
                 .onReceive(
@@ -29,11 +32,23 @@ struct Ink2TextApp: App {
                     studio.shutdown()
                 }
         }
+        .handlesExternalEvents(matching: [])
         .defaultSize(width: 1180, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Drawing") { studio.newDocument() }
+                Button("New Drawing") { DocumentActions.newDocument(studio) }
                     .keyboardShortcut("n")
+                Button("Open Drawing…") { DocumentActions.open(studio) }
+                    .keyboardShortcut("o")
+            }
+            CommandGroup(replacing: .saveItem) {
+                Button("Save Drawing") { DocumentActions.save(studio) }
+                    .keyboardShortcut("s")
+                Button("Save Drawing As…") { DocumentActions.saveAs(studio) }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                Divider()
+                Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
+                    .keyboardShortcut("w")
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("Undo") { studio.undo() }
@@ -64,6 +79,7 @@ struct Ink2TextApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var studio: StudioModel?
+    private var pendingOpenURL: URL?
     private var signalSources: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -77,6 +93,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             source.resume()
             signalSources.append(source)
         }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let studio else { return .terminateNow }
+        return DocumentActions.confirmDiscardChanges(studio) ? .terminateNow : .terminateCancel
+    }
+
+    /// Handle Finder double-click or `open -a` for a local `.ink2text` file.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.first else { return }
+        if let studio {
+            DocumentActions.open(url, in: studio)
+        } else if pendingOpenURL == nil {
+            pendingOpenURL = url
+        }
+    }
+
+    func takePendingOpenURL() -> URL? {
+        defer { pendingOpenURL = nil }
+        return pendingOpenURL
     }
 
     func applicationWillTerminate(_ notification: Notification) {
