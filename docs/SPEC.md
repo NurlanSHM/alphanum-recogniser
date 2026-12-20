@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.25 specification
+# Ink2Text — Beta 0.28.1 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.25**
+Version display: **Ink2Text - Beta 0.28.1**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,8 +13,9 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, with patch releases such as `0.25.1` for fixes. The product stays in
-beta until a signed, notarized distribution exists.
+`0.25`, `0.26`, `0.27`, `0.28`, with patch releases such as `0.28.1` for
+fixes. The product stays in beta until a signed, notarized distribution
+exists.
 
 ## 2. Locked decisions
 
@@ -27,18 +28,32 @@ beta until a signed, notarized distribution exists.
   returns positioned characters. Internally the first implementation segments
   strokes and classifies crops; the public contract does not depend on that
   choice, so a detection model can replace it later.
-- **Locking:** once a character is decoded with at least 95% confidence and is
-  stable across frames, it is locked and no longer changes. A locked character
-  that later conflicts with the model is flagged, not silently rewritten.
-  Manual character choices override the model and are never marked stale.
+- **Locking:** automatic locking applies only to settled characters—earlier
+  lines and earlier words of the final line. Once a settled character is
+  decoded with at least 95% confidence and is stable across frames, it is
+  locked and no longer changes; the active final word stays unlocked so
+  geometry and context can revise its case as more glyphs arrive. A locked
+  character that later conflicts with the model is flagged, not silently
+  rewritten. Manual character choices override the model, take effect
+  immediately even in the active word, and are never marked stale.
 - **Correction memory:** manual overrides record compact downsampled crop
   features locally (`corrections.json`) and softly boost matching candidates in
   later frames and drawings. Releasing a lock or clearing corrections forgets
   the learned prototype; features stay on the device.
 - **Context:** look-alike characters (`O/0`, `l/1/I`, `S/5`, `Z/2`, `B/8`,
   `G/6`, `q/9`, punctuation) are disambiguated with a candidate lattice,
-  a word list with derived character trigram scores, and digit/letter and
-  case-consistency priors.
+  a bundled lowercase word list with derived character trigram scores,
+  prefix guidance, sentence-aware casing priors, a standalone `I` bonus, and
+  digit/letter class priors. The classifier returns all 95 class
+  probabilities; top-k truncation keeps the displayed candidates, and any
+  model-supported ASCII swapcase twin of a top-k candidate (for example `c`
+  alongside `C`) is appended with its real raw confidence after correction
+  reranking, never fabricated. Context is soft so codes, identifiers,
+  all-caps text, and non-dictionary words still follow confident model
+  evidence. A line-relative height prior softly favours x-height lowercase on
+  clearly short glyphs in mixed-height lines, with a strong band at ≤60% of
+  the tallest cluster and a weaker band up to 82%, and disfavours x-height
+  lowercase on tall glyphs (≥90%).
 - **Privacy:** fully local. No telemetry, no accounts, no image uploads.
 - **UI:** simple mode by default; an **Advanced** mode keeps the network view,
   training, corrections, and export.
@@ -81,7 +96,7 @@ ink2text/
     decode.py        candidate lattice, context scoring, lock store
     personalize.py   local correction memory and soft candidate reranking
     engine.py        whole-canvas recognition contract and crop prediction cache
-    data/words.txt   optional context word list
+    data/words.txt   bundled lowercase context word list (~222k web2 + curated terms)
   inknet/
     model.py         InkNet definition, safe checkpoint loader, ONNX/Core ML export
     preprocess.py    torch-free crop framing, normalisation, augmentation
@@ -150,7 +165,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.25.0",
+  "version": "0.28.1",
   "text": "Hi",
   "lines": [
     {
@@ -204,8 +219,15 @@ applies to the drawing where it was made and lasts until it is released.
 6. Classify crops in one batch, reusing cached predictions for crops whose
    rendered pixels have not changed since the previous recognition pass.
 7. Apply the local correction memory to softly re-rank candidates, then decode
-   each line with beam search over candidates, word/trigram context,
-   digit/letter and case priors, and locks.
+   each line with beam search over candidates, a soft context model
+   (lowercase word and prefix bonuses from the bundled list, derived character
+   trigrams, sentence-aware initial-uppercase and uppercase/mixed-case
+   penalties favoring lowercase output, standalone-`I` bonus, digit/letter
+   priors, and case-consistency transitions), line-relative glyph geometry
+   cues (short x-height glyphs favour lowercase and disfavour uppercase/digits;
+   full-height glyphs disfavour x-height lowercase; uniform or isolated lines
+   stay neutral), and locks. Geometry adjustments run when context is enabled
+   and affect beam scores only; they never rewrite raw candidate confidences.
 8. Observe confidence; lock stable characters at or above the threshold.
    Manual overrides take precedence, are never marked stale, and record a
    compact crop feature when the crop is known.
@@ -220,13 +242,17 @@ instead of pretending certainty.
 - Input: `1×64×64` grayscale, values in `[0, 1]`.
 - Output: 95 logits; softmax is applied before export.
 - Compact CNN with batch norm and dropout: three stride-2 pooling stages,
-  `AdaptiveAvgPool2d((4, 4))`, and a 2048 -> 256 -> 95 classifier head
-  (688,447 parameters total since Beta 0.20).
+  a lightweight channel and spatial attention block (CBAM-style: squeeze
+  ratio 8 channel MLP plus a 3x3 spatial gate over channel mean/max) after
+  each stage, `AdaptiveAvgPool2d((4, 4))`, and a 2048 -> 256 -> 95
+  classifier head (694,132 parameters total since Beta 0.28).
 - Checkpoints are plain state dictionaries with primitive metadata, loaded with
   `torch.load(..., weights_only=True)` by default; legacy pickle files require an
-  explicit `allow_legacy=True` opt-in. The 4x4 pooled head is incompatible with
-  checkpoints from Beta 0.19 and earlier (8x8 head, 2,261,311 parameters), so
-  retrain them with the current trainer.
+  explicit `allow_legacy=True` opt-in. The Beta 0.28 attention blocks are
+  incompatible with earlier checkpoints (Beta 0.20 to 0.27 had the same 4x4
+  pooled head without attention and 688,447 parameters; Beta 0.19 and earlier
+  used an 8x8 head with 2,261,311 parameters), so retrain them with the
+  current trainer.
 - Export: ONNX opset 17 with input `image_0_1` `[N, 1, 64, 64]` and output
   `probabilities` `[N, 95]`. Optional Core ML export writes an mlprogram
   `.mlpackage` with input `image_0_1` `[1, 1, 64, 64]` and output
@@ -240,7 +266,7 @@ Data plan:
   fonts, with affine jitter and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
-- Local corrections stay on the device. No sample upload in 0.25.
+- Local corrections stay on the device. No sample upload in 0.28.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
@@ -273,8 +299,11 @@ Simple mode:
 - Clicking a chip offers its top alternatives; choosing one locks that
   character as a manual override, and a custom-character field accepts any
   printable non-space ASCII glyph. The model card can release the lock.
-- A compact model card shows the top three guesses, confidence bars, the
-  64×64 crop, and a confident/unsure/blank status.
+- A compact model card shows the exact 64×64 centred white-on-black glyph
+  raster the active engine sends to the classifier (re-rendered with the
+  current segmentation/render options), all of the selected character's
+  candidates—including model-supported case alternatives beyond top-k—with
+  confidence bars, and a confident/unsure/blank status.
 - Settings exposes a backend picker (automatic, native Core ML, Python
   bridge), active engine and model-path/status details, space, character-gap,
   and line-gap thresholds with reset, plus learned correction sample counts
@@ -292,8 +321,9 @@ custom controls, high-DPI scaling, and platform keyboard shortcuts.
 Accessibility: icon-only toolbar buttons carry labels; the AppKit canvas is a
 labelled accessibility group reporting stroke count and pan/zoom/brush help;
 character chips announce glyph, confidence, lock and stale state with a
-selected trait; chosen lock candidates are marked selected; the 64×64 crop
-preview has a description; sliders expose names and spoken values; decorative
+selected trait; chosen lock candidates are marked selected; the exact 64×64
+model-input view is labelled as the model input; sliders expose names and
+spoken values; decorative
 icons, progress indicators, and status dots are hidden from assistive
 technology. The VoiceOver checklist and screenshot guidance live in
 `apps/Ink2Text/README.md`.
@@ -360,6 +390,14 @@ bundle runs recognition without Python or the repository checkout;
 inference, and native engine setup headlessly. The Python bridge remains a
 development fallback (and requires a local repository/interpreter when no
 model is bundled).
+
+Beta 0.26 adds a local debug workflow: `make dev` builds a debug bundle in
+`dist/dev/` and opens it, `make dev-install` (`Packaging/install-dev-app.sh`)
+builds and installs `~/Applications/Ink2Text Dev.app` with a separate bundle
+identifier (`com.ink2text.Ink2Text.Dev`) and the local Core ML model, and
+`make xcode` opens `Package.swift` for breakpoints. The root Makefile exposes
+matching `app-dev`, `app-dev-install`, and `app-xcode` shortcuts. Debug builds
+stay local and do not change the wire contract.
 
 App Store note: external donation links are not allowed in the iPad App Store
 build. The Support button is for the macOS build; the iPad build uses an
@@ -447,7 +485,7 @@ build. The Support button is for the macOS build; the iPad build uses an
   with the current 4x4 head; metrics and confusions are published in
   `docs/MODEL_CARD.md`.
 - Accessibility pass across the canvas, toolbar, character chips, candidate
-  rows, crop preview, and sliders, with a VoiceOver checklist and screenshot
+  rows, exact model-input view, and sliders, with a VoiceOver checklist and screenshot
   guidance in `apps/Ink2Text/README.md`.
 - Documentation, Makefile shortcuts (`export`, `export-coreml`, `app-smoke`),
   and Swift live-bridge smoke coverage updated for 0.21.
@@ -545,6 +583,100 @@ build. The Support button is for the macOS build; the iPad build uses an
 - Adds `tests/test_release.py`, version 0.25 metadata, and README/SPEC/
   ARCHITECTURE/MODEL_CARD updates; no signed/notarized public release exists
   until maintainers provision credentials and approve model asset licensing.
+
+### 0.26 — Local debug app workflow and recognition fixes
+
+- Adds `make dev`, `make dev-install`, and `make xcode` (root shortcuts
+  `app-dev`, `app-dev-install`, `app-xcode`) plus
+  `Packaging/install-dev-app.sh`: debug builds in `dist/dev/`, a double-clickable
+  `~/Applications/Ink2Text Dev.app` with bundle ID `com.ink2text.Ink2Text.Dev`
+  and the local Core ML model, or `Package.swift` open in Xcode. Docs and
+  packaging masks are updated; no release behavior or wire schema changes.
+- Fixes the native glyph renderer's double vertical flip so Core ML receives
+  upright 64x64 crops, matching Python `render_cluster`; previously an
+  upside-down glyph could turn lowercase `h` into `P` and `6` into `e`.
+- Lowers the default `char_gap_ratio` from `0.30` to `0.06` in Python
+  (`segment.py`/`engine.py`) and Swift (`InkSegmenter.swift`/`Options.swift`)
+  so closely spaced letters segment into separate character clusters while
+  multi-stroke letters (dots, crossbars, humps) still join; adds Python and
+  Swift regression tests and aligns defaults across both engines.
+- Updates version metadata to 0.26 and docs/README/ARCHITECTURE/MODEL_CARD
+  references.
+
+### 0.27 — Sentence-aware casing and prefix/word disambiguation
+
+- Expands the bundled context word list from a small list to 222,036
+  lowercase ASCII alphabetic words of 1–14 characters: `/usr/share/dict/web2`
+  (1934 Webster's Second International, copyright lapsed per supplier README)
+  plus curated modern/technical vocabulary and contractions. Python
+  `data/words.txt` and the Swift resource copy remain byte-identical with
+  provenance headers.
+- Replaces uniform word/case scoring with a sentence-aware soft prior in
+  Python `ContextModel` and Swift `InkContextModel`, kept in parity: lowercase
+  word bonus 8.0 with scaled prefix guidance (3.0 per extra letter up to word
+  bonus, using binary search over sorted words), sentence-initial uppercase
+  penalty 0.75 versus mid-sentence 1.5, other uppercase penalty 1.5, mixed-case
+  penalty 2.0, letter/digit class penalty 1.0, and standalone `I` bonus 1.0.
+  Lowercase is favored against the MLP's uppercase bias, while titlecase,
+  all-caps, codes, and confident model choices still win; the bundled list is
+  cached once in Swift and normalized to lowercase in both engines.
+- Adds Python/Swift regressions for lowercase bias correction, titlecase and
+  all-caps survival, mid-sentence capitals, sentence restarts after
+  `.`/`!`/`?`, prefix guidance, standalone `I` vs `1`, lowercase word
+  normalization, cross-language score parity, and bundled word-list content
+  and byte parity.
+- Updates version metadata to 0.27 and README/SPEC/ARCHITECTURE/MODEL_CARD
+  references; no model, wire schema, or lock-contract changes.
+
+### 0.28 — Attention feature extractor and line-relative case geometry
+
+- Adds `BasicAttention` to InkNet after each of its three convolutional
+  stages: channel squeeze-and-excitation (reduction ratio 8 via 1x1
+  convolutional gates) and a 3x3 spatial gate from channel mean/max. The
+  model grows to 694,132 parameters; ONNX/Core ML `[N, 1, 64, 64]` ->
+  `[N, 95]` contracts, normalisation/softmax placement, and wire schema stay
+  unchanged. Beta 0.27 and earlier checkpoints must be retrained.
+- Adds a soft line-relative geometry prior in Python (`geometry.py`) and
+  Swift (`InkGeometryPrior.swift`), applied during beam decoding only. Lines
+  that mix short x-height clusters (22%-82% of the tallest box) with
+  full-height clusters (>=90%) softly favour lowercase on short glyphs and
+  disfavour x-height lowercase on tall glyphs; isolated characters, tiny
+  punctuation, and uniform-height lines stay neutral. Raw candidate
+  probabilities, displayed confidences, the 95% lock threshold, manual
+  overrides, and context-off behavior are unchanged.
+- Fixes the trainer's default `--data` path to the repository-root `data/`
+  directory and updates tests/docs/version metadata to 0.28.
+- The local 8-epoch reference run reaches 86.68% EMNIST top-1, 73.05% macro
+  F1, and 91.79% synthetic-holdout top-1 (90.13% macro F1); see
+  `docs/MODEL_CARD.md` for the epoch table, confusions, and comparison with
+  the earlier attention-free baseline.
+
+### 0.28.1 — Case rescue, settled locks, and exact model input
+
+- Fixes live casing failures (`hello`/`world` decoding as `hellO`/`World`)
+  in Python and Swift: the decoder preserves model-supported ASCII swapcase
+  twins of top-k candidates with their real raw confidences after correction
+  reranking, so context and geometry can select lowercase forms that raw
+  top-k truncation previously dropped. Classifier wrappers and the Swift
+  engine now expose all 95 raw class predictions; top-k entries keep their
+  order and probabilities and no candidate confidence is fabricated.
+- Refines the line-relative geometry prior with a two-stage short-glyph
+  gate (`STRONG_SHORT_RATIO = 0.60` above the existing 0.22–0.82 band):
+  clearly short glyphs use stronger uppercase/digit penalties and lowercase
+  x-height bonus, while moderate short glyphs and tall glyphs keep the mild
+  prior. Manual overrides and raw confidences are unchanged.
+- Auto-lock now observes only settled characters (earlier lines and earlier
+  words of the final line); earlier words lock normally while the active
+  final word and unlocked characters stay open for later geometry/context
+  revision. Existing automatic and manual locks are always observed and never
+  stale when manual.
+- The macOS Model card now displays the exact centred 64×64 model input
+  raster rendered by `InkGlyphRenderer` with active segmentation/render
+  options, replacing the client-side crop approximation, and lists every
+  candidate so a chosen alternative beyond the first three remains visible
+  and selectable. Python/Swift parity tests, live `hello\nworld` repro, and
+  docs/version metadata cover the patch; wire schema and model contract are
+  unchanged.
 
 ## 11. Risks
 

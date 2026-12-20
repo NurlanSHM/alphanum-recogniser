@@ -29,10 +29,12 @@ macOS SwiftUI shell (apps/Ink2Text)
 
 Drawings stay as vector strokes until the recogniser renders one 64x64 crop per
 character cluster. Space and newline are derived from stroke geometry, never
-from the classifier. Characters are locked automatically at high confidence or
-manually through `/v1/lock` (or the native engine's matching lock methods),
-keyed by `document_id` + cluster id; unlocking returns a character to automatic
-decoding. `StudioModel` prefers `Ink2TextNative` in automatic mode when a Core
+from the classifier. Settled characters (earlier lines and earlier words of
+the final line) are locked automatically at high confidence, while the active
+final word stays open for later geometry/context revision; manual locks apply
+immediately through `/v1/lock` (or the native engine's matching lock
+methods), keyed by `document_id` + cluster id, and unlocking returns a
+character to automatic decoding. `StudioModel` prefers `Ink2TextNative` in automatic mode when a Core
 ML model is available and falls back to the Python bridge when it is missing or
 fails to load; both engines share `corrections.json` on macOS.
 
@@ -49,7 +51,12 @@ temporary Developer ID keychain, uses App Store Connect API-key or keychain
 profile notarization auth, and runs `Packaging/package-app.sh` to build, sign,
 notarize, staple, verify, and zip `Ink2Text.app`. Model weights/datasets stay
 outside git; see [`RELEASE.md`](RELEASE.md) for credentials, model provenance,
-and licensing.
+and licensing. For local iteration, `make dev` builds and opens
+`dist/dev/Ink2Text.app`, `make dev-install` builds and installs
+`~/Applications/Ink2Text Dev.app` with bundle ID `com.ink2text.Ink2Text.Dev`
+and the local model, and `make xcode` opens `Package.swift`; the root Makefile
+also exposes `app-dev`, `app-dev-install`, and `app-xcode` (see the app
+README).
 
 ## Repository map
 
@@ -60,7 +67,7 @@ and licensing.
 ├── CODE_OF_CONDUCT.md            Community guidelines
 ├── SECURITY.md                   Vulnerability reporting
 ├── LICENSE                       MIT
-├── Makefile                      Root shortcuts: test, lint, train, bridge, export, app
+├── Makefile                      Root shortcuts: test, lint, train, bridge, export, app, dev app
 ├── pyproject.toml                Ruff configuration
 ├── requirements.txt              Runtime Python dependencies
 ├── requirements-dev.txt          Runtime + lint dependencies
@@ -76,7 +83,7 @@ and licensing.
 │   ├── EVALUATION.md             Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
 │   ├── RELEASE.md                Release secrets, model pipeline, licensing
-│   └── SPEC.md                   Beta 0.25 product/wire specification
+│   └── SPEC.md                   Beta 0.28.1 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── evaluation.py             Offline local fixture evaluation, parity, baselines
@@ -88,11 +95,12 @@ and licensing.
 ├── tests/                        Python tests, split by module
 └── apps/Ink2Text/                Native macOS Swift package
     ├── Package.swift             Five library/executable products
-    ├── Makefile                  Xcode-aware build/test/run/bundle/package shortcuts
+    ├── Makefile                  Xcode-aware build/test/run/bundle/package/dev shortcuts
     ├── README.md                 App features, env vars, packaging, limitations
     ├── Packaging/
     │   ├── Info.plist            App bundle metadata template
     │   ├── package-app.sh        Builds, compiles, bundles, signs, notarizes
+    │   ├── install-dev-app.sh    Builds/installs ~/Applications/Ink2Text Dev.app
     │   ├── fetch-model.sh        Downloads, SHA-256 verifies, extracts model ZIP
     │   ├── AppIcon.icns          App icon copied into Ink2Text.app
     │   └── make_icon.py          Icon generator (Pillow + iconutil)
@@ -106,7 +114,7 @@ and licensing.
     │   └── Ink2Text/
     │       ├── App/              Entry point, --self-check, support link
     │       ├── Canvas/           AppKit drawing canvas + PNG export
-    │       └── Views/            SwiftUI window, inspector, settings, crop
+    │       └── Views/            SwiftUI window, inspector, settings, model-input view
     └── Tests/
         ├── Ink2TextCoreTests/
         │   ├── Models/           Document, option, and recognition tests
@@ -125,16 +133,17 @@ and licensing.
 | `strokes.py` | `Point`, `Stroke`, `BBox`, `InkDocument`, and strict JSON validation/limits. |
 | `segment.py` | Groups strokes into line bands, merges strokes into characters, infers spaces and line breaks. |
 | `render.py` | Draws one cluster or a whole document to a PIL image; creates centred 64x64 crops for the model. |
-| `decode.py` | Candidate normalisation, beam-search decoding, soft word/trigram/case/class context model, automatic and manual locks (`LockStore`). |
+| `decode.py` | Candidate normalisation, model-supported swapcase candidate preservation after top-k truncation, beam-search decoding, soft word/prefix/trigram/sentence-aware case/class/standalone-`I` context model, optional per-position geometry adjustments, automatic and manual locks (`LockStore`). |
+| `geometry.py` | Line-relative glyph height cues for soft case/digit disambiguation (`geometry_adjustments`): a two-stage prior (strong ≤60% short band, weak 60%–82% band, tall ≥90%) only when a line mixes short x-height and full-height clusters; raw probabilities, confidences, and locks are untouched. Mirrored by Swift `InkGeometryPrior.swift`. |
 | `personalize.py` | Local correction memory: compact crop features, atomic JSON persistence, cosine matching, soft candidate reranking, clearable stats. |
-| `engine.py` | Whole-canvas contract: runs segmentation, renders crops, batches uncached crops through the classifier while reusing a bounded pixel-keyed prediction cache, applies correction memory and automatic/manual locks, learns from manual overrides, returns positioned `RecognitionResult`. |
-| `data/words.txt` | Bundled common-word list; `decode.load_context()` derives character trigram scores from it. |
+| `engine.py` | Whole-canvas contract: runs segmentation, renders crops, batches uncached crops through the classifier while reusing a bounded pixel-keyed prediction cache, preserves raw-supported swapcase alternatives after correction reranking, applies settled-character automatic and immediate manual locks, learns from manual overrides, returns positioned `RecognitionResult`. |
+| `data/words.txt` | Bundled context list (222,036 lowercase ASCII words ≤14 chars: filtered 1934 `web2` plus curated modern/technical terms and contractions). `decode.load_context()` derives character trigram scores from it and uses sorted binary search for prefix guidance. |
 
 ### `ink2text/inknet/` — model and training
 
 | File | Responsibility |
 | --- | --- |
-| `model.py` | `InkNet` CNN with a 4x4 pooled classifier head, `TorchClassifier` safe checkpoint loader/inference (opting into prediction caching), ONNX export with normalisation and softmax inside the graph, and optional lazy-imported Core ML `mlprogram` export. |
+| `model.py` | `InkNet` CNN with three CBAM-style channel/spatial attention blocks, a 4x4 pooled classifier head, `TorchClassifier` safe checkpoint loader/inference (opting into prediction caching), ONNX export with normalisation and softmax inside the graph, and optional lazy-imported Core ML `mlprogram` export. |
 | `preprocess.py` | Torch-free shared glyph framing (`fit_glyph`), NumPy normalisation (`glyph_array`/`input_array`), and Pillow stroke-weight/affine augmentation. |
 | `synthetic.py` | Torch-free local-font renderer and balanced deterministic dataset for all 94 non-space printable ASCII glyphs; optional extra font paths. |
 | `train.py` | EMNIST ByClass download/IDX parsing and label mapping, per-worker RNG seeding, torch dataset wrappers (`_TorchSynthetic`), synthetic mix/`--synthetic-only`, rich evaluation metrics (macro/weighted precision/recall/F1, per-class metrics, unseen classes, confusion pairs, synthetic holdout), atomic primitive-metadata checkpoint saving, CLI (`python -m ink2text.inknet.train`). |
@@ -181,11 +190,12 @@ fixture schema, metrics, parity, and baseline rules.
 | `InkASCII.swift` | 95 printable ASCII classes and predictable-character helpers mirroring `charset.py`. |
 | `InkSegmenter.swift` | Swift port of `segment.py`: line bands, character clusters, spaces, and geometry ordering. |
 | `InkGlyph.swift` | 64x64 glyph storage, quantised area-average features, and CoreGraphics crop rendering mirroring `render.py`/`personalize.py`. |
-| `InkContextModel.swift` | Bundled `Resources/words.txt` loading, word/trigram/case/digit priors used by beam decoding. |
-| `InkDecoder.swift` | Candidate normalisation, beam decoding, context scoring, and `InkLockStore` auto/manual locks. |
+| `InkContextModel.swift` | Bundled `Resources/words.txt` loading (cached, lowercased, sorted for binary-search prefix checks) and sentence-aware word/prefix/case/standalone-`I`/trigram priors mirroring Python `ContextModel`. |
+| `InkDecoder.swift` | Candidate normalisation, raw-supported swapcase alternative preservation, beam decoding, context and geometry-prior scoring, and `InkLockStore` auto/manual locks. |
+| `InkGeometryPrior.swift` | Swift mirror of `geometry.py`: two-stage line-relative short/tall glyph height adjustments for soft case/digit disambiguation without changing candidate confidences or locks. |
 | `InkCorrectionMemory.swift` | Local correction prototypes, atomic JSON persistence, cosine matching, soft reranking, and validation matching `personalize.py`. |
 | `InkCoreMLClassifier.swift` | `InkGlyphClassifier` protocol, Core ML wrapper validating the fixed input/output contract, `InkCoreMLModelLocator`, and `INK2TEXT_COREML`/bundle/repository discovery. |
-| `InkNativeEngine.swift` | Actor conforming to `InkRecognitionEngine`: full-canvas pipeline, opt-in pixel-keyed prediction cache, warnings, health/version, overrides, and correction learning/clearing. |
+| `InkNativeEngine.swift` | Actor conforming to `InkRecognitionEngine`: full-canvas pipeline, all-95-class raw predictions, case-pair preservation, settled auto-lock gating, opt-in pixel-keyed prediction cache, warnings, health/version, overrides, and correction learning/clearing. |
 | `InkNativeEvaluation.swift` | `InkEvaluationFixture`/`InkNativePrediction` JSONL models and `InkNativeEvaluation.run` used by the native evaluation helper and tests. |
 | `InkNativeError.swift` | Localised native engine errors. |
 
@@ -204,7 +214,7 @@ softmax are inside the exported Core ML graph. Native and Python engines share
 
 | File | Responsibility |
 | --- | --- |
-| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, generation-guarded stale-result rejection, text override editing/restore, manual and custom-character override actions, correction summary/clear, segmentation option reset, persisted backend preference (automatic/native/bridge), generation-guarded connection lifecycle, native preference and bridge fallback, and bridge configuration. |
+| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, generation-guarded stale-result rejection, text override editing/restore, manual and custom-character override actions, correction summary/clear, segmentation option reset, persisted backend preference (automatic/native/bridge), generation-guarded connection lifecycle, native preference and bridge fallback, bridge configuration, and exact model-view glyph re-rendering with active options. |
 
 ### `Ink2Text` — SwiftUI + AppKit UI
 
@@ -216,8 +226,8 @@ softmax are inside the exported Core ML graph. Native and Python engines share
 | `Canvas/DrawingCanvas.swift` | AppKit `NSViewRepresentable` canvas: drawing, pan, zoom, double-click fit, VoiceOver group label/value/help. |
 | `Canvas/CanvasExporter.swift` | Renders strokes to PNG data for saving the canvas. |
 | `Views/StudioView.swift` | Main split layout, toolbar with accessibility labels, copy text, save PNG. |
-| `Views/InspectorPanel.swift` | Editable text panel with Edited/Restore, character strip/chips with spoken state, model card with clickable candidate locks, custom-character lock field and release, warnings, footer. |
-| `Views/CharacterCrop.swift` | Accessible 64x64 crop preview for the selected character. |
+| `Views/InspectorPanel.swift` | Editable text panel with Edited/Restore, character strip/chips with spoken state, model card showing the exact model-input glyph and all candidates with clickable candidate locks, custom-character lock field and release, warnings, footer. |
+| `Views/ModelGlyphView.swift` | Accessible exact 64x64 white-on-black model-input raster rendered by `InkGlyphRenderer` for the selected character. |
 | `Views/SettingsView.swift` | Accessible engine backend picker, active engine/model path/fallback status, connection controls, recognition and segmentation options with reset, correction-memory count/clear, about, support. |
 
 The Swift wire format mirrors the Python JSON contract and must not invent
@@ -231,6 +241,7 @@ actions all stay local; corrections are cleared through the active engine
 | --- | --- |
 | `Packaging/package-app.sh` | Builds `Ink2Text` with SwiftPM, assembles `dist/Ink2Text.app`, renders `Info.plist`, copies the resource bundle/icon, compiles or copies the local Core ML model into `Resources/inknet_byclass.mlmodelc`, checks version parity, signs (ad-hoc or Developer ID hardened runtime), runs `--self-check`, optionally creates the zip and performs `notarytool` submit/staple/re-zip via `NOTARY_PROFILE` or App Store Connect API-key auth (`NOTARY_KEY`/`NOTARY_KEY_ID`/optional `NOTARY_ISSUER`). |
 | `Packaging/fetch-model.sh` | Downloads a release model ZIP (HTTPS/file URL, optional `INK2TEXT_MODEL_TOKEN` bearer auth), verifies SHA-256 before extraction, requires exactly one `.mlpackage`/`.mlmodelc`, validates `Manifest.json`/`coremldata.bin`, and prints the extracted path for packaging. |
+| `Packaging/install-dev-app.sh` | Builds a debug app through `package-app.sh --configuration debug` with bundle ID `com.ink2text.Ink2Text.Dev`, installs it as `~/Applications/Ink2Text Dev.app`, rewrites the display/name metadata, re-signs ad hoc, and opens it unless `--no-open`; supports `DEV_APP_DIR`, `DEV_APP_NAME`, `DEV_BUNDLE_ID`, `BUILD_DIR`, `MODEL`, and `INK2TEXT_COREML`. |
 | `Packaging/Info.plist` | Bundle metadata template: identifier, executable/name, version placeholders, macOS 14 minimum, icon, local-networking ATS allowance, copyright. |
 | `Packaging/AppIcon.icns` | Checked-in app icon used for the bundle (not model/data). |
 | `Packaging/make_icon.py` | Reproducible icon renderer and `iconutil` wrapper; requires Pillow. |
@@ -276,9 +287,9 @@ actions all stay local; corrections are cleared through the active engine
 | `tests/test_strokes.py` | Document JSON round trip and validation errors |
 | `tests/test_segment.py` | Characters, spaces, dots/crossbars, line bands |
 | `tests/test_render.py` | 64x64 cluster crops and full-document export |
-| `tests/test_decode.py` | Candidate normalisation, word/trigram/case context decoding, automatic and manual locks |
+| `tests/test_decode.py` | Candidate normalisation, raw-supported swapcase preservation, word/prefix/trigram/sentence-aware case/standalone-`I` context decoding, two-stage line-relative geometry prior, word-list parity/content, automatic and manual locks |
 | `tests/test_personalize.py` | Correction features, persistence, validation, and candidate reranking |
-| `tests/test_engine.py` | Whole-canvas engine, lock isolation, manual overrides, correction learning, warnings, crop prediction cache, JSON shape |
+| `tests/test_engine.py` | Whole-canvas engine, settled auto-lock gating, lock isolation, manual overrides, correction learning, warnings, crop prediction cache, case rescue after correction rerank, line geometry case disambiguation, JSON shape |
 | `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, corrections, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_evaluation.py` | Local JSONL fixture validation, CER/per-class/confusion/spacing/line-break metrics, Python engine evaluation, baseline gating, native helper invocation/parity, CLI reports and exit codes |
 | `tests/test_support.py` | Optional donation link behaviour |
@@ -288,8 +299,9 @@ actions all stay local; corrections are cleared through the active engine
 | `tests/test_synthetic.py` | Synthetic charset coverage, font discovery, glyph rendering, deterministic balanced dataset |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, options and segmentation ratios, response and health decoding |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |
-| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/locks/correction memory, native fixture evaluation (`InkNativeEvaluation`), Core ML contract/model locator (including `.app/Contents/Resources`), bundled context, live local Core ML smoke |
-| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, old-document and superseded in-flight stale results, model-view state, override actions, text edits, correction summary, segmentation options, backend preference/fallback, live engine integration |
+| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/case-pair rescue/raw-95 predictions/settled locks/correction memory, native fixture evaluation (`InkNativeEvaluation`), Core ML contract/model locator (including `.app/Contents/Resources`), bundled context, live local Core ML smoke |
+| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkGeometryPriorTests.swift` | Swift two-stage geometry-prior rules and parity with Python, neutral single/uniform lines, beam scoring without rewriting raw candidates |
+| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, old-document and superseded in-flight stale results, exact model-view glyph and all-candidate state, override actions, text edits, correction summary, segmentation options, backend preference/fallback, live engine integration |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake
 classifier; it is not a test file itself.

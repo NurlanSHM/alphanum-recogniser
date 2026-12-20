@@ -109,6 +109,9 @@ public final class StudioModel {
     public struct ModelView: Equatable, Sendable {
         public let character: InkCharacter
         public let status: ModelStatus
+        /// Exact centred 64x64 white-on-black crop the native classifier
+        /// scored for this character, when the cluster can be re-rendered.
+        public let glyph: InkGlyph?
     }
 
     // MARK: Drawing
@@ -292,7 +295,34 @@ public final class StudioModel {
 
     public var modelView: ModelView? {
         guard let character = selectedCharacter else { return nil }
-        return ModelView(character: character, status: status(for: character))
+        return ModelView(
+            character: character,
+            status: status(for: character),
+            glyph: modelGlyph(for: character.id)
+        )
+    }
+
+    /// Re-render the selected cluster with the same segmenter options and
+    /// renderer framing the active engine used, so the Model view shows the
+    /// actual 64x64 input instead of a client-side bounding-box approximation.
+    private func modelGlyph(for characterID: String) -> InkGlyph? {
+        guard !strokes.isEmpty else { return nil }
+        let document = makeDocument()
+        let lines = InkSegmenter.segment(
+            document,
+            spaceRatio: options.spaceRatio
+                ?? InkRecognitionOptions.defaultSpaceRatio,
+            charGapRatio: options.charGapRatio
+                ?? InkRecognitionOptions.defaultCharGapRatio,
+            lineGapRatio: options.lineGapRatio
+                ?? InkRecognitionOptions.defaultLineGapRatio
+        )
+        guard let cluster = lines
+            .flatMap(\.characters)
+            .first(where: { $0.id == characterID }) else {
+            return nil
+        }
+        return InkGlyphRenderer.render(cluster)
     }
 
     public var canUndo: Bool { !undoStack.isEmpty }

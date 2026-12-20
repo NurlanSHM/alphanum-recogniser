@@ -151,12 +151,13 @@ public actor InkNativeEngine: InkRecognitionEngine {
         var offset = 0
         var missing = 0
 
-        for line in lines {
+        for (lineIndex, line) in lines.enumerated() {
             var lineCandidates: [[InkCandidate]] = []
             for index in line.characters.indices {
                 let position = offset + index
+                let rawCandidates = raw[position]
                 var candidates = InkCandidateDecoder.normalize(
-                    raw[position],
+                    rawCandidates,
                     topK: topK
                 )
                 if corrections.count > 0 {
@@ -170,9 +171,29 @@ public actor InkNativeEngine: InkRecognitionEngine {
                         topK: topK
                     )
                 }
+                candidates = InkCandidateDecoder.preserveCaseAlternatives(
+                    candidates,
+                    raw: rawCandidates,
+                    topK: topK
+                )
                 lineCandidates.append(candidates)
             }
             offset += line.characters.count
+
+            // Auto-lock only settled characters: earlier lines and earlier
+            // words of the final line are finished, while the active final
+            // word stays open so geometry and context can revise its case.
+            let settled: [Bool]
+            if lineIndex < lines.count - 1 {
+                settled = Array(repeating: true, count: line.characters.count)
+            } else {
+                var lastWordStart = 0
+                for (index, cluster) in line.characters.enumerated()
+                where cluster.spaceBefore {
+                    lastWordStart = index
+                }
+                settled = line.characters.indices.map { $0 < lastWordStart }
+            }
 
             var locked: [Int: String] = [:]
             for (index, cluster) in line.characters.enumerated() {
@@ -186,11 +207,15 @@ public actor InkNativeEngine: InkRecognitionEngine {
             }
 
             let spaces = line.characters.map(\.spaceBefore)
+            let geometry = (options.context ?? true)
+                ? InkGeometryPrior.adjustments(for: line.characters.map(\.bbox))
+                : nil
             let chars = InkCandidateDecoder.decode(
                 lineCandidates,
                 locked: locked,
                 context: (options.context ?? true) ? context : nil,
-                spacesBefore: spaces
+                spacesBefore: spaces,
+                geometry: geometry
             )
 
             var characters: [InkCharacter] = []
@@ -209,15 +234,20 @@ public actor InkNativeEngine: InkRecognitionEngine {
                     documentID: document.documentID,
                     clusterID: cluster.id
                 )
-                let observation = locks.observe(
-                    key,
-                    char,
-                    confidence: confidence,
-                    evidenceChar: evidenceChar,
-                    evidenceConfidence: evidenceConfidence,
-                    threshold: lockThreshold,
-                    stableFrames: stableFrames
-                )
+                let observation: (char: String, locked: Bool, stale: Bool)
+                if settled[index] || locks.isLocked(key) {
+                    observation = locks.observe(
+                        key,
+                        char,
+                        confidence: confidence,
+                        evidenceChar: evidenceChar,
+                        evidenceConfidence: evidenceConfidence,
+                        threshold: lockThreshold,
+                        stableFrames: stableFrames
+                    )
+                } else {
+                    observation = (char, false, false)
+                }
                 let effective = observation.locked ? observation.char : char
 
                 characters.append(

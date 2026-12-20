@@ -24,6 +24,39 @@ from ..recognition.decode import Candidate
 from .preprocess import INPUT_SIZE, NORM_MEAN, NORM_STD
 
 
+class BasicAttention(nn.Module):
+    """Lightweight channel and spatial attention for one feature stage.
+
+    Channel attention learns which feature maps matter (squeeze-and-excite),
+    while spatial attention learns where strokes are informative.  Both gates
+    are sigmoid-scaled and multiply the input, so the block stays compatible
+    with Core ML/ONNX operators and trains from scratch without changing the
+    model contract.
+    """
+
+    def __init__(self, channels: int, reduction: int = 8) -> None:
+        super().__init__()
+        hidden = max(channels // reduction, 1)
+        self.channel_mlp = nn.Sequential(
+            nn.Conv2d(channels, hidden, kernel_size=1),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(hidden, channels, kernel_size=1),
+        )
+        self.spatial_conv = nn.Conv2d(2, 1, kernel_size=3, padding=1)
+
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        pooled = features.mean(dim=(2, 3), keepdim=True)
+        channel_gate = torch.sigmoid(self.channel_mlp(pooled))
+        features = features * channel_gate
+
+        average = features.mean(dim=1, keepdim=True)
+        maximum = features.amax(dim=1, keepdim=True)
+        spatial_gate = torch.sigmoid(
+            self.spatial_conv(torch.cat((average, maximum), dim=1))
+        )
+        return features * spatial_gate
+
+
 class InkNet(nn.Module):
     """Compact 95-class handwriting classifier with a fixed 64x64 input."""
 
@@ -36,6 +69,7 @@ class InkNet(nn.Module):
             nn.Conv2d(32, 32, 3, padding=1),
             nn.BatchNorm2d(32),
             nn.ReLU(inplace=True),
+            BasicAttention(32),
             nn.MaxPool2d(2),
             nn.Conv2d(32, 64, 3, padding=1),
             nn.BatchNorm2d(64),
@@ -43,10 +77,12 @@ class InkNet(nn.Module):
             nn.Conv2d(64, 64, 3, padding=1),
             nn.BatchNorm2d(64),
             nn.ReLU(inplace=True),
+            BasicAttention(64),
             nn.MaxPool2d(2),
             nn.Conv2d(64, 128, 3, padding=1),
             nn.BatchNorm2d(128),
             nn.ReLU(inplace=True),
+            BasicAttention(128),
             nn.MaxPool2d(2),
             nn.AdaptiveAvgPool2d((4, 4)),
         )
@@ -96,7 +132,7 @@ class TorchClassifier:
         checkpoint: str | Path,
         *,
         device: torch.device | str | None = None,
-        top_k: int = 5,
+        top_k: int = NUM_CLASSES,
         input_size: int = INPUT_SIZE,
         allow_legacy: bool = False,
     ) -> None:
@@ -130,9 +166,9 @@ class TorchClassifier:
             self.model.load_state_dict(state)
         except RuntimeError as error:
             raise ValueError(
-                "checkpoint is incompatible with the current InkNet head "
-                "(4x4 pooled features, 2048 classifier inputs); retrain "
-                "checkpoints saved before Beta 0.20"
+                "checkpoint is incompatible with the current InkNet architecture "
+                "(4x4 pooled head with attention, 2048 classifier inputs); retrain "
+                "checkpoints saved before Beta 0.28"
             ) from error
         self.model.to(self.device)
         self.model.eval()

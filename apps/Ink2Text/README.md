@@ -4,13 +4,22 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.25 keeps local `.app` packaging and the headless evaluation helper:
+Beta 0.28.1 builds on Beta 0.28's three-stage channel and spatial attention
+and line-relative glyph-height prior: it preserves raw-supported ASCII case
+alternatives for context/geometry, gates automatic locks to settled
+characters so the active word can still be revised, and shows the exact
+64×64 model input and every candidate in the Model view. It keeps the
+222,036-word bundled context vocabulary with prefix guidance, sentence-aware
+casing, and standalone-`I` priors. It keeps local `.app` packaging, the headless evaluation helper, and
+the signed-release workflow, and includes local debug app targets:
 `make package` assembles `dist/Ink2Text.app` with its icon, version metadata,
 bundled context words, and a compiled Core ML model supplied from a local
-export. `swift build --product ink2text-native-eval` builds the helper used by
-`ink2text.evaluation` for Python/native parity checks on local fixtures (see
-[`docs/EVALUATION.md`](../../docs/EVALUATION.md)). Beta 0.25 also adds the
-tag/manual GitHub Actions release workflow with Developer ID signing, App
+export; `make dev` builds and opens `dist/dev/Ink2Text.app`; `make dev-install`
+installs and opens `~/Applications/Ink2Text Dev.app`; and `make xcode` opens
+`Package.swift`. `swift build --product ink2text-native-eval` builds the
+helper used by `ink2text.evaluation` for Python/native parity checks on local
+fixtures (see [`docs/EVALUATION.md`](../../docs/EVALUATION.md)). The
+tag/manual GitHub Actions release workflow uses Developer ID signing, App
 Store Connect API-key notarization, checksum-pinned model artifact download,
 and release `.sha256` verification (see [`docs/RELEASE.md`](../../docs/RELEASE.md));
 no credentials, weights, or signed public release are committed to git.
@@ -28,18 +37,24 @@ no credentials, weights, or signed public release are committed to git.
   the bridge loads it automatically. Settings can force either backend and
   shows the active engine, model path, and any fallback notice.
 - `Ink2TextNative` ports segmentation, 64x64 crop rendering and features,
-  context decoding, automatic/manual locks, and local correction memory to
-  Swift, and loads the exported Core ML classifier directly. It shares
-  `corrections.json` with the Python bridge and enables the opt-in pixel-keyed
-  prediction cache for unchanged crops.
+  sentence-aware word/prefix/case context decoding, line-relative geometry,
+  case-pair candidate preservation, settled automatic/manual locks, and local
+  correction memory to Swift, and loads the exported Core ML classifier
+  directly with all 95 raw class predictions. The bundled 222,036-word
+  context list is cached and searched by prefix in Swift and matches the
+  Python list byte-for-byte. It shares `corrections.json` with the Python
+  bridge and enables the opt-in pixel-keyed prediction cache for unchanged
+  crops.
 - Stale-result protection: recognition passes carry a generation token and
   results from superseded passes are discarded, even inside the same document.
 - Live text panel with direct free-form editing: typing stores a local edit,
   an Edited badge tracks it, and Restore returns to live recognition.
 - Character strip with confidence, lock and stale markers.
-- A model view card showing a 64×64 crop of the selected character, its top
-  three guesses with confidence bars, a free-form single-character lock field,
-  and a confident/unsure/no-signal status.
+- A model view card showing the exact centred 64×64 white-on-black glyph
+  raster sent to the classifier (re-rendered with active segmentation/render
+  options), all of the selected character's candidates with confidence bars—
+  including model-supported case alternatives beyond top-k—a free-form
+  single-character lock field, and a confident/unsure/no-signal status.
 - Clicking a guess or entering any printable non-space ASCII glyph locks the
   selected character as a manual override through the bridge. Manual overrides
   persist for the drawing and can be released from the model card to return to
@@ -52,7 +67,8 @@ no credentials, weights, or signed public release are committed to git.
   brush, and the quiet support link. Recognition option changes trigger a fresh
   pass.
 - VoiceOver labels, values, help, and selected traits for the canvas, toolbar,
-  slider controls, character chips, candidate locks, and crop preview.
+  slider controls, character chips, candidate locks, and exact model-input
+  view.
 - Clean shutdown of native inference work and the bridge process on quit and on
   `SIGTERM`/`SIGINT`/`SIGHUP`.
 - Local app packaging: `make bundle` / `make package` build a self-contained
@@ -107,8 +123,11 @@ From this folder:
 
 ```bash
 make run          # build and launch the development app
+make dev          # debug build in dist/dev + open it
+make dev-install  # install and open ~/Applications/Ink2Text Dev.app
+make xcode        # open Package.swift in Xcode for breakpoints
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.25.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.28.1.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -124,6 +143,36 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 `make` picks Xcode automatically. If Xcode lives elsewhere, set
 `DEVELOPER_DIR` yourself.
+
+### Debug app and Xcode
+
+For a quickly launchable debug build, use:
+
+```bash
+make dev          # build dist/dev/Ink2Text.app and open it
+make dev-install  # build and install ~/Applications/Ink2Text Dev.app
+make xcode        # open Package.swift in Xcode
+```
+
+`make dev` keeps its output in `dist/dev/` so it does not replace a release
+bundle. It bundles the repository model when present; without one it allows a
+missing model and relies on the Python bridge while iterating in the checkout.
+`make dev-install` builds a standalone debug app with the local Core ML model,
+uses the separate bundle identifier `com.ink2text.Ink2Text.Dev`, installs it in
+`~/Applications`, and opens it. Use `./Packaging/install-dev-app.sh --no-open`
+to install without launching, or override `DEV_APP_DIR` / `DEV_APP_NAME`.
+
+To debug with breakpoints and the view debugger, run `make xcode`, select the
+`Ink2Text` scheme, and press Run. The packaged app also supports a headless
+check from any directory:
+
+```bash
+apps/Ink2Text/dist/dev/Ink2Text.app/Contents/MacOS/Ink2Text --self-check
+```
+
+Settings shows the active backend, model path, and fallback notice, which is
+usually the quickest way to confirm whether native Core ML or the Python bridge
+is handling recognition.
 
 The app finds the repository by walking up from its working directory and
 bundle, then launches:
@@ -186,7 +235,7 @@ Useful packaging variables:
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.25.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.28.1`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |
@@ -242,9 +291,9 @@ Ink2TextStudio    StudioModel.swift: @Observable drawing, undo/redo, debounce,
                   backend preference/fallback, connection lifecycle.
 Ink2Text          App/ entry point, support link, --self-check; Canvas/ AppKit
                   drawing + VoiceOver canvas + PNG export; Views/ window,
-                  inspector, settings, character crop.
-Packaging         package-app.sh, fetch-model.sh, Info.plist template,
-                  AppIcon.icns, and make_icon.py.
+                  inspector, settings, exact model-input glyph view.
+Packaging         package-app.sh, install-dev-app.sh, fetch-model.sh,
+                  Info.plist template, AppIcon.icns, and make_icon.py.
 ```
 
 See [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md) for the file-by-file
@@ -307,7 +356,7 @@ inspection flow:
 - Character chips announce the character (with “space” for gaps), rounded
   confidence, and locked/stale state, and expose the selected trait.
 - Model-view candidate rows announce “Lock as …” and mark the chosen guess as
-  selected; the crop preview is described as a 64 by 64 character crop.
+  selected; the glyph preview is described as the exact 64 by 64 model input.
 - Sliders for brush size, recognition debounce, and segmentation ratios expose
   names and spoken values; decorative icons, progress indicators, and status
   dots are hidden from assistive technology.

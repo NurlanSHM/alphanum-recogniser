@@ -18,6 +18,14 @@ def make_stroke(
     return Stroke(stroke_id, [Point(x1, y1), Point(x2, y2)], width)
 
 
+def make_polyline(
+    stroke_id: str,
+    points: list[tuple[float, float]],
+    width: float = 6.0,
+) -> Stroke:
+    return Stroke(stroke_id, [Point(x, y) for x, y in points], width)
+
+
 def make_document(
     *strokes: Stroke,
     width: float = 400.0,

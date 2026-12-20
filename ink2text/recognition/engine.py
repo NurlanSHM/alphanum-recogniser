@@ -17,10 +17,18 @@ from .decode import (
     LockStore,
     decode,
     normalize_candidates,
+    preserve_case_alternatives,
 )
+from .geometry import geometry_adjustments
 from .personalize import CorrectionMemory, extract_feature
 from .render import render_cluster
-from .segment import LineCluster, segment
+from .segment import (
+    DEFAULT_CHAR_GAP_RATIO,
+    DEFAULT_LINE_GAP_RATIO,
+    DEFAULT_SPACE_RATIO,
+    LineCluster,
+    segment,
+)
 from .strokes import BBox, InkDocument
 from ..version import PROTOCOL_VERSION, __version__
 
@@ -49,9 +57,9 @@ class RecognitionOptions:
     lock_threshold: float | None = None
     stable_frames: int | None = None
     context: bool = True
-    space_ratio: float = 0.60
-    char_gap_ratio: float = 0.30
-    line_gap_ratio: float = 0.45
+    space_ratio: float = DEFAULT_SPACE_RATIO
+    char_gap_ratio: float = DEFAULT_CHAR_GAP_RATIO
+    line_gap_ratio: float = DEFAULT_LINE_GAP_RATIO
 
     def __post_init__(self) -> None:
         if not 1 <= self.top_k <= 20:
@@ -322,18 +330,41 @@ class Engine:
             offset = 0
             missing = 0
 
-            for line in lines:
+            last_line_index = len(lines) - 1
+            for line_index, line in enumerate(lines):
                 line_candidates: list[list[Candidate]] = []
                 for index in range(len(line.characters)):
                     position = offset + index
-                    candidates = normalize_candidates(raw[position], options.top_k)
+                    raw_candidates = raw[position]
+                    candidates = normalize_candidates(
+                        raw_candidates, options.top_k
+                    )
                     if len(self.corrections):
                         candidates = self.corrections.rerank(
                             candidates, features[position], top_k=options.top_k
                         )
                         candidates = normalize_candidates(candidates, options.top_k)
+                    candidates = preserve_case_alternatives(
+                        candidates, raw_candidates, options.top_k
+                    )
                     line_candidates.append(candidates)
                 offset += len(line.characters)
+
+                # Auto-lock only settled characters: earlier lines and earlier
+                # words of the final line are finished, while the active final
+                # word stays open so line-relative geometry and context can
+                # revise its case as more glyphs arrive.
+                if line_index < last_line_index:
+                    settled = [True] * len(line.characters)
+                else:
+                    last_word_start = 0
+                    for index, cluster in enumerate(line.characters):
+                        if cluster.space_before:
+                            last_word_start = index
+                    settled = [
+                        index < last_word_start
+                        for index in range(len(line.characters))
+                    ]
 
                 locked = {
                     index: char
@@ -342,30 +373,42 @@ class Engine:
                     is not None
                 }
                 spaces = [cluster.space_before for cluster in line.characters]
+                geometry = (
+                    geometry_adjustments([cluster.bbox for cluster in line.characters])
+                    if options.context
+                    else None
+                )
                 chars = decode(
                     line_candidates,
                     locked=locked,
                     context=self.context if options.context else None,
                     spaces_before=spaces,
+                    geometry=geometry,
                 )
 
                 characters: list[CharacterResult] = []
-                for cluster, candidates, char in zip(line.characters, line_candidates, chars):
+                for index, (cluster, candidates, char) in enumerate(
+                    zip(line.characters, line_candidates, chars)
+                ):
                     confidence = dict(candidates).get(char, 0.0)
                     evidence_char = candidates[0][0] if candidates else ""
                     evidence_confidence = candidates[0][1] if candidates else 0.0
                     if not candidates:
                         missing += 1
 
-                    effective, is_locked, stale = self.locks.observe(
-                        _lock_key(document, cluster.id),
-                        char,
-                        confidence,
-                        evidence_char=evidence_char or None,
-                        evidence_confidence=evidence_confidence,
-                        threshold=lock_threshold,
-                        stable_frames=stable_frames,
-                    )
+                    key = _lock_key(document, cluster.id)
+                    if not settled[index] and not self.locks.is_locked(key):
+                        effective, is_locked, stale = char, False, False
+                    else:
+                        effective, is_locked, stale = self.locks.observe(
+                            key,
+                            char,
+                            confidence,
+                            evidence_char=evidence_char or None,
+                            evidence_confidence=evidence_confidence,
+                            threshold=lock_threshold,
+                            stable_frames=stable_frames,
+                        )
                     if is_locked:
                         char = effective
 

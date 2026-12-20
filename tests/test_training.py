@@ -19,12 +19,14 @@ from torch.utils.data import DataLoader, Dataset
 from ink2text.inknet import synthetic as synth
 from ink2text.inknet import train as trainer
 from ink2text.inknet.model import (
+    BasicAttention,
     InkNet,
     TorchClassifier,
     export_coreml,
     export_main,
     export_onnx,
 )
+from ink2text.inknet.preprocess import NORM_MEAN, NORM_STD
 from ink2text.recognition.charset import CLASSES, INDEX, NUM_CLASSES
 
 
@@ -241,12 +243,28 @@ class ModelArchitectureTests(unittest.TestCase):
         model = InkNet(NUM_CLASSES)
 
         parameters = sum(parameter.numel() for parameter in model.parameters())
-        self.assertEqual(parameters, 688_447)
+        self.assertEqual(parameters, 694_132)
+        attention = [
+            module for module in model.modules() if isinstance(module, BasicAttention)
+        ]
+        self.assertEqual(len(attention), 3)
+        self.assertIsInstance(model.features[6], BasicAttention)
         self.assertIsInstance(model.features[-1], torch.nn.AdaptiveAvgPool2d)
         self.assertEqual(tuple(model.classifier[2].weight.shape), (256, 2048))
         with torch.inference_mode():
             output = model(torch.zeros(2, 1, 64, 64))
         self.assertEqual(tuple(output.shape), (2, NUM_CLASSES))
+
+    def test_attention_modules_gate_channels_and_spatial_locations(self) -> None:
+        torch.manual_seed(0)
+        attention = BasicAttention(32).eval()
+        features = torch.randn(2, 32, 8, 8)
+        with torch.inference_mode():
+            attended = attention(features)
+
+        self.assertEqual(tuple(attended.shape), tuple(features.shape))
+        self.assertTrue(bool(torch.isfinite(attended).all()))
+        self.assertFalse(torch.allclose(attended, features))
 
     def test_onnx_export_preserves_contract_and_opset(self) -> None:
         model = InkNet(NUM_CLASSES)
@@ -329,6 +347,12 @@ class ModelArchitectureTests(unittest.TestCase):
             probabilities = np.asarray(prediction["probabilities"])
             self.assertEqual(probabilities.shape, (1, 95))
             self.assertAlmostEqual(float(probabilities.sum()), 1.0, places=4)
+            normalised = (sample - NORM_MEAN) / NORM_STD
+            with torch.inference_mode():
+                expected = torch.softmax(
+                    model(torch.from_numpy(normalised)), dim=1
+                ).numpy()
+            np.testing.assert_allclose(probabilities, expected, atol=1e-5, rtol=1e-4)
 
     @unittest.skipUnless(
         importlib.util.find_spec("coremltools") is not None,
@@ -463,6 +487,14 @@ class CheckpointTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "incompatible"):
                 TorchClassifier(path, device="cpu")
+
+    def test_cli_defaults_data_to_repository_root(self) -> None:
+        parser = trainer.build_parser()
+        args = parser.parse_args([])
+
+        self.assertEqual(
+            Path(args.data).resolve(), Path(__file__).resolve().parents[1] / "data"
+        )
 
     def test_cli_rejects_invalid_arguments(self) -> None:
         parser = trainer.build_parser()
@@ -648,7 +680,7 @@ class TrainingPipelineTests(unittest.TestCase):
             payload = torch.load(output, map_location="cpu", weights_only=False)
             metadata = payload["metadata"]
             self.assertTrue(metadata["synthetic_only"])
-            self.assertIn("InkNet-v2", metadata["architecture"])
+            self.assertIn("InkNet-v3", metadata["architecture"])
             self.assertEqual(metadata["emnist_train_samples"], 0)
             self.assertEqual(metadata["synthetic_train_samples"], 12)
             self.assertEqual(metadata["synthetic_test_samples"], 2)

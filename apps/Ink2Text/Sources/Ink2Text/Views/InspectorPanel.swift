@@ -221,19 +221,18 @@ private struct ModelCard: View {
 
             if let view = studio.modelView {
                 HStack(alignment: .top, spacing: 14) {
-                    CharacterCrop(strokes: studio.strokes, bbox: view.character.bbox)
-                        .frame(width: 76, height: 76)
-                        .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 8)
-                                .strokeBorder(Color(nsColor: .separatorColor))
-                        }
-                        .accessibilityLabel(
-                            "Model input crop for '\(view.character.char)'"
-                        )
+                    ModelGlyphView(
+                        glyph: view.glyph,
+                        label: "Exact 64 by 64 model input for '\(view.character.char)'"
+                    )
+                    .frame(width: 76, height: 76)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(Color(nsColor: .separatorColor))
+                    }
 
                     VStack(alignment: .leading, spacing: 7) {
-                        ForEach(view.character.candidates.prefix(3)) { candidate in
+                        ForEach(view.character.candidates) { candidate in
                             CandidateRow(
                                 candidate: candidate,
                                 isChosen: candidate.char == view.character.char,
@@ -313,11 +312,15 @@ private struct ModelCard: View {
                     }
                 }
 
-                Text("Crop sent to the model · \(Int(view.character.bbox.width))×\(Int(view.character.bbox.height)) canvas units")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                Text(
+                    view.glyph == nil
+                        ? "Exact 64×64 model input · unavailable for this selection"
+                        : "Exact 64×64 model input · centred white glyph on black"
+                )
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
             } else {
-                Text("Draw a character to inspect the crop, top guesses, and confidence.")
+                Text("Draw a character to inspect the 64×64 model input, candidates, and confidence.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
