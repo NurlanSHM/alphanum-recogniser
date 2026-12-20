@@ -25,17 +25,26 @@ from .strokes import BBox
 # x-height glyphs measure about 0.72-0.78 of cap/ascender height, so the short
 # band reaches 0.82; the middle gap stays deliberately wide so tall x-height
 # or short ascender handwriting stays neutral instead of being pushed toward
-# one case.
+# one case.  Very short clusters (at most 0.60 of the line's tallest glyph)
+# get a stronger nudge because the classifier is confidently biased toward
+# uppercase on tiny x-height shapes.
 SHORT_RATIO = 0.82
+STRONG_SHORT_RATIO = 0.60
 TALL_RATIO = 0.90
 TINY_RATIO = 0.22
 
 # Soft log-score adjustments.  The model's raw probability remains the primary
-# signal; context and geometry only break ambiguous case/digit ties.
-UPPERCASE_SHORT_PENALTY = 1.0
-DIGIT_SHORT_PENALTY = 0.5
-LOWERCASE_SHORT_BONUS = 0.25
-LOWERCASE_TALL_PENALTY = 0.6
+# signal; context and geometry only swing ambiguous case/digit ties.  The
+# moderate band (0.60..0.82) is a mild prior; the strong band (<= 0.60) is sized
+# to override an overconfident uppercase/digit prediction on a clearly
+# x-height glyph while preserving all-caps lines with jittered heights.
+UPPERCASE_SHORT_PENALTY = 7.0
+DIGIT_SHORT_PENALTY = 1.0
+LOWERCASE_SHORT_BONUS = 1.0
+UPPERCASE_WEAK_SHORT_PENALTY = 1.0
+DIGIT_WEAK_SHORT_PENALTY = 0.5
+LOWERCASE_WEAK_SHORT_BONUS = 0.25
+LOWERCASE_TALL_PENALTY = 1.3
 
 X_HEIGHT_LOWERCASE = frozenset("acemnorsuvwxz")
 ASCENDER_LOWERCASE = frozenset("bdfhklt")
@@ -70,13 +79,21 @@ def geometry_adjustments(boxes: Sequence[BBox]) -> list[dict[str, float]]:
     adjustments: list[dict[str, float]] = []
     for ratio in ratios:
         if TINY_RATIO <= ratio <= SHORT_RATIO:
+            if ratio <= STRONG_SHORT_RATIO:
+                uppercase_penalty = UPPERCASE_SHORT_PENALTY
+                digit_penalty = DIGIT_SHORT_PENALTY
+                lowercase_bonus = LOWERCASE_SHORT_BONUS
+            else:
+                uppercase_penalty = UPPERCASE_WEAK_SHORT_PENALTY
+                digit_penalty = DIGIT_WEAK_SHORT_PENALTY
+                lowercase_bonus = LOWERCASE_WEAK_SHORT_BONUS
             mapping: dict[str, float] = {
-                char: -UPPERCASE_SHORT_PENALTY for char in UPPERCASE
+                char: -uppercase_penalty for char in UPPERCASE
             }
             for char in DIGITS:
-                mapping[char] = -DIGIT_SHORT_PENALTY
+                mapping[char] = -digit_penalty
             for char in X_HEIGHT_LOWERCASE:
-                mapping[char] = LOWERCASE_SHORT_BONUS
+                mapping[char] = lowercase_bonus
             adjustments.append(mapping)
         elif ratio >= TALL_RATIO:
             adjustments.append(

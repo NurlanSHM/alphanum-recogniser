@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.28)
+# Model Card: InkNet (Beta 0.28.1)
 
 ## Model details
 
@@ -49,8 +49,8 @@ cluster is rendered to a centred 64x64 crop by
 `ink2text/recognition/render.py`, and the classifier scores those crops. Space
 is inferred from horizontal gaps and newlines from separate line bands; neither
 is a model class. `ink2text/recognition/decode.py` combines candidate
-probabilities with context priors and locks stable characters at or above 95%
-confidence. The macOS native engine ports this same contract to Swift and uses
+probabilities with context priors and locks stable, settled characters at or
+above 95% confidence. The macOS native engine ports this same contract to Swift and uses
 Core ML for crop classification; the Python core remains the executable
 specification and JSON bridge fallback.
 
@@ -73,11 +73,26 @@ recover case information lost when every character cluster is max-fitted into
 the same 64x64 crop. On lines that mix short x-height clusters (box height
 22%-82% of the tallest cluster) with full-height clusters (>=90%), short
 glyphs softly favour x-height lowercase and disfavour uppercase/digits, while
-full-height glyphs disfavour x-height lowercase. Isolated characters, tiny
-punctuation, and uniform-height lines receive no adjustment. The prior only
-nudges beam-search scores; candidate probabilities, displayed confidences, and
-95% automatic locks still come from the raw classifier output, and manual
-overrides remain authoritative.
+full-height glyphs disfavour x-height lowercase. Beta 0.28.1 splits the short
+band into a strong gate at <=60% of the tallest cluster (uppercase penalty 7.0,
+digit penalty 1.0, x-height lowercase bonus 1.0) and a weak 60%-82% band
+(1.0 / 0.5 / 0.25), with tall glyphs penalising x-height lowercase by 1.3.
+Isolated characters, tiny punctuation, and uniform-height lines receive no
+adjustment. The prior only nudges beam-search scores; candidate probabilities,
+displayed confidences, and 95% automatic locks still come from the raw
+classifier output, and manual overrides remain authoritative.
+
+Beta 0.28.1 also fixes live mixed-case decoding without retraining: Python
+`TorchClassifier` and the Swift engine expose all 95 raw class predictions,
+and decoding preserves each top-k candidate's ASCII swapcase twin when the raw
+model prediction contains it, appending it after correction reranking with
+its real raw confidence. Top-k order and probabilities are unchanged and no
+confidence is fabricated. Automatic locks are gated to settled characters
+(earlier lines and earlier words of the final line), leaving the active final
+word open for later geometry/context revision while existing automatic and
+manual locks are always observed. The macOS Model view renders the exact
+centred 64x64 white-on-black model input with active segmentation/render
+options and lists all candidates, including rescued alternatives beyond top-k.
 
 ## Training data
 
@@ -274,6 +289,8 @@ This model is not intended for:
   lines, descender-only contrasts, unusual casing, names, codes, and
   non-dictionary words can still be mis-cased or misread as digits. Geometry
   adjustments do not rewrite raw candidate confidences or automatic locks.
+  Model-supported swapcase rescue requires the raw 95-class prediction to
+  contain the other-case letter; it never invents candidates.
 - **Geometry thresholds:** spaces, line breaks, and character merging depend on
   gap ratios tuned to the renderer's coordinate system and need validation on
   real drawings.
@@ -281,7 +298,7 @@ This model is not intended for:
   run the training command to create one locally, or train your own and compare
   with the fresh mixed reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
-  0.21, 0.22, 0.23, 0.24, 0.25, 0.26, 0.27, 0.28, and later versions.
+  0.21, 0.22, 0.23, 0.24, 0.25, 0.26, 0.27, 0.28, 0.28.1, and later versions.
 
 ## Data licensing and privacy
 
@@ -320,9 +337,11 @@ This model is not intended for:
 
 ## Maintenance
 
-This card describes the InkNet baseline shipped with Beta 0.28 (three-stage
-attention added to the Beta 0.22 4x4-pooled architecture) and training
-pipeline. Update the evaluation section
+This card describes the InkNet baseline shipped with Beta 0.28.1 (the Beta
+0.28 three-stage attention architecture added to the Beta 0.22 4x4-pooled
+head, with Beta 0.28.1 decoder, geometry, settled-lock, and Model-view fixes;
+the model weights and 64x64-to-95 contract are unchanged from Beta 0.28) and
+training pipeline. Update the evaluation section
 with concrete mixed-class metrics whenever a checkpoint distribution process
 exists, and record font and dataset licence/provenance details in
 `docs/RELEASE.md` before shipping trained weights.

@@ -5,13 +5,13 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.28.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.28.1.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.28 builds on
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.28.1 builds on
 the UI-independent Python recognition core, local JSON bridge, full-ASCII
 InkNet training pipeline, native macOS SwiftUI/AppKit shell with a native
 Core ML recognition engine (automatic or selectable, with Python bridge
@@ -31,8 +31,11 @@ lightweight three-stage channel and spatial (CBAM-style) attention to InkNet
 to help the model focus on handwritten stroke features, plus a soft
 line-relative glyph-height prior that helps casing on mixed-case lines
 without changing raw confidences or locks; the architecture change requires
-retraining earlier checkpoints. The iPad app is the eventual product target;
-Windows follows later.
+retraining earlier checkpoints. Beta 0.28.1 fixes mixed-case recognition by
+preserving model-supported case alternatives for context and geometry, gates
+automatic locks to settled characters so the active word can still be revised,
+and shows the exact 64×64 model input plus all candidates in the Model view.
+The iPad app is the eventual product target; Windows follows later.
 
 ## Features
 
@@ -48,8 +51,13 @@ Windows follows later.
 - **Line-aware casing.** In Python and Swift, when context is enabled, lines
   that mix short x-height clusters with full-height clusters softly prefer
   lowercase forms on short glyphs and penalise x-height lowercase on
-  full-height glyphs. It is a beam-scoring prior only: raw candidate
-  probabilities, the 95% auto-lock rule, and manual overrides are unchanged.
+  full-height glyphs. Clearly short glyphs (≤60% of the tallest cluster) get
+  the stronger gate while moderate short glyphs stay mild. It is a
+  beam-scoring prior only: raw candidate probabilities, the 95% auto-lock
+  rule, and manual overrides are unchanged. Model-supported ASCII swapcase
+  twins of top-k candidates are appended with their real raw confidence after
+  correction reranking so context and geometry can choose lowercase forms
+  that top-k truncation used to drop.
 - **Incremental recognition.** `Engine` caches predictions by rendered crop
   pixels and batches only changed 64x64 crops, so earlier characters are not
   re-classified while later ones are being drawn. The Swift shell also drops
@@ -91,11 +99,15 @@ Windows follows later.
 - **95 printable ASCII target.** The charset covers `0x20`-`0x7E`, case
   sensitive. Space is inferred from stroke geometry rather than predicted by
   the classifier; separate lines become newlines.
-- **Confidence locking.** A character is locked once it is decoded with at
-  least 95% confidence and is stable across frames. Locked characters are
-  reported as stale instead of silently rewritten when later evidence differs.
+- **Settled-confidence locking.** A character is locked automatically only
+  once it is settled—in an earlier line, or before the active final word of
+  the last line—and is decoded with at least 95% confidence and stable across
+  frames. The active final word stays open so geometry and context can revise
+  its case as more glyphs arrive; manual locks apply immediately. Locked
+  characters are reported as stale instead of silently rewritten when later
+  evidence differs.
 - **Manual character corrections.** Select a character chip, then click one of
-  the model's top guesses or enter any printable ASCII glyph to lock that
+  the model's candidates or enter any printable ASCII glyph to lock that
   character as an override. Release the lock to return to automatic decoding;
   manual overrides are never marked stale.
 - **Editable recognised text.** The text panel is directly editable for
@@ -118,9 +130,12 @@ Windows follows later.
 - **Pannable canvas.** The macOS shell draws with an adjustable black brush on
   a zoomable, pannable canvas with undo/redo, new drawing, copy text, and save
   canvas as PNG.
-- **Model view.** A card shows a 64x64 crop of the selected character, its top
-  guesses with clickable lock actions, confidence bars, lock/stale state, and
-  whether the signal is confident, unsure, or empty.
+- **Model view.** A card shows the exact centred 64×64 white-on-black glyph
+  raster the active engine sends to the classifier (re-rendered with current
+  segmentation/render options), all of the selected character's candidates
+  with clickable lock actions—including model-supported case alternatives
+  beyond top-k—confidence bars, lock/stale state, and whether the signal is
+  confident, unsure, or empty.
 - **Local bridge.** The Swift shell falls back to the Python core over loopback
   HTTP with a one-time bearer token (or stdio for other local clients) when the
   native Core ML engine is unavailable or explicitly not selected.
@@ -139,8 +154,8 @@ Windows follows later.
   the ONNX model, using the optional `requirements-coreml.txt` dependency. The
   macOS app's native engine consumes that package directly.
 - **Accessible controls.** Icon-only toolbar actions, the drawing canvas,
-  character chips, crop preview, candidate locks, and sliders expose
-  VoiceOver labels, values, and help.
+  character chips, the exact model-input view, candidate locks, and sliders
+  expose VoiceOver labels, values, and help.
 
 ## Quick start
 
@@ -235,7 +250,7 @@ make dev            # debug build in dist/dev + open it
 make dev-install    # install and open ~/Applications/Ink2Text Dev.app
 make xcode          # open Package.swift in Xcode
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.28.0.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.28.1.zip
 ```
 
 For a double-clickable debug app without opening a terminal, run
@@ -289,7 +304,7 @@ render.py         64x64 grayscale crops, ink-cropped and centred by mass
 InkNet            CNN classifier -> 95-class softmax probabilities
       |
       v
-decode.py         candidate lattice, context, automatic and manual locks
+decode.py         candidate lattice, case-pair rescue, context, locks
       |
       v
 engine.py        lines, characters, bounding boxes, candidates, text, crop cache
@@ -389,7 +404,7 @@ pull request.
 │   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
 │   ├── RELEASE.md              # Release secrets, model pipeline, licensing
-│   └── SPEC.md                 # Beta 0.28 product and wire specification
+│   └── SPEC.md                 # Beta 0.28.1 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI

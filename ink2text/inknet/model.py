@@ -132,7 +132,7 @@ class TorchClassifier:
         checkpoint: str | Path,
         *,
         device: torch.device | str | None = None,
-        top_k: int = 5,
+        top_k: int = NUM_CLASSES,
         input_size: int = INPUT_SIZE,
         allow_legacy: bool = False,
     ) -> None:

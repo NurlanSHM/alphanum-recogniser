@@ -9,18 +9,24 @@ from pathlib import Path
 from ink2text.recognition.decode import (
     ContextModel,
     LockStore,
+    ascii_swapcase,
     decode,
     load_context,
     normalize_candidates,
+    preserve_case_alternatives,
 )
 from ink2text.recognition.geometry import (
     DIGIT_SHORT_PENALTY,
+    DIGIT_WEAK_SHORT_PENALTY,
     LOWERCASE_SHORT_BONUS,
     LOWERCASE_TALL_PENALTY,
+    LOWERCASE_WEAK_SHORT_BONUS,
+    STRONG_SHORT_RATIO,
     TINY_RATIO,
     SHORT_RATIO,
     TALL_RATIO,
     UPPERCASE_SHORT_PENALTY,
+    UPPERCASE_WEAK_SHORT_PENALTY,
     geometry_adjustments,
 )
 from ink2text.recognition.strokes import BBox
@@ -34,6 +40,53 @@ class DecodeTests(unittest.TestCase):
         )
 
         self.assertEqual(candidates, [("O", 0.7), ("0", 0.4), ("!", 0.2)])
+
+    def test_ascii_swapcase_only_flips_ascii_letters(self):
+        self.assertEqual(ascii_swapcase("W"), "w")
+        self.assertEqual(ascii_swapcase("w"), "W")
+        self.assertIsNone(ascii_swapcase("0"))
+        self.assertIsNone(ascii_swapcase("!"))
+        self.assertIsNone(ascii_swapcase("é"))
+        self.assertIsNone(ascii_swapcase("AB"))
+
+    def test_preserve_case_alternatives_keeps_top_k_and_appends_raw_pairs(self):
+        raw = [
+            ("W", 0.9),
+            ("A", 0.8),
+            ("B", 0.7),
+            ("C", 0.6),
+            ("D", 0.5),
+            ("w", 0.02),
+            ("a", 0.03),
+        ]
+        base = normalize_candidates(raw, top_k=5)
+        self.assertEqual([char for char, _ in base], ["W", "A", "B", "C", "D"])
+
+        preserved = preserve_case_alternatives(base, raw, top_k=5)
+
+        self.assertEqual(
+            [char for char, _ in preserved],
+            ["W", "A", "B", "C", "D", "a", "w"],
+        )
+        self.assertEqual(preserved[:5], base)
+        self.assertAlmostEqual(preserved[5][1], 0.03)
+        self.assertAlmostEqual(preserved[6][1], 0.02)
+        # Pairs already present in the top-k are not duplicated, and pairs
+        # missing from the raw prediction are never fabricated.
+        already = [("C", 0.6), ("c", 0.5), ("a", 0.4)]
+        self.assertEqual(
+            preserve_case_alternatives(
+                normalize_candidates(already, top_k=3), already, top_k=3
+            ),
+            [("C", 0.6), ("c", 0.5), ("a", 0.4)],
+        )
+        missing = [("C", 0.6), ("a", 0.1), ("b", 0.09)]
+        self.assertEqual(
+            preserve_case_alternatives(
+                normalize_candidates(missing, top_k=3), missing, top_k=3
+            ),
+            [("C", 0.6), ("a", 0.1), ("b", 0.09)],
+        )
 
     def test_digit_context_prefers_zero(self):
         candidates = [
@@ -364,10 +417,19 @@ class GeometryPriorTests(unittest.TestCase):
         self.assertEqual(adjustments[1]["c"], LOWERCASE_SHORT_BONUS)
         self.assertNotIn("l", adjustments[1])
         # 72/80 = 0.9 is still a full-height glyph; 10/80 is punctuation-sized;
-        # 62/80 = 0.775 matches font x-height glyphs and is short.
+        # 62/80 = 0.775 matches font x-height glyphs and gets the weak band.
         self.assertEqual(adjustments[2]["e"], -LOWERCASE_TALL_PENALTY)
         self.assertEqual(adjustments[3], {})
-        self.assertEqual(adjustments[4]["o"], LOWERCASE_SHORT_BONUS)
+        self.assertEqual(
+            adjustments[4]["C"], -UPPERCASE_WEAK_SHORT_PENALTY
+        )
+        self.assertEqual(
+            adjustments[4]["0"], -DIGIT_WEAK_SHORT_PENALTY
+        )
+        self.assertEqual(
+            adjustments[4]["c"], LOWERCASE_WEAK_SHORT_BONUS
+        )
+        self.assertLess(STRONG_SHORT_RATIO, SHORT_RATIO)
         self.assertLess(SHORT_RATIO, TALL_RATIO)
         self.assertGreaterEqual(SHORT_RATIO, 0.78)
         self.assertGreater(TINY_RATIO, 0.0)
@@ -389,6 +451,29 @@ class GeometryPriorTests(unittest.TestCase):
         self.assertEqual(
             normalize_candidates(candidates[0], top_k=2),
             [("C", 0.55), ("c", 0.50)],
+        )
+
+    def test_preserved_case_alternative_can_win_geometry_after_top_k_cutoff(self):
+        raw = [
+            ("C", 0.55),
+            ("X", 0.54),
+            ("Y", 0.53),
+            ("Z", 0.52),
+            ("Q", 0.51),
+            ("c", 0.50),
+        ]
+        base = normalize_candidates(raw, top_k=5)
+        self.assertNotIn("c", [char for char, _ in base])
+
+        candidates = preserve_case_alternatives(base, raw, top_k=5)
+        geometry = geometry_adjustments(
+            [BBox(0, 0, 12, 40), BBox(20, 0, 12, 80)]
+        )
+        self.assertEqual(candidates[:5], base)
+        self.assertEqual(candidates[5], ("c", 0.50))
+        self.assertEqual(
+            decode([candidates, [("l", 0.99)]], geometry=geometry),
+            ["c", "l"],
         )
 
 

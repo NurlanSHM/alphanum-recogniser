@@ -355,6 +355,47 @@ final class InkDecoderTests: XCTestCase {
         )
     }
 
+    func testPreserveCaseAlternativesKeepsTopKAndAppendsRawPairs() {
+        let raw = candidates([
+            ("W", 0.9), ("A", 0.8), ("B", 0.7), ("C", 0.6),
+            ("D", 0.5), ("w", 0.02), ("a", 0.03),
+        ])
+        let base = InkCandidateDecoder.normalize(raw, topK: 5)
+        XCTAssertEqual(base.map(\.char), ["W", "A", "B", "C", "D"])
+
+        let preserved = InkCandidateDecoder.preserveCaseAlternatives(
+            base,
+            raw: raw,
+            topK: 5
+        )
+        XCTAssertEqual(
+            preserved.map(\.char),
+            ["W", "A", "B", "C", "D", "a", "w"]
+        )
+        XCTAssertEqual(Array(preserved.prefix(5)), base)
+        XCTAssertEqual(preserved[5].confidence, 0.03, accuracy: 1e-12)
+        XCTAssertEqual(preserved[6].confidence, 0.02, accuracy: 1e-12)
+
+        let already = candidates([("C", 0.6), ("c", 0.5), ("a", 0.4)])
+        XCTAssertEqual(
+            InkCandidateDecoder.preserveCaseAlternatives(
+                InkCandidateDecoder.normalize(already, topK: 3),
+                raw: already,
+                topK: 3
+            ),
+            already
+        )
+        let missing = candidates([("C", 0.6), ("a", 0.1), ("b", 0.09)])
+        XCTAssertEqual(
+            InkCandidateDecoder.preserveCaseAlternatives(
+                InkCandidateDecoder.normalize(missing, topK: 3),
+                raw: missing,
+                topK: 3
+            ),
+            missing
+        )
+    }
+
     func testDigitContextPrefersZero() {
         let result = InkCandidateDecoder.decode(
             [
@@ -955,7 +996,7 @@ final class InkNativeEngineTests: XCTestCase {
         candidates(pairs)
     }
 
-    func testSingleCharacterIsLocked() async throws {
+    func testSingleCharacterStaysUnlockedWhileWordIsActive() async throws {
         let engine = try InkNativeEngine(
             classifier: FakeClassifier(rounds: [recognition([("H", 0.99)])]),
             context: InkContextModel(),
@@ -968,10 +1009,50 @@ final class InkNativeEngineTests: XCTestCase {
             options: InkRecognitionOptions(stableFrames: 1)
         )
         XCTAssertEqual(result.text, "H")
-        XCTAssertTrue(result.lines[0].characters[0].locked)
+        XCTAssertFalse(result.lines[0].characters[0].locked)
         XCTAssertEqual(result.protocolVersion, 1)
         XCTAssertEqual(result.version, Ink2TextVersion.semantic)
         XCTAssertFalse(result.lines[0].characters[0].candidates.isEmpty)
+    }
+
+    func testEarlierWordsLockWhileActiveWordStaysUnlocked() async throws {
+        let firstDocument = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            makeStroke("b", 100, 10, 100, 90)
+        )
+        let secondDocument = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            makeStroke("b", 100, 10, 100, 90),
+            makeStroke("c", 10, 200, 10, 280)
+        )
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [
+                recognition([("H", 0.99)]),
+                recognition([("i", 0.98)]),
+                recognition([("H", 0.99)]),
+                recognition([("i", 0.98)]),
+                recognition([("!", 0.97)]),
+            ]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+
+        let first = try await engine.recognize(
+            firstDocument,
+            options: InkRecognitionOptions(stableFrames: 1)
+        )
+        XCTAssertEqual(first.text, "H i")
+        XCTAssertTrue(first.lines[0].characters[0].locked)
+        XCTAssertFalse(first.lines[0].characters[1].locked)
+
+        let second = try await engine.recognize(
+            secondDocument,
+            options: InkRecognitionOptions(stableFrames: 1)
+        )
+        XCTAssertEqual(second.text, "H i\n!")
+        XCTAssertTrue(second.lines[0].characters[0].locked)
+        XCTAssertTrue(second.lines[0].characters[1].locked)
+        XCTAssertFalse(second.lines[1].characters[0].locked)
     }
 
     func testSpaceAndLineBreaks() async throws {
@@ -997,11 +1078,17 @@ final class InkNativeEngineTests: XCTestCase {
     }
 
     func testLockedCharacterSurvivesNewEvidenceAndGoesStale() async throws {
-        let document = makeDocument(makeStroke("a", 10, 10, 10, 90))
+        let document = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            makeStroke("b", 100, 10, 100, 90)
+        )
         let classifier = FakeClassifier(rounds: [
             recognition([("H", 0.99)]),
+            recognition([("i", 0.98)]),
             recognition([("A", 0.99)]),
+            recognition([("i", 0.98)]),
             recognition([("A", 0.99)]),
+            recognition([("i", 0.98)]),
         ])
         let engine = try InkNativeEngine(
             classifier: classifier,
@@ -1013,24 +1100,29 @@ final class InkNativeEngineTests: XCTestCase {
 
         let first = try await engine.recognize(document)
         let second = try await engine.recognize(document)
-        XCTAssertEqual(first.text, "H")
-        XCTAssertEqual(second.text, "H")
+        XCTAssertEqual(first.text, "H i")
+        XCTAssertTrue(first.lines[0].characters[0].locked)
+        XCTAssertEqual(second.text, "H i")
         XCTAssertTrue(second.lines[0].characters[0].stale)
     }
 
     func testDocumentIDsIsolateLocks() async throws {
         let firstDocument = makeDocument(
             makeStroke("a", 10, 10, 10, 90),
+            makeStroke("b", 100, 10, 100, 90),
             documentID: "first"
         )
         let secondDocument = makeDocument(
             makeStroke("a", 10, 10, 10, 90),
+            makeStroke("b", 100, 10, 100, 90),
             documentID: "second"
         )
         let engine = try InkNativeEngine(
             classifier: FakeClassifier(rounds: [
                 recognition([("H", 0.99)]),
+                recognition([("i", 0.98)]),
                 recognition([("A", 0.99)]),
+                recognition([("i", 0.98)]),
             ]),
             context: InkContextModel(),
             corrections: InkCorrectionMemory(),
@@ -1040,8 +1132,44 @@ final class InkNativeEngineTests: XCTestCase {
 
         let first = try await engine.recognize(firstDocument)
         let second = try await engine.recognize(secondDocument)
-        XCTAssertEqual(first.text, "H")
-        XCTAssertEqual(second.text, "A")
+        XCTAssertEqual(first.text, "H i")
+        XCTAssertEqual(first.lines[0].characters[0].char, "H")
+        XCTAssertEqual(second.text, "A i")
+        XCTAssertEqual(second.lines[0].characters[0].char, "A")
+        XCTAssertFalse(second.lines[0].characters[0].stale)
+    }
+
+    func testCaseAlternativeOutsideTopKIsPreservedForGeometry() async throws {
+        let document = makeDocument(
+            makeStroke("c", 10, 52, 10, 90),
+            makeStroke("l", 50, 10, 50, 90)
+        )
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [
+                recognition([
+                    ("C", 0.55), ("X", 0.54), ("Y", 0.53),
+                    ("Z", 0.52), ("Q", 0.51), ("c", 0.50),
+                ]),
+                recognition([("l", 0.99)]),
+            ]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+
+        let result = try await engine.recognize(
+            document,
+            options: InkRecognitionOptions(topK: 5, stableFrames: 1)
+        )
+        XCTAssertEqual(result.text, "cl")
+        let first = result.lines[0].characters[0]
+        XCTAssertEqual(first.char, "c")
+        XCTAssertEqual(first.candidates[0].char, "C")
+        XCTAssertTrue(
+            first.candidates.dropFirst(5).contains {
+                $0.char == "c" && abs($0.confidence - 0.50) < 1e-9
+            }
+        )
+        XCTAssertEqual(first.confidence, 0.50, accuracy: 1e-9)
     }
 
     func testUnavailableClassifierWarns() async throws {

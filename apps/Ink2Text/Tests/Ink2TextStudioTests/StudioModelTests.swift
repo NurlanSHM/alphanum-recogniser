@@ -1,5 +1,6 @@
 import XCTest
 import Ink2TextCore
+import Ink2TextNative
 @testable import Ink2TextStudio
 
 private actor StubEngine: InkRecognitionEngine {
@@ -32,11 +33,11 @@ private actor StubEngine: InkRecognitionEngine {
     }
 
     func health() async throws -> BridgeHealth {
-        BridgeHealth(status: "ok", version: "0.28.0", protocolVersion: 1, modelLoaded: true)
+        BridgeHealth(status: "ok", version: "0.28.1", protocolVersion: 1, modelLoaded: true)
     }
 
     func version() async throws -> BridgeVersionInfo {
-        BridgeVersionInfo(display: "Ink2Text - Beta 0.28", version: "0.28.0", protocolVersion: 1)
+        BridgeVersionInfo(display: "Ink2Text - Beta 0.28.1", version: "0.28.1", protocolVersion: 1)
     }
 
     func lockCharacter(
@@ -319,6 +320,58 @@ final class StudioModelTests: XCTestCase {
         XCTAssertEqual(model.status(for: confident), .confident)
         XCTAssertEqual(model.status(for: unsure), .unsure)
         XCTAssertEqual(model.status(for: blank), .blank)
+    }
+
+    func testModelViewCarriesExactRenderedGlyphAndAllCandidates() async throws {
+        let allCandidates = [
+            InkCandidate(char: "A", confidence: 0.98),
+            InkCandidate(char: "4", confidence: 0.01),
+            InkCandidate(char: "B", confidence: 0.009),
+            InkCandidate(char: "C", confidence: 0.008),
+            InkCandidate(char: "Z", confidence: 0.007),
+        ]
+        let result = InkRecognition(
+            text: "A",
+            lines: [
+                InkLine(
+                    bbox: InkBBox(x: 8, y: 10, width: 20, height: 40),
+                    characters: [
+                        InkCharacter(
+                            char: "A",
+                            id: "c:a",
+                            bbox: InkBBox(x: 8, y: 10, width: 20, height: 40),
+                            candidates: allCandidates,
+                            confidence: 0.98
+                        )
+                    ]
+                )
+            ],
+            latencyMS: 1
+        )
+        let engine = StubEngine(result: result)
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+        model.addStroke(
+            InkStroke(
+                id: "a",
+                width: 6,
+                points: [InkPoint(x: 10, y: 10), InkPoint(x: 10, y: 90)]
+            )
+        )
+        try await Task.sleep(for: .milliseconds(180))
+
+        let view = try XCTUnwrap(model.modelView)
+        XCTAssertEqual(view.character.candidates, allCandidates)
+        let cluster = try XCTUnwrap(
+            InkSegmenter.segment(model.makeDocument()).first?.characters.first
+        )
+        let expected = InkGlyphRenderer.render(cluster)
+        XCTAssertEqual(view.glyph, expected)
+
+        await model.chooseAlternative(allCandidates[4])
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.text, "Z")
+        XCTAssertEqual(model.modelView?.character.candidates, allCandidates)
     }
 
     func testDebounceMillisecondsRoundTrips() {
@@ -819,7 +872,7 @@ final class StudioModelTests: XCTestCase {
         }
         XCTAssertEqual(health.status, "ok")
         XCTAssertEqual(model.activeBackend, .pythonBridge)
-        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.28")
+        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.28.1")
 
         model.disconnect()
         XCTAssertEqual(model.connection, .offline)

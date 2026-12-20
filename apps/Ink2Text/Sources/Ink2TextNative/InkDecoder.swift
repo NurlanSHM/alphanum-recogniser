@@ -38,6 +38,72 @@ public enum InkCandidateDecoder {
             .map(\.0)
     }
 
+    /// Keep top-k candidates and append model-supported swapcase alternatives.
+    ///
+    /// Mirrors `preserve_case_alternatives` in `decode.py`: the top-k entries
+    /// keep their order and probabilities, while the swapcase twin of each
+    /// alphabetic top-k candidate is appended with its real raw confidence
+    /// when the classifier predicted it outside the top-k cutoff.
+    public static func preserveCaseAlternatives(
+        _ candidates: [InkCandidate],
+        raw: [InkCandidate],
+        topK: Int
+    ) -> [InkCandidate] {
+        let base = Array(candidates.prefix(max(1, topK)))
+        guard !base.isEmpty, !raw.isEmpty else { return base }
+
+        var best: [String: Double] = [:]
+        var firstSeen: [String: Int] = [:]
+        var seenRaw = Set<String>()
+        for candidate in raw {
+            guard InkASCII.isPredictable(candidate.char) else { continue }
+            let confidence = candidate.confidence
+            guard confidence.isFinite, confidence > 0 else { continue }
+            let value = min(1.0, confidence)
+            if seenRaw.insert(candidate.char).inserted {
+                firstSeen[candidate.char] = firstSeen.count
+                best[candidate.char] = value
+            } else if value > (best[candidate.char] ?? -1) {
+                best[candidate.char] = value
+            }
+        }
+        guard !best.isEmpty else { return base }
+
+        // Match Python's stable descending sort over first-seen character
+        // insertion order, then use that sorted position for tie-breaks.
+        let ranked = best.keys.sorted {
+            if best[$0] == best[$1] {
+                return (firstSeen[$0] ?? 0) < (firstSeen[$1] ?? 0)
+            }
+            return (best[$0] ?? 0) > (best[$1] ?? 0)
+        }
+        let rank = Dictionary(
+            uniqueKeysWithValues: ranked.enumerated().map { ($1, $0) }
+        )
+
+        var seen = Set(base.map(\.char))
+        var rescued: [(candidate: InkCandidate, rank: Int)] = []
+        for candidate in base {
+            guard let pair = InkASCII.swapCase(candidate.char),
+                  !seen.contains(pair),
+                  let probability = best[pair] else { continue }
+            seen.insert(pair)
+            rescued.append(
+                (
+                    InkCandidate(char: pair, confidence: probability),
+                    rank[pair] ?? ranked.count
+                )
+            )
+        }
+        rescued.sort {
+            if $0.candidate.confidence == $1.candidate.confidence {
+                return $0.rank < $1.rank
+            }
+            return $0.candidate.confidence > $1.candidate.confidence
+        }
+        return base + rescued.map(\.candidate)
+    }
+
     public static func decode(
         _ candidates: [[InkCandidate]],
         locked: [Int: String] = [:],

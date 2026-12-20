@@ -21,8 +21,8 @@ _SENTENCE_MARKS = ".!?"
 _SENTENCE_TRAILERS = "\"'()[]{} \t"
 
 
-def normalize_candidates(raw: object, top_k: int = 5) -> list[Candidate]:
-    """Validate, deduplicate, and sort one character's candidates."""
+def _ranked_candidates(raw: object) -> list[Candidate]:
+    """Validate, deduplicate, and sort one character's raw candidates."""
     if not isinstance(raw, (list, tuple)):
         return []
 
@@ -47,8 +47,60 @@ def normalize_candidates(raw: object, top_k: int = 5) -> list[Candidate]:
         if value > best.get(char, -1.0):
             best[char] = value
 
-    ranked = sorted(best.items(), key=lambda pair: pair[1], reverse=True)
-    return ranked[: max(1, top_k)]
+    return sorted(best.items(), key=lambda pair: pair[1], reverse=True)
+
+
+def normalize_candidates(raw: object, top_k: int = 5) -> list[Candidate]:
+    """Validate, deduplicate, sort, and truncate one character's candidates."""
+    return _ranked_candidates(raw)[: max(1, top_k)]
+
+
+def ascii_swapcase(char: str) -> str | None:
+    """Return the opposite-case ASCII letter, or None for non-letters."""
+    if len(char) != 1:
+        return None
+    code = ord(char)
+    if 65 <= code <= 90:
+        return chr(code + 32)
+    if 97 <= code <= 122:
+        return chr(code - 32)
+    return None
+
+
+def preserve_case_alternatives(
+    candidates: Sequence[Candidate],
+    raw: object,
+    top_k: int = 5,
+) -> list[Candidate]:
+    """Keep top-k candidates and append model-supported swapcase alternatives.
+
+    Classifiers return probabilities for all 95 classes, but the displayed
+    top-k truncation can drop the lowercase partner of a confident uppercase
+    prediction (or vice versa).  Context and geometry cannot choose a character
+    that is missing from the lattice, so append the swapcase twin for each
+    alphabetic top-k candidate when the raw model prediction contains it.
+    Existing top-k entries keep their order and probabilities; alternatives
+    use their real raw model confidence and are never fabricated.
+    """
+    base = list(candidates)[: max(1, top_k)]
+    if not base:
+        return base
+
+    ranked = _ranked_candidates(raw)
+    if not ranked:
+        return base
+    best = dict(ranked)
+    rank = {char: index for index, (char, _) in enumerate(ranked)}
+    seen = {char for char, _ in base}
+    rescued: list[Candidate] = []
+    for char, _ in base:
+        pair = ascii_swapcase(char)
+        if pair is None or pair in seen or pair not in best:
+            continue
+        seen.add(pair)
+        rescued.append((pair, min(1.0, best[pair])))
+    rescued.sort(key=lambda pair: (-pair[1], rank.get(pair[0], len(rank))))
+    return base + rescued
 
 
 @dataclass(frozen=True)

@@ -9,13 +9,17 @@ import Ink2TextCore
 /// probabilities remain primary and locks/confidences are not rewritten.
 public enum InkGeometryPrior {
     public static let shortRatio = 0.82
+    public static let strongShortRatio = 0.60
     public static let tallRatio = 0.90
     public static let tinyRatio = 0.22
 
-    public static let uppercaseShortPenalty = 1.0
-    public static let digitShortPenalty = 0.5
-    public static let lowercaseShortBonus = 0.25
-    public static let lowercaseTallPenalty = 0.6
+    public static let uppercaseShortPenalty = 7.0
+    public static let digitShortPenalty = 1.0
+    public static let lowercaseShortBonus = 1.0
+    public static let uppercaseWeakShortPenalty = 1.0
+    public static let digitWeakShortPenalty = 0.5
+    public static let lowercaseWeakShortBonus = 0.25
+    public static let lowercaseTallPenalty = 1.3
 
     public static let xHeightLowercase = Set("acemnorsuvwxz".map(String.init))
     public static let ascenderLowercase = Set("bdfhklt".map(String.init))
@@ -50,15 +54,25 @@ public enum InkGeometryPrior {
 
         return ratios.map { ratio in
             if ratio >= tinyRatio && ratio <= shortRatio {
+                let strong = ratio <= strongShortRatio
+                let uppercasePenalty = strong
+                    ? uppercaseShortPenalty
+                    : uppercaseWeakShortPenalty
+                let digitPenalty = strong
+                    ? digitShortPenalty
+                    : digitWeakShortPenalty
+                let lowercaseBonus = strong
+                    ? lowercaseShortBonus
+                    : lowercaseWeakShortBonus
                 var mapping: [String: Double] = [:]
                 for char in uppercase {
-                    mapping[char] = -uppercaseShortPenalty
+                    mapping[char] = -uppercasePenalty
                 }
                 for char in digits {
-                    mapping[char] = -digitShortPenalty
+                    mapping[char] = -digitPenalty
                 }
                 for char in xHeightLowercase {
-                    mapping[char] = lowercaseShortBonus
+                    mapping[char] = lowercaseBonus
                 }
                 return mapping
             }

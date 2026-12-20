@@ -21,14 +21,45 @@ from _helpers import FakeClassifier, make_document, make_stroke
 
 
 class EngineTests(unittest.TestCase):
-    def test_single_character_is_locked(self):
+    def test_single_character_stays_unlocked_while_word_is_active(self):
         engine = Engine(FakeClassifier([[("H", 0.99)]]))
         document = make_document(make_stroke("a", 10, 10, 10, 90))
 
         result = engine.recognize(document, RecognitionOptions(stable_frames=1))
 
         self.assertEqual(result.text, "H")
-        self.assertTrue(result.lines[0].characters[0].locked)
+        self.assertFalse(result.lines[0].characters[0].locked)
+
+    def test_current_word_stays_unlocked_and_earlier_words_lock(self):
+        first_document = make_document(
+            make_stroke("a", 10, 10, 10, 90),
+            make_stroke("b", 100, 10, 100, 90),
+        )
+        second_document = make_document(
+            make_stroke("a", 10, 10, 10, 90),
+            make_stroke("b", 100, 10, 100, 90),
+            make_stroke("c", 10, 200, 10, 280),
+        )
+        classifier = FakeClassifier(
+            [[("H", 0.99)], [("i", 0.98)]],
+            [[("H", 0.99)], [("i", 0.98)], [("!", 0.97)]],
+        )
+        engine = Engine(classifier)
+
+        first = engine.recognize(
+            first_document, RecognitionOptions(stable_frames=1)
+        )
+        self.assertEqual(first.text, "H i")
+        self.assertTrue(first.lines[0].characters[0].locked)
+        self.assertFalse(first.lines[0].characters[1].locked)
+
+        second = engine.recognize(
+            second_document, RecognitionOptions(stable_frames=1)
+        )
+        self.assertEqual(second.text, "H i\n!")
+        self.assertTrue(second.lines[0].characters[0].locked)
+        self.assertTrue(second.lines[0].characters[1].locked)
+        self.assertFalse(second.lines[1].characters[0].locked)
 
     def test_space_and_line_breaks(self):
         document = make_document(
@@ -43,36 +74,50 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(result.text, "H i\n!")
 
     def test_locked_character_survives_new_evidence(self):
-        document = make_document(make_stroke("a", 10, 10, 10, 90))
+        document = make_document(
+            make_stroke("a", 10, 10, 10, 90),
+            make_stroke("b", 100, 10, 100, 90),
+        )
         classifier = FakeClassifier(
-            [[("H", 0.99)]],
-            [[("A", 0.99)]],
-            [[("A", 0.99)]],
+            [[("H", 0.99)], [("i", 0.98)]],
+            [[("A", 0.99)], [("i", 0.98)]],
+            [[("A", 0.99)], [("i", 0.98)]],
         )
         engine = Engine(classifier, lock_store=LockStore(threshold=0.95, stable_frames=1))
 
         first = engine.recognize(document)
         second = engine.recognize(document)
 
-        self.assertEqual(first.text, "H")
-        self.assertEqual(second.text, "H")
+        self.assertEqual(first.text, "H i")
+        self.assertTrue(first.lines[0].characters[0].locked)
+        self.assertEqual(second.text, "H i")
         self.assertTrue(second.lines[0].characters[0].stale)
 
     def test_document_ids_isolate_locks(self):
         first_document = make_document(
-            make_stroke("a", 10, 10, 10, 90), document_id="first"
+            make_stroke("a", 10, 10, 10, 90),
+            make_stroke("b", 100, 10, 100, 90),
+            document_id="first",
         )
         second_document = make_document(
-            make_stroke("a", 10, 10, 10, 90), document_id="second"
+            make_stroke("a", 10, 10, 10, 90),
+            make_stroke("b", 100, 10, 100, 90),
+            document_id="second",
         )
-        classifier = FakeClassifier([[("H", 0.99)]], [[("A", 0.99)]])
+        classifier = FakeClassifier(
+            [[("H", 0.99)], [("i", 0.98)]],
+            [[("A", 0.99)], [("i", 0.98)]],
+        )
         engine = Engine(classifier, lock_store=LockStore(threshold=0.95, stable_frames=1))
 
         first = engine.recognize(first_document)
         second = engine.recognize(second_document)
 
-        self.assertEqual(first.text, "H")
-        self.assertEqual(second.text, "A")
+        self.assertEqual(first.text, "H i")
+        self.assertEqual(first.lines[0].characters[0].char, "H")
+        self.assertEqual(second.text, "A i")
+        self.assertEqual(second.lines[0].characters[0].char, "A")
+        self.assertFalse(second.lines[0].characters[0].stale)
 
     def test_unavailable_classifier_warns(self):
         engine = Engine(UnavailableClassifier())
@@ -283,6 +328,36 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(payload["text"], "H")
         self.assertEqual(payload["lines"][0]["characters"][0]["char"], "H")
         self.assertIn("bbox", payload["lines"][0])
+
+    def test_case_alternative_outside_top_k_is_preserved_for_geometry(self):
+        short = make_stroke("c", 10, 52, 10, 90)
+        tall = make_stroke("l", 50, 10, 50, 90)
+        document = make_document(short, tall)
+        classifier = FakeClassifier(
+            [
+                [
+                    ("C", 0.55),
+                    ("X", 0.54),
+                    ("Y", 0.53),
+                    ("Z", 0.52),
+                    ("Q", 0.51),
+                    ("c", 0.50),
+                ],
+                [("l", 0.99)],
+            ]
+        )
+        engine = Engine(classifier)
+
+        result = engine.recognize(
+            document, RecognitionOptions(top_k=5, stable_frames=1)
+        )
+
+        self.assertEqual(result.text, "cl")
+        first = result.lines[0].characters[0]
+        self.assertEqual(first.char, "c")
+        self.assertEqual(first.candidates[0][0], "C")
+        self.assertIn(("c", 0.50), first.candidates[5:])
+        self.assertAlmostEqual(first.confidence, 0.50)
 
     def test_line_geometry_resolves_case_without_touching_confidence(self):
         short = make_stroke("c", 10, 52, 10, 90)

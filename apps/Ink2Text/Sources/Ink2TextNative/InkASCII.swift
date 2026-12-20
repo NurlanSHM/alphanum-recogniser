@@ -21,4 +21,19 @@ public enum InkASCII {
     public static func isDigit(_ char: Character) -> Bool {
         char.isASCII && char.isNumber
     }
+
+    /// Return the opposite-case ASCII letter, or nil for non-letters.
+    public static func swapCase(_ char: String) -> String? {
+        guard char.count == 1, let scalar = char.unicodeScalars.first else {
+            return nil
+        }
+        switch scalar.value {
+        case 65...90:
+            return String(UnicodeScalar(scalar.value + 32)!)
+        case 97...122:
+            return String(UnicodeScalar(scalar.value - 32)!)
+        default:
+            return nil
+        }
+    }
 }

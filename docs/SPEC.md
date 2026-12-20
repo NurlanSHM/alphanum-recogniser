@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.28 specification
+# Ink2Text — Beta 0.28.1 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.28**
+Version display: **Ink2Text - Beta 0.28.1**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -28,10 +28,14 @@ exists.
   returns positioned characters. Internally the first implementation segments
   strokes and classifies crops; the public contract does not depend on that
   choice, so a detection model can replace it later.
-- **Locking:** once a character is decoded with at least 95% confidence and is
-  stable across frames, it is locked and no longer changes. A locked character
-  that later conflicts with the model is flagged, not silently rewritten.
-  Manual character choices override the model and are never marked stale.
+- **Locking:** automatic locking applies only to settled characters—earlier
+  lines and earlier words of the final line. Once a settled character is
+  decoded with at least 95% confidence and is stable across frames, it is
+  locked and no longer changes; the active final word stays unlocked so
+  geometry and context can revise its case as more glyphs arrive. A locked
+  character that later conflicts with the model is flagged, not silently
+  rewritten. Manual character choices override the model, take effect
+  immediately even in the active word, and are never marked stale.
 - **Correction memory:** manual overrides record compact downsampled crop
   features locally (`corrections.json`) and softly boost matching candidates in
   later frames and drawings. Releasing a lock or clearing corrections forgets
@@ -40,8 +44,16 @@ exists.
   `G/6`, `q/9`, punctuation) are disambiguated with a candidate lattice,
   a bundled lowercase word list with derived character trigram scores,
   prefix guidance, sentence-aware casing priors, a standalone `I` bonus, and
-  digit/letter class priors. Context is soft so codes, identifiers, all-caps
-  text, and non-dictionary words still follow confident model evidence.
+  digit/letter class priors. The classifier returns all 95 class
+  probabilities; top-k truncation keeps the displayed candidates, and any
+  model-supported ASCII swapcase twin of a top-k candidate (for example `c`
+  alongside `C`) is appended with its real raw confidence after correction
+  reranking, never fabricated. Context is soft so codes, identifiers,
+  all-caps text, and non-dictionary words still follow confident model
+  evidence. A line-relative height prior softly favours x-height lowercase on
+  clearly short glyphs in mixed-height lines, with a strong band at ≤60% of
+  the tallest cluster and a weaker band up to 82%, and disfavours x-height
+  lowercase on tall glyphs (≥90%).
 - **Privacy:** fully local. No telemetry, no accounts, no image uploads.
 - **UI:** simple mode by default; an **Advanced** mode keeps the network view,
   training, corrections, and export.
@@ -153,7 +165,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.28.0",
+  "version": "0.28.1",
   "text": "Hi",
   "lines": [
     {
@@ -287,8 +299,11 @@ Simple mode:
 - Clicking a chip offers its top alternatives; choosing one locks that
   character as a manual override, and a custom-character field accepts any
   printable non-space ASCII glyph. The model card can release the lock.
-- A compact model card shows the top three guesses, confidence bars, the
-  64×64 crop, and a confident/unsure/blank status.
+- A compact model card shows the exact 64×64 centred white-on-black glyph
+  raster the active engine sends to the classifier (re-rendered with the
+  current segmentation/render options), all of the selected character's
+  candidates—including model-supported case alternatives beyond top-k—with
+  confidence bars, and a confident/unsure/blank status.
 - Settings exposes a backend picker (automatic, native Core ML, Python
   bridge), active engine and model-path/status details, space, character-gap,
   and line-gap thresholds with reset, plus learned correction sample counts
@@ -306,8 +321,9 @@ custom controls, high-DPI scaling, and platform keyboard shortcuts.
 Accessibility: icon-only toolbar buttons carry labels; the AppKit canvas is a
 labelled accessibility group reporting stroke count and pan/zoom/brush help;
 character chips announce glyph, confidence, lock and stale state with a
-selected trait; chosen lock candidates are marked selected; the 64×64 crop
-preview has a description; sliders expose names and spoken values; decorative
+selected trait; chosen lock candidates are marked selected; the exact 64×64
+model-input view is labelled as the model input; sliders expose names and
+spoken values; decorative
 icons, progress indicators, and status dots are hidden from assistive
 technology. The VoiceOver checklist and screenshot guidance live in
 `apps/Ink2Text/README.md`.
@@ -469,7 +485,7 @@ build. The Support button is for the macOS build; the iPad build uses an
   with the current 4x4 head; metrics and confusions are published in
   `docs/MODEL_CARD.md`.
 - Accessibility pass across the canvas, toolbar, character chips, candidate
-  rows, crop preview, and sliders, with a VoiceOver checklist and screenshot
+  rows, exact model-input view, and sliders, with a VoiceOver checklist and screenshot
   guidance in `apps/Ink2Text/README.md`.
 - Documentation, Makefile shortcuts (`export`, `export-coreml`, `app-smoke`),
   and Swift live-bridge smoke coverage updated for 0.21.
@@ -634,6 +650,33 @@ build. The Support button is for the macOS build; the iPad build uses an
   F1, and 91.79% synthetic-holdout top-1 (90.13% macro F1); see
   `docs/MODEL_CARD.md` for the epoch table, confusions, and comparison with
   the earlier attention-free baseline.
+
+### 0.28.1 — Case rescue, settled locks, and exact model input
+
+- Fixes live casing failures (`hello`/`world` decoding as `hellO`/`World`)
+  in Python and Swift: the decoder preserves model-supported ASCII swapcase
+  twins of top-k candidates with their real raw confidences after correction
+  reranking, so context and geometry can select lowercase forms that raw
+  top-k truncation previously dropped. Classifier wrappers and the Swift
+  engine now expose all 95 raw class predictions; top-k entries keep their
+  order and probabilities and no candidate confidence is fabricated.
+- Refines the line-relative geometry prior with a two-stage short-glyph
+  gate (`STRONG_SHORT_RATIO = 0.60` above the existing 0.22–0.82 band):
+  clearly short glyphs use stronger uppercase/digit penalties and lowercase
+  x-height bonus, while moderate short glyphs and tall glyphs keep the mild
+  prior. Manual overrides and raw confidences are unchanged.
+- Auto-lock now observes only settled characters (earlier lines and earlier
+  words of the final line); earlier words lock normally while the active
+  final word and unlocked characters stay open for later geometry/context
+  revision. Existing automatic and manual locks are always observed and never
+  stale when manual.
+- The macOS Model card now displays the exact centred 64×64 model input
+  raster rendered by `InkGlyphRenderer` with active segmentation/render
+  options, replacing the client-side crop approximation, and lists every
+  candidate so a chosen alternative beyond the first three remains visible
+  and selectable. Python/Swift parity tests, live `hello\nworld` repro, and
+  docs/version metadata cover the patch; wire schema and model contract are
+  unchanged.
 
 ## 11. Risks
 
