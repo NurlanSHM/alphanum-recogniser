@@ -38,7 +38,7 @@ final class BridgeContractTests: XCTestCase {
     }
 
     func testIPv6HandshakeIsBracketed() {
-        let handshake = BridgeHandshake(host: "::1", port: 9000, token: "t", version: "0.30.0")
+        let handshake = BridgeHandshake(host: "::1", port: 9000, token: "t", version: "0.31.0")
         XCTAssertEqual(handshake.baseURL.absoluteString, "http://[::1]:9000")
     }
 }

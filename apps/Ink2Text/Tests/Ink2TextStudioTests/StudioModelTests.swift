@@ -7,6 +7,8 @@ private actor StubEngine: InkRecognitionEngine {
     private(set) var calls = 0
     private(set) var lockCalls = 0
     private(set) var unlockCalls = 0
+    private(set) var lockDocuments: [String] = []
+    private(set) var unlockDocuments: [String] = []
     private(set) var correctionCalls = 0
     private(set) var clearCorrectionCalls = 0
     private(set) var locks: [String: String] = [:]
@@ -33,11 +35,11 @@ private actor StubEngine: InkRecognitionEngine {
     }
 
     func health() async throws -> BridgeHealth {
-        BridgeHealth(status: "ok", version: "0.30.0", protocolVersion: 1, modelLoaded: true)
+        BridgeHealth(status: "ok", version: "0.31.0", protocolVersion: 1, modelLoaded: true)
     }
 
     func version() async throws -> BridgeVersionInfo {
-        BridgeVersionInfo(display: "Ink2Text - Beta 0.30", version: "0.30.0", protocolVersion: 1)
+        BridgeVersionInfo(display: "Ink2Text - Beta 0.31", version: "0.31.0", protocolVersion: 1)
     }
 
     func lockCharacter(
@@ -46,12 +48,14 @@ private actor StubEngine: InkRecognitionEngine {
         char: String
     ) async throws {
         lockCalls += 1
+        lockDocuments.append(documentID)
         locks[characterID] = char
         learnedCorrections[characterID] = char
     }
 
     func unlockCharacter(documentID: String, characterID: String) async throws {
         unlockCalls += 1
+        unlockDocuments.append(documentID)
         locks.removeValue(forKey: characterID)
         learnedCorrections.removeValue(forKey: characterID)
     }
@@ -171,6 +175,24 @@ private final class TestRecorder: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return events
+    }
+}
+
+private final class TestEngineSequence: @unchecked Sendable {
+    private let lock = NSLock()
+    private let engines: [StubEngine]
+    private var index = 0
+
+    init(_ engines: [StubEngine]) {
+        self.engines = engines
+    }
+
+    func next() -> StubEngine {
+        lock.lock()
+        defer { lock.unlock() }
+        let engine = engines[min(index, engines.count - 1)]
+        index += 1
+        return engine
     }
 }
 
@@ -428,6 +450,210 @@ final class StudioModelTests: XCTestCase {
         XCTAssertEqual(model.text, "A")
         XCTAssertEqual(model.selectedCharacter?.char, "A")
         XCTAssertFalse(model.selectedCharacter?.locked == true)
+    }
+
+    func testManualLocksAreSavedMarkDirtyAndReleased() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(InkDocumentFile.fileExtension)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.text, "A")
+        model.markSaved(to: url)
+        XCTAssertFalse(model.hasUnsavedChanges)
+
+        await model.chooseCharacter("0")
+        try await Task.sleep(for: .milliseconds(180))
+
+        XCTAssertEqual(model.manualLocks, ["c:1": "0"])
+        XCTAssertEqual(model.documentFile().manualLocks, ["c:1": "0"])
+        XCTAssertTrue(model.hasUnsavedChanges)
+        let saved = try model.documentFile().encoded()
+        XCTAssertEqual(try InkDocumentFile.decode(saved).manualLocks, ["c:1": "0"])
+
+        model.markSaved(to: url)
+        XCTAssertFalse(model.hasUnsavedChanges)
+        await model.releaseLock()
+        try await Task.sleep(for: .milliseconds(180))
+
+        XCTAssertTrue(model.manualLocks.isEmpty)
+        XCTAssertNil(model.documentFile().manualLocks)
+        XCTAssertTrue(model.hasUnsavedChanges)
+        XCTAssertEqual(model.text, "A")
+        let unlockCalls = await engine.unlockCalls
+        XCTAssertEqual(unlockCalls, 1)
+        let unlockDocuments = await engine.unlockDocuments
+        XCTAssertEqual(unlockDocuments, [model.documentID])
+    }
+
+    func testReleasingUnpersistedLockDoesNotMarkDocumentDirty() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(InkDocumentFile.fileExtension)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+        model.markSaved(to: url)
+        XCTAssertFalse(model.hasUnsavedChanges)
+
+        await model.releaseLock()
+        try await Task.sleep(for: .milliseconds(180))
+
+        XCTAssertTrue(model.manualLocks.isEmpty)
+        XCTAssertFalse(model.hasUnsavedChanges)
+        let unlockCalls = await engine.unlockCalls
+        XCTAssertEqual(unlockCalls, 1)
+    }
+
+    func testLoadRestoresManualLocksIntoFreshDocumentAndAppliesOnce() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+        let file = InkDocumentFile(
+            document: InkCanvasDocument(
+                documentID: "saved-doc",
+                width: 900,
+                height: 700,
+                brushSize: 5,
+                strokes: [
+                    InkStroke(
+                        id: "s1",
+                        width: 5,
+                        points: [InkPoint(x: 10, y: 20), InkPoint(x: 30, y: 40)]
+                    )
+                ]
+            ),
+            manualLocks: ["c:1": "4"]
+        )
+
+        try model.load(file)
+        let freshID = model.documentID
+        XCTAssertNotEqual(freshID, "saved-doc")
+        XCTAssertEqual(model.manualLocks, ["c:1": "4"])
+        XCTAssertEqual(model.documentFile().manualLocks, ["c:1": "4"])
+        XCTAssertFalse(model.hasUnsavedChanges)
+
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.text, "4")
+        XCTAssertEqual(model.selectedCharacter?.char, "4")
+        XCTAssertTrue(model.selectedCharacter?.locked == true)
+        XCTAssertFalse(model.selectedCharacter?.stale == true)
+        var lockCalls = await engine.lockCalls
+        XCTAssertEqual(lockCalls, 1)
+        let lockDocuments = await engine.lockDocuments
+        XCTAssertEqual(lockDocuments, [freshID])
+        let engineLocks = await engine.locks
+        XCTAssertEqual(engineLocks["c:1"], "4")
+        XCTAssertFalse(model.hasUnsavedChanges)
+
+        model.scheduleRecognition(immediately: true)
+        try await Task.sleep(for: .milliseconds(180))
+        lockCalls = await engine.lockCalls
+        XCTAssertEqual(lockCalls, 1)
+        XCTAssertEqual(model.text, "4")
+        XCTAssertFalse(model.hasUnsavedChanges)
+
+        await model.releaseLock()
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertTrue(model.manualLocks.isEmpty)
+        XCTAssertTrue(model.hasUnsavedChanges)
+        XCTAssertEqual(model.text, "A")
+        let unlockDocuments = await engine.unlockDocuments
+        XCTAssertEqual(unlockDocuments, [freshID])
+    }
+
+    func testReconnectReappliesSavedManualLocksOnFreshEngine() async throws {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = StubEngine()
+        let second = StubEngine()
+        let sequence = TestEngineSequence([first, second])
+        let modelURL = URL(fileURLWithPath: "/tmp/inknet_byclass.mlpackage")
+        let model = StudioModel(
+            defaults: defaults,
+            modelLookup: { _ in modelURL },
+            nativeEngineFactory: { _ in sequence.next() },
+            bridgeLauncher: { _ in
+                throw TestFailure(message: "bridge must not launch")
+            }
+        )
+        model.debounce = .milliseconds(10)
+        let file = InkDocumentFile(
+            document: InkCanvasDocument(
+                documentID: "saved-doc",
+                width: 900,
+                height: 700,
+                brushSize: 5,
+                strokes: [
+                    InkStroke(
+                        id: "s1",
+                        width: 5,
+                        points: [InkPoint(x: 10, y: 20), InkPoint(x: 30, y: 40)]
+                    )
+                ]
+            ),
+            manualLocks: ["c:1": "4"]
+        )
+        try model.load(file)
+        let documentID = model.documentID
+
+        await model.connectIfNeeded()
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.text, "4")
+        var lockCalls = await first.lockCalls
+        XCTAssertEqual(lockCalls, 1)
+        let firstDocuments = await first.lockDocuments
+        XCTAssertEqual(firstDocuments, [documentID])
+        XCTAssertFalse(model.hasUnsavedChanges)
+
+        model.disconnect()
+        XCTAssertEqual(model.manualLocks, ["c:1": "4"])
+        await model.connectIfNeeded()
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.text, "4")
+        lockCalls = await second.lockCalls
+        XCTAssertEqual(lockCalls, 1)
+        let secondDocuments = await second.lockDocuments
+        XCTAssertEqual(secondDocuments, [documentID])
+        XCTAssertFalse(model.hasUnsavedChanges)
+        model.shutdown()
+    }
+
+    func testNewDocumentClearsManualLocksAndUnsavedState() throws {
+        let file = InkDocumentFile(
+            document: InkCanvasDocument(
+                documentID: "saved-doc",
+                width: 900,
+                height: 700,
+                brushSize: 5,
+                strokes: [
+                    InkStroke(
+                        id: "s1",
+                        width: 5,
+                        points: [InkPoint(x: 10, y: 20), InkPoint(x: 30, y: 40)]
+                    )
+                ]
+            ),
+            manualLocks: ["c:1": "4"]
+        )
+        let model = StudioModel()
+        try model.load(file)
+        XCTAssertEqual(model.manualLocks, ["c:1": "4"])
+
+        model.newDocument()
+
+        XCTAssertTrue(model.manualLocks.isEmpty)
+        XCTAssertNil(model.documentFile().manualLocks)
+        XCTAssertFalse(model.hasUnsavedChanges)
     }
 
     func testSegmentationOptionsAreSentAndCanBeReset() async throws {
@@ -968,7 +1194,7 @@ final class StudioModelTests: XCTestCase {
         }
         XCTAssertEqual(health.status, "ok")
         XCTAssertEqual(model.activeBackend, .pythonBridge)
-        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.30")
+        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.31")
 
         model.disconnect()
         XCTAssertEqual(model.connection, .offline)

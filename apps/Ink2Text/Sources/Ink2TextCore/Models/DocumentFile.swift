@@ -16,6 +16,7 @@ public struct InkDocumentFile: Codable, Equatable, Sendable {
     /// drawings are far below this; the document limits cap strokes/points.
     public static let maxFileBytes = 64 * 1024 * 1024
     public static let maxTextLength = 200_000
+    public static let maxManualLocks = 10_000
 
     public var format: String
     public var version: Int
@@ -25,17 +26,22 @@ public struct InkDocumentFile: Codable, Equatable, Sendable {
     /// Options active when the drawing was saved, so reopening reproduces the
     /// same segmentation and decoding settings.
     public var options: InkRecognitionOptions?
+    /// Explicit user character locks keyed by character id. Automatic locks
+    /// are not stored; they are re-learned from the restored drawing.
+    public var manualLocks: [String: String]?
 
     public init(
         document: InkCanvasDocument,
         textOverride: String? = nil,
-        options: InkRecognitionOptions? = nil
+        options: InkRecognitionOptions? = nil,
+        manualLocks: [String: String]? = nil
     ) {
         self.format = Self.formatIdentifier
         self.version = Self.currentVersion
         self.document = document
         self.textOverride = textOverride
         self.options = options
+        self.manualLocks = manualLocks
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -44,6 +50,7 @@ public struct InkDocumentFile: Codable, Equatable, Sendable {
         case document
         case textOverride = "text_override"
         case options
+        case manualLocks = "manual_locks"
     }
 
     public func validate() throws {
@@ -63,6 +70,25 @@ public struct InkDocumentFile: Codable, Equatable, Sendable {
             throw InkDocumentFileError(
                 "The saved text is too long (limit \(Self.maxTextLength) characters)."
             )
+        }
+        if let manualLocks {
+            guard manualLocks.count <= Self.maxManualLocks else {
+                throw InkDocumentFileError(
+                    "manual_locks has too many entries (limit \(Self.maxManualLocks))."
+                )
+            }
+            for (characterID, char) in manualLocks {
+                guard !characterID.isEmpty else {
+                    throw InkDocumentFileError("manual_locks keys must not be empty.")
+                }
+                let scalars = char.unicodeScalars
+                guard scalars.count == 1, let scalar = scalars.first,
+                      (0x21...0x7E).contains(scalar.value) else {
+                    throw InkDocumentFileError(
+                        "manual_locks[\(characterID)] must be one printable, non-space ASCII character."
+                    )
+                }
+            }
         }
     }
 

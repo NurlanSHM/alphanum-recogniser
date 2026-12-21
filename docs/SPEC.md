@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.30 specification
+# Ink2Text — Beta 0.31 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.30**
+Version display: **Ink2Text - Beta 0.31**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,8 +13,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, with patch releases such as
-`0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, with patch releases
+such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
 ## 2. Locked decisions
@@ -69,10 +69,14 @@ exists.
   and reports stay local and are never committed or uploaded.
 - **Local drawings:** the macOS app saves and opens versioned `.ink2text`
   files containing the protocol-1 canvas document, any free-form text edit,
-  and the active recognition options. Files are validated strictly, stay on
-  the local disk chosen by the user, and never enter the bridge or network.
-  Unsaved changes prompt before New, Open, or Quit; manual text edits and
-  locks keep their existing semantics after reopening.
+  the active recognition options, and explicit manual character locks. Files
+  are validated strictly, stay on the local disk chosen by the user, and
+  never enter the bridge or network. Opening uses a fresh runtime document id
+  and reapplies only the saved manual locks before recognition (and after a
+  reconnect); automatic locks are re-learned from the restored drawing. Lock
+  and release changes count as unsaved changes, and unsaved changes prompt
+  before New, Open, or Quit. Manual text-edit and explicit manual-lock
+  semantics are preserved across reopening.
 - **Release assets:** signed/notarized release automation downloads a
   checksum-pinned Core ML model archive at build time into a temporary
   workspace; model weights, datasets, training fixtures, and `.mlpackage` /
@@ -171,7 +175,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.30.0",
+  "version": "0.31.0",
   "text": "Hi",
   "lines": [
     {
@@ -341,20 +345,30 @@ Local drawing file (`.ink2text`, app-only and separate from the wire contract):
     ]
   },
   "text_override": "Hello",
-  "options": {"top_k": 5, "context": true}
+  "options": {"top_k": 5, "context": true},
+  "manual_locks": {"c:s1": "H"}
 }
 ```
 
 `document` uses the validated protocol-1 canvas shape from the recognition
-request body. `text_override` and `options` are optional (omitted when unset);
-`options` records the active recognition settings so reopening reproduces the
-same decoding. Files are rejected when `format` is not `ink2text.document`,
-`version` is not `1`, the embedded document or options fail validation, the
-saved text exceeds 200,000 characters, or the file exceeds 64 MB; saves are
-atomic. Opening validates before replacing the current drawing, clears
-undo/redo, and assigns a fresh runtime `document_id` so character locks never
-leak between drawings. The packaged app exports the type as
-`com.ink2text.document` and registers it as an Editor for `.ink2text`.
+request body. `text_override`, `options`, and `manual_locks` are optional
+(omitted when unset); `options` records the active recognition settings so
+reopening reproduces the same decoding. `manual_locks` maps character ids
+(`c:` followed by the cluster's sorted stroke ids, for example `c:s1`) to one
+printable, non-space ASCII character (`0x21`–`0x7E`). Keys must be non-empty
+and the map may hold at most 10,000 entries. Automatic locks are never stored;
+they are re-learned from the restored drawing. Explicit manual locks are
+re-applied to the connected engine once before recognition and again after a
+reconnect, and locking or releasing a lock marks the drawing as edited.
+Releasing removes that entry from the saved map. Files are rejected when
+`format` is not `ink2text.document`, `version` is not `1`, the embedded
+document, options, or `manual_locks` fail validation, the saved text exceeds
+200,000 characters, or the file exceeds 64 MB; saves are atomic. Opening
+validates before replacing the current drawing, clears undo/redo, and assigns
+a fresh runtime `document_id` so locks from another canvas never leak; only
+explicit manual locks stored in the file are reapplied. The packaged app
+exports the type as `com.ink2text.document` and registers it as an Editor for
+`.ink2text`.
 
 Advanced mode:
 
@@ -764,6 +778,30 @@ build. The Support button is for the macOS build; the iPad build uses an
 - Export runs entirely in-process using the same drawing state and text shown
   in the editor; nothing is uploaded, fixtures stay at the local save-panel
   path, and recognition, model contract, wire schema, and protocol version are
+  unchanged.
+
+### 0.31 — Saved manual character locks
+
+- Adds optional `manual_locks` to `InkDocumentFile`: a map of character ids to
+  single printable, non-space ASCII glyphs. Files reject empty keys, invalid
+  characters, or more than 10,000 entries; older `.ink2text` files without
+  `manual_locks` still open with no saved overrides. The map is omitted when
+  empty.
+- `StudioModel` records successful model-alternative and custom-character
+  locks in the saved map and marks the document Edited; releasing a lock
+  removes its entry and marks the document Edited only when a saved entry
+  changed. New Drawing clears the map, while disconnecting keeps it so locks
+  can be reapplied to the next engine.
+- Before recognition, saved locks are applied to the connected engine in
+  sorted character-id order under the fresh runtime document id, with
+  generation and document guards; each engine receives each saved lock once
+  and retries safely after failure or cancellation. Reconnecting re-applies
+  the saved map to the new engine. Automatic locks remain transient and are
+  re-learned from the restored strokes, and release returns the character to
+  automatic decoding.
+- Clearing the canvas keeps manual-lock entries so undo can restore them;
+  New Drawing clears them and opening another file replaces them from the
+  file. Recognition, model contract, wire schema, and protocol version are
   unchanged.
 
 ## 11. Risks

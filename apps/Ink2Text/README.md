@@ -4,11 +4,16 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.30 adds local evaluation-fixture export: **File > Export Evaluation
-Fixture…** saves the current drawing and the text shown in the editor as one
-JSONL record for `ink2text.evaluation`, so real handwriting samples can build
-local regression sets without leaving the Mac. It builds on Beta 0.29's local
-`.ink2text` drawing files, which save and open strokes, text edits, and
+Beta 0.31 saves explicit manual character locks in local `.ink2text` drawing
+files: locking a character to a model alternative or a custom printable ASCII
+glyph is stored in the document, reapplied to the active engine before
+recognition after opening or reconnecting, and removed from the saved map
+when released. Automatic locks are not stored and are re-learned from the
+restored drawing. Lock and release actions mark the window Edited so unsaved
+prompts cover lock changes. It builds on Beta 0.30's
+**File > Export Evaluation Fixture…**, which writes the current drawing and
+displayed text as one local JSONL record for `ink2text.evaluation`, and Beta
+0.29's `.ink2text` drawing files, which save and open strokes, text edits, and
 recognition options on this Mac, prompt before discarding unsaved changes on
 New/Open/Quit, and show the file name plus an Edited marker in the window
 title. It keeps Beta 0.28.1's case-pair preservation, settled-character
@@ -37,11 +42,15 @@ no credentials, weights, or signed public release are committed to git.
   wheel zooms; double-click fits the page.
 - Local `.ink2text` drawing files through **File > New/Open/Save/Save As**
   (⌘N, ⌘O, ⌘S, ⇧⌘S). A file stores the vector strokes, brush, canvas size,
-  text edits, and recognition options; opening validates the file, restores
-  the drawing, and starts a fresh runtime document so character locks do not
-  leak between canvases. Unsaved drawing, text, or option changes prompt to
-  Save, Don't Save, or Cancel before New, Open, or Quit, and the window title
-  shows the file name with an Edited marker. Double-clicking a `.ink2text`
+  text edits, recognition options, and explicit manual character locks;
+  opening validates the file, restores the drawing and saved manual locks,
+  re-applies those locks to the engine before recognition (including after a
+  reconnect), and starts a fresh runtime document so old automatic or
+  previous-document locks do not leak between canvases. Automatic locks are
+  re-learned from the restored drawing. Unsaved drawing, text, option, or
+  manual-lock changes prompt to Save, Don't Save, or Cancel before New, Open,
+  or Quit, and the window title shows the file name with an Edited marker.
+  Double-clicking a `.ink2text`
   file in Finder or using `open -a` loads it into the existing drawing window
   without spawning a duplicate. The packaged `Info.plist` exports
   `com.ink2text.document` (`.ink2text`) as an Editor document type.
@@ -117,7 +126,7 @@ no credentials, weights, or signed public release are committed to git.
   committing weights.
 - Character-level replacement of ranges inside the text editor. Text edits are
   currently a whole-text local override; per-character overrides use manual
-  locks and the correction memory.
+  locks (saved with `.ink2text` drawings) and the correction memory.
 - Autosave, recent-document lists, iCloud sync, or document sharing. Drawings
   are saved explicitly to local `.ink2text` files chosen in the system panels.
 - Developer ID signing/notarization credentials and a published release. The
@@ -151,7 +160,7 @@ make dev          # debug build in dist/dev + open it
 make dev-install  # install and open ~/Applications/Ink2Text Dev.app
 make xcode        # open Package.swift in Xcode for breakpoints
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.30.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.31.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -259,7 +268,7 @@ Useful packaging variables:
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.30.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.31.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |
@@ -346,9 +355,9 @@ Rules worth keeping:
 
 `Tests/Ink2TextCoreTests` pins the JSON shapes against the spec example,
 validation limits, option ranges, local `.ink2text` document-file
-round-trip/format/version/size validation, handshake and correction decoding,
-and (opt-in) a real bridge round trip including lock/unlock overrides and
-correction memory.
+round-trip/format/version/size validation including saved manual locks,
+handshake and correction decoding, and (opt-in) a real bridge round trip
+including lock/unlock overrides and correction memory.
 `Tests/Ink2TextNativeTests` covers the Swift segmentation/decoding/lock/correction
 port, Core ML model validation/locator (including `.app/Contents/Resources`
 discovery), bundled context, local evaluation fixture decoding and JSONL
@@ -357,7 +366,9 @@ also assembles a layout-only app bundle and validates its
 `Info.plist`, resources, executable, and ad-hoc signature. `--self-check`
 covers full packaged-bundle model discovery and inference locally.
 `Tests/Ink2TextStudioTests` covers undo/redo, local document save/load
-snapshots and unsaved-change markers, debounce coalescing,
+snapshots and unsaved-change markers, manual-lock saving/releasing and dirty
+tracking, restoring saved locks into a fresh document with one engine lock
+application, reapplying locks after reconnect, debounce coalescing,
 stale-result rejection after `New Drawing` and for superseded in-flight passes
 in the same document, brush clamping, model-view status, text editing/restore,
 custom character locks, correction summary actions, segmentation option

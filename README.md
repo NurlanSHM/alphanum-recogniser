@@ -5,20 +5,23 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.30.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.31.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.30 adds local
-evaluation-fixture export: File > Export Evaluation Fixture… saves the current
-drawing and the text shown in the editor as one JSONL record for the offline
-`ink2text.evaluation` harness, so real handwriting samples can build local
-regression sets without leaving the Mac. It builds on Beta 0.29's `.ink2text`
-drawing files, which keep the strokes, text edits, and recognition options on
-this Mac, prompt before discarding unsaved changes, and mark the window title
-with the file name and Edited state.
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.31 saves
+explicit manual character locks in `.ink2text` drawing files: choosing a
+model alternative or entering a custom character is stored with the drawing,
+reapplied to the engine after reopening or reconnecting, and removed from the
+saved map when released. Automatic locks are re-learned from the restored drawing,
+and locking or releasing marks the window Edited so unsaved changes prompt
+before New, Open, or Quit. It builds on Beta 0.30's local evaluation-fixture
+export (File > Export Evaluation Fixture…), which writes the current drawing
+and displayed text as one JSONL record for the offline `ink2text.evaluation`
+harness without leaving the Mac, and Beta 0.29's `.ink2text` drawing files,
+which keep strokes, text edits, and recognition options local.
 
 The project builds on the UI-independent Python recognition core, local JSON
 bridge, full-ASCII InkNet training pipeline, native macOS SwiftUI/AppKit shell
@@ -140,11 +143,14 @@ The iPad app is the eventual product target; Windows follows later.
 - **Pannable canvas and local drawing files.** The macOS shell draws with an
   adjustable black brush on a zoomable, pannable canvas with undo/redo, new
   drawing, copy text, and save canvas as PNG. File > Open/Save/Save As writes
-  versioned `.ink2text` files containing the canvas document, text edits, and
-  recognition options; unsaved changes prompt before New, Open, or Quit, and
-  reopening assigns a fresh runtime document id so character locks do not leak
-  between drawings. The exported `com.ink2text.document` type registers
-  `.ink2text` with macOS.
+  versioned `.ink2text` files containing the canvas document, text edits,
+  recognition options, and explicit manual character locks. Opening validates
+  the file, assigns a fresh runtime document id, restores the drawing and
+  saved manual locks (reapplying them before recognition and after reconnect),
+  and lets automatic locks re-learn so old automatic locks do not leak between
+  drawings. Lock and release changes mark the drawing Edited; unsaved changes
+  prompt before New, Open, or Quit. The exported `com.ink2text.document` type
+  registers `.ink2text` with macOS.
 - **Model view.** A card shows the exact centred 64×64 white-on-black glyph
   raster the active engine sends to the classifier (re-rendered with current
   segmentation/render options), all of the selected character's candidates
@@ -265,7 +271,7 @@ make dev            # debug build in dist/dev + open it
 make dev-install    # install and open ~/Applications/Ink2Text Dev.app
 make xcode          # open Package.swift in Xcode
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.30.0.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.31.0.zip
 ```
 
 For a double-clickable debug app without opening a terminal, run
@@ -419,7 +425,7 @@ pull request.
 │   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
 │   ├── RELEASE.md              # Release secrets, model pipeline, licensing
-│   └── SPEC.md                 # Beta 0.30 product and wire specification
+│   └── SPEC.md                 # Beta 0.31 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
