@@ -16,7 +16,12 @@ struct StudioView: View {
             InspectorPanel()
                 .frame(minWidth: 320, idealWidth: 360, maxWidth: 460)
         }
-        .background(WindowTitleUpdater(title: studio.windowTitle))
+        .background {
+            WindowTitleUpdater(title: studio.windowTitle)
+            WindowCloseGuardView {
+                DocumentActions.confirmCloseWindow(studio, recent: recentDrawings)
+            }
+        }
         .overlay {
             if isDropTargeted {
                 dropOverlay

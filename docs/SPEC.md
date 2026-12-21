@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.33 specification
+# Ink2Text — Beta 0.34 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.33**
+Version display: **Ink2Text - Beta 0.34**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,7 +13,7 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, with
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, with
 patch releases such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
@@ -75,8 +75,9 @@ exists.
   and reapplies only the saved manual locks before recognition (and after a
   reconnect); automatic locks are re-learned from the restored drawing. Lock
   and release changes count as unsaved changes, and unsaved changes prompt
-  before New, Open, or Quit. Manual text-edit and explicit manual-lock
-  semantics are preserved across reopening.
+  before New, Open, Quit, or closing the drawing window. Closing with Don't
+  Save resets the in-memory drawing before the window closes. Manual text-edit
+  and explicit manual-lock semantics are preserved across reopening.
 - **Recent drawings:** the macOS app's File > Open Recent submenu lists up to
   10 recently opened or saved local `.ink2text` paths, newest first and without
   duplicates. The list lives only in this Mac's app preferences, reopens files
@@ -183,7 +184,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.33.0",
+  "version": "0.34.0",
   "text": "Hi",
   "lines": [
     {
@@ -314,8 +315,8 @@ Simple mode:
   Save As) with the drawing, free-form text edit, manual locks, and
   recognition options; **Open Recent** lists up to 10 local paths opened or
   saved on this Mac with Clear Menu, and the window title names the file and
-  marks unsaved edits. New, Open, and Quit prompt before discarding unsaved
-  changes. Dropping a local `.ink2text` file from Finder anywhere on the main
+  marks unsaved edits. New, Open, Quit, and closing the drawing window prompt
+  before discarding unsaved changes. Dropping a local `.ink2text` file from Finder anywhere on the main
   window opens it through the same prompt and recent list, showing a
   drop-target hint while dragging.
 - File > Export Evaluation Fixture… writes the current drawing and displayed
@@ -844,6 +845,21 @@ build. The Support button is for the macOS build; the iPad build uses an
   are rejected.
 - Recognition, model contract, wire schema, and protocol version are
   unchanged; dropped files stay local and never touch the network.
+
+### 0.34 — Window-close unsaved-changes prompt
+
+- Adds a window-close delegate guard to the macOS app so the red close
+  button, Close Window (⌘W), and programmatic window close all prompt Save /
+  Don't Save / Cancel when the drawing has unsaved changes. The guard forwards
+  every other AppKit window-delegate callback to SwiftUI's original delegate.
+- Choosing Save writes the drawing before closing and keeps the saved drawing
+  available if the window is reopened. Choosing Cancel leaves the window and
+  drawing untouched. Choosing Don't Save resets the in-memory drawing to a
+  blank untitled document before closing, so reopening the window cannot
+  resurrect discarded edits.
+- New, Open, and Quit keep the existing Save / Don't Save / Cancel prompt.
+  Recognition, model contract, wire schema, and protocol version are
+  unchanged; drawings stay local.
 
 ## 11. Risks
 
