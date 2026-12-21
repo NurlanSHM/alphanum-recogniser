@@ -65,6 +65,13 @@ there"` and let segmentation infer the space between `i` and `t` from stroke
 geometry. A newline in `expected` corresponds to a separate line band on the
 canvas.
 
+In the macOS app, **File > Export Evaluation Fixture…** saves the current
+drawing and the text shown in the text panel (live recognition or local edit)
+as one fixture line. The record carries a unique `app-…` id, the
+`app-export` tag, source `Ink2Text macOS app`, and the current protocol-1
+document; expected text is validated before the save panel opens. Keep the
+exported `.jsonl` file and any reports outside git.
+
 ## Running an evaluation
 
 Evaluate a checkpoint with the Python engine (torch is imported lazily only
@@ -214,5 +221,6 @@ marks `baseline.ok` false and makes the CLI exit `1`.
 - CI builds `ink2text-native-eval` and runs the Python and Swift test suites.
 
 Real-handwriting samples are not bundled. Build a local fixture set from your
-own drawings (for example with a short script that saves protocol-1 documents
-next to their intended text) and keep it local.
+own drawings with **File > Export Evaluation Fixture…** in the macOS app (or a
+short script that saves protocol-1 documents next to their intended text) and
+keep it local.

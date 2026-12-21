@@ -1,5 +1,6 @@
 import AppKit
 import Ink2TextCore
+import Ink2TextNative
 import Ink2TextStudio
 import UniformTypeIdentifiers
 
@@ -71,6 +72,54 @@ enum DocumentActions {
         return write(studio, to: url)
     }
 
+    /// Save the current drawing and displayed text as one labelled JSON Lines
+    /// fixture for the offline evaluation harness. The file stays local.
+    static func exportEvaluationFixture(_ studio: StudioModel) {
+        guard !studio.strokes.isEmpty else {
+            presentMessage(
+                "Draw a handwriting sample before exporting an evaluation fixture.",
+                title: "Nothing to export"
+            )
+            return
+        }
+        guard !studio.text.isEmpty else {
+            presentMessage(
+                "Wait for recognition or enter the expected text before exporting an evaluation fixture.",
+                title: "No expected text"
+            )
+            return
+        }
+
+        let fixture = InkEvaluationFixture(
+            id: "app-\(UUID().uuidString.lowercased())",
+            expected: studio.text,
+            document: studio.documentFile().document,
+            tags: ["app-export"],
+            source: "Ink2Text macOS app"
+        )
+        let data: Data
+        do {
+            data = try fixture.encodedJSONLine()
+        } catch {
+            presentError(error, title: "Could not export evaluation fixture")
+            return
+        }
+
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.ink2TextEvaluationFixture]
+        panel.nameFieldStringValue = "\(studio.documentName)-evaluation.jsonl"
+        panel.isExtensionHidden = false
+        panel.canCreateDirectories = true
+        panel.message = "Export a labelled fixture for local evaluation"
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try data.write(to: normalizedURL(url, withExtension: "jsonl"), options: .atomic)
+        } catch {
+            presentError(error, title: "Could not export evaluation fixture")
+        }
+    }
+
     /// Ask before replacing or quitting a drawing with unsaved changes.
     /// Returns false only when the user cancels or cancelling a save fails.
     static func confirmDiscardChanges(_ studio: StudioModel) -> Bool {
@@ -106,11 +155,23 @@ enum DocumentActions {
         }
     }
 
-    private static func normalizedURL(_ url: URL) -> URL {
-        guard url.pathExtension.lowercased() != InkDocumentFile.fileExtension else {
+    private static func normalizedURL(
+        _ url: URL,
+        withExtension fileExtension: String = InkDocumentFile.fileExtension
+    ) -> URL {
+        guard url.pathExtension.lowercased() != fileExtension else {
             return url
         }
-        return url.appendingPathExtension(InkDocumentFile.fileExtension)
+        return url.appendingPathExtension(fileExtension)
+    }
+
+    private static func presentMessage(_ message: String, title: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     private static func presentError(_ error: Error, title: String) {

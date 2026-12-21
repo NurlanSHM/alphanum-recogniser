@@ -1484,7 +1484,7 @@ final class InkNativeEvaluationTests: XCTestCase {
             data: try JSONEncoder().encode(document),
             encoding: .utf8
         )!
-        let line = #"{"expected":"H","tags":["unit"],"document":\#(documentJSON)}"#
+        let line = #"{"expected":"H","tags":["unit"],"source":"local","notes":"note","document":\#(documentJSON)}"#
 
         let (id, fixture) = try InkNativeEvaluation.decodeFixture(
             Data(line.utf8),
@@ -1494,6 +1494,61 @@ final class InkNativeEvaluationTests: XCTestCase {
         XCTAssertEqual(id, "fixture-0001")
         XCTAssertEqual(fixture.expected, "H")
         XCTAssertEqual(fixture.document.strokes.count, 1)
+        XCTAssertEqual(fixture.tags, ["unit"])
+        XCTAssertEqual(fixture.source, "local")
+        XCTAssertEqual(fixture.notes, "note")
+    }
+
+    func testEncodesEvaluationFixtureAsSingleJSONLine() throws {
+        let document = makeDocument(makeStroke("a", 10, 10, 10, 90))
+        let fixture = InkEvaluationFixture(
+            id: "sample-1",
+            expected: "Hi\nthere!",
+            document: document,
+            tags: ["app-export"],
+            source: "Ink2Text macOS app",
+            notes: "local note"
+        )
+
+        let data = try fixture.encodedJSONLine()
+
+        XCTAssertEqual(data.last, 0x0A)
+        let text = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertEqual(text.split(whereSeparator: \.isNewline).count, 1)
+        let decoded = try JSONDecoder().decode(InkEvaluationFixture.self, from: data)
+        XCTAssertEqual(decoded, fixture)
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        XCTAssertEqual(
+            Set(object.keys),
+            ["id", "expected", "document", "tags", "source", "notes"]
+        )
+    }
+
+    func testEncodedFixtureOmitsNilMetadataAndRejectsInvalidExpected() throws {
+        let document = makeDocument(makeStroke("a", 10, 10, 10, 90))
+        let fixture = InkEvaluationFixture(
+            id: "sample-2",
+            expected: "H",
+            document: document
+        )
+        let data = try fixture.encodedJSONLine()
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        XCTAssertEqual(Set(object.keys), ["id", "expected", "document"])
+
+        for invalid in ["Hi\tthere", "café", "line\rbreak"] {
+            let bad = InkEvaluationFixture(
+                id: "bad",
+                expected: invalid,
+                document: document
+            )
+            XCTAssertThrowsError(try bad.encodedJSONLine()) { error in
+                XCTAssertTrue(error.localizedDescription.contains("expected"))
+            }
+        }
     }
 
     func testRunsFixturesThroughNativeEngineWithFakeClassifier() async throws {

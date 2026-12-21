@@ -5,17 +5,20 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.29.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.30.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.29 adds local
-`.ink2text` drawing files to the macOS app: File > New/Open/Save/Save As keeps
-the strokes, text edits, and recognition options on this Mac, prompts before
-discarding unsaved changes, and marks the window title with the file name and
-Edited state.
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.30 adds local
+evaluation-fixture export: File > Export Evaluation Fixture… saves the current
+drawing and the text shown in the editor as one JSONL record for the offline
+`ink2text.evaluation` harness, so real handwriting samples can build local
+regression sets without leaving the Mac. It builds on Beta 0.29's `.ink2text`
+drawing files, which keep the strokes, text edits, and recognition options on
+this Mac, prompt before discarding unsaved changes, and mark the window title
+with the file name and Edited state.
 
 The project builds on the UI-independent Python recognition core, local JSON
 bridge, full-ASCII InkNet training pipeline, native macOS SwiftUI/AppKit shell
@@ -79,8 +82,10 @@ The iPad app is the eventual product target; Windows follows later.
   the native Core ML helper. Reports cover whole-string exact match and CER,
   per-class precision/recall/F1 for all 95 printable ASCII classes, confusion
   pairs, spacing and line-break precision/recall/F1, engine parity, and
-  baseline regression gates. Fixtures and reports stay local; no samples are
-  uploaded or committed.
+  baseline regression gates. The macOS **File > Export Evaluation Fixture…**
+  command writes the current drawing and displayed text as one local JSONL
+  record with `app-export` metadata, validating expected text before saving;
+  fixtures and reports stay local and no samples are uploaded or committed.
 - **Self-contained macOS app bundle.** `make app-package` assembles
   `Ink2Text.app` (and a zip) with `Info.plist`, version metadata, icon, bundled
   context words, and a locally exported Core ML model compiled to `.mlmodelc`.
@@ -260,7 +265,7 @@ make dev            # debug build in dist/dev + open it
 make dev-install    # install and open ~/Applications/Ink2Text Dev.app
 make xcode          # open Package.swift in Xcode
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.29.0.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.30.0.zip
 ```
 
 For a double-clickable debug app without opening a terminal, run
@@ -414,7 +419,7 @@ pull request.
 │   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
 │   ├── RELEASE.md              # Release secrets, model pipeline, licensing
-│   └── SPEC.md                 # Beta 0.29 product and wire specification
+│   └── SPEC.md                 # Beta 0.30 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI
