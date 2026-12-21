@@ -5,22 +5,21 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.32.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.33.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.32 adds a
-local File > Open Recent submenu: it remembers the last 10 `.ink2text`
-drawing paths opened or saved on this Mac in app preferences, reopens them
-through the existing unsaved-changes prompt, drops entries whose files have
-disappeared, and offers Clear Menu. It builds on Beta 0.31's saved explicit
-manual character locks, which are stored in `.ink2text` drawings, reapplied
-after reopening or reconnecting, and removed from the saved map when released,
-and Beta 0.30's local evaluation-fixture export (File > Export Evaluation
-Fixture…), which writes the current drawing and displayed text as one JSONL
-record for the offline `ink2text.evaluation` harness without leaving the Mac.
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.33 lets you
+drop a local `.ink2text` drawing from Finder anywhere onto the app window to
+open it through the same unsaved-changes prompt, validation, and recent-drawing
+list, with an on-window drop hint and clear rejection of other URLs. It builds
+on Beta 0.32's local File > Open Recent submenu, which remembers the last 10
+`.ink2text` paths opened or saved on this Mac and offers Clear Menu, and Beta
+0.31's saved explicit manual character locks, which are stored in `.ink2text`
+drawings, reapplied after reopening or reconnecting, and removed from the saved
+map when released.
 
 The project builds on the UI-independent Python recognition core, local JSON
 bridge, full-ASCII InkNet training pipeline, native macOS SwiftUI/AppKit shell
@@ -151,8 +150,10 @@ The iPad app is the eventual product target; Windows follows later.
   prompt before New, Open, or Quit. File > Open Recent lists up to 10 recently
   opened or saved local `.ink2text` paths from this Mac's app preferences;
   opening a missing file removes its stale entry, and Clear Menu forgets the
-  list. The exported `com.ink2text.document` type registers `.ink2text` with
-  macOS.
+  list. Dropping a local `.ink2text` file from Finder anywhere on the drawing
+  window opens it through the same prompt and recent list, with a drop-target
+  hint while dragging; other dropped URLs are ignored. The exported
+  `com.ink2text.document` type registers `.ink2text` with macOS.
 - **Model view.** A card shows the exact centred 64×64 white-on-black glyph
   raster the active engine sends to the classifier (re-rendered with current
   segmentation/render options), all of the selected character's candidates
@@ -273,7 +274,7 @@ make dev            # debug build in dist/dev + open it
 make dev-install    # install and open ~/Applications/Ink2Text Dev.app
 make xcode          # open Package.swift in Xcode
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.32.0.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.33.0.zip
 ```
 
 For a double-clickable debug app without opening a terminal, run
@@ -427,7 +428,7 @@ pull request.
 │   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
 │   ├── RELEASE.md              # Release secrets, model pipeline, licensing
-│   └── SPEC.md                 # Beta 0.32 product and wire specification
+│   └── SPEC.md                 # Beta 0.33 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI

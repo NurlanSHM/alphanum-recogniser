@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.32 specification
+# Ink2Text — Beta 0.33 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.32**
+Version display: **Ink2Text - Beta 0.33**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,8 +13,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, with patch
-releases such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, with
+patch releases such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
 ## 2. Locked decisions
@@ -82,7 +82,9 @@ exists.
   duplicates. The list lives only in this Mac's app preferences, reopens files
   through the existing unsaved-changes prompt, drops a missing entry after its
   alert, and can be cleared from the menu. Paths and drawings are never
-  uploaded.
+  uploaded. Dropping a local `.ink2text` file from Finder anywhere on the main
+  window opens it through the same prompt, validation, and recent-list update,
+  with a drop-target hint while dragging; other dropped URLs are rejected.
 - **Release assets:** signed/notarized release automation downloads a
   checksum-pinned Core ML model archive at build time into a temporary
   workspace; model weights, datasets, training fixtures, and `.mlpackage` /
@@ -181,7 +183,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.32.0",
+  "version": "0.33.0",
   "text": "Hi",
   "lines": [
     {
@@ -313,7 +315,9 @@ Simple mode:
   recognition options; **Open Recent** lists up to 10 local paths opened or
   saved on this Mac with Clear Menu, and the window title names the file and
   marks unsaved edits. New, Open, and Quit prompt before discarding unsaved
-  changes.
+  changes. Dropping a local `.ink2text` file from Finder anywhere on the main
+  window opens it through the same prompt and recent list, showing a
+  drop-target hint while dragging.
 - File > Export Evaluation Fixture… writes the current drawing and displayed
   text (live recognition or local edit) as one `.jsonl` record for
   `ink2text.evaluation`, tagged `app-export` with source `Ink2Text macOS app`.
@@ -825,6 +829,21 @@ build. The Support button is for the macOS build; the iPad build uses an
   that no longer exists removes its entry after the error alert.
 - Recent paths stay in local preferences and never leave the Mac. Recognition,
   model contract, wire schema, and protocol version are unchanged.
+
+### 0.33 — Drag-and-drop local drawings
+
+- Dropping local `.ink2text` files from Finder anywhere on the macOS app's main
+  window opens the first drawing through the existing Open path, including
+  the unsaved-changes prompt, validation and error alerts, fresh runtime
+  document id, saved manual-lock restoration, recent-list update, and
+  bring-to-front behavior.
+- Shows a dashed drop-target overlay with an explanatory hint while a URL is
+  dragged over the window. Adds `InkDocumentFile.isDrawingFileURL(_:)` for
+  local file URLs with the `.ink2text` extension (case-insensitive), shared by
+  drop handling and the recent-drawing store. Non-drawing or non-file URLs
+  are rejected.
+- Recognition, model contract, wire schema, and protocol version are
+  unchanged; dropped files stay local and never touch the network.
 
 ## 11. Risks
 
