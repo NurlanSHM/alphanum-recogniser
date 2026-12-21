@@ -4,9 +4,11 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.36 adds **File > Save a Copy…** to write the current drawing to a new
-local `.ink2text` file without changing the current document's path, unsaved
-marker, or undo history. It builds on Beta 0.35's **File > Revert to Saved**
+Beta 0.37 adds **File > Export Text…** to save the displayed text (live
+recognition or a local edit) to a local `.txt` file. It builds on Beta 0.36's
+**File > Save a Copy…** to write the current drawing to a new local
+`.ink2text` file without changing the current document's path, unsaved marker,
+or undo history. It builds on Beta 0.35's **File > Revert to Saved**
 to reload the current local `.ink2text` drawing from disk after confirming
 through the unsaved-changes prompt, clearing unsaved markers and undo/redo
 history. It builds on Beta
@@ -56,6 +58,9 @@ no credentials, weights, or signed public release are committed to git.
   Edited marker. Save a Copy writes the current drawing snapshot to another
   local file and records it in Open Recent without changing the current
   document's file path or Edited state.
+  **File > Export Text…** writes the displayed text (live recognition or local
+  edit) to a local `.txt` file, normalizing the extension and reporting write
+  errors; it is disabled when no text is available.
   Double-clicking a `.ink2text`
   file in Finder or using `open -a` loads it into the existing drawing window
   without spawning a duplicate. **File > Open Recent** lists up to 10 recently
@@ -173,7 +178,7 @@ make dev          # debug build in dist/dev + open it
 make dev-install  # install and open ~/Applications/Ink2Text Dev.app
 make xcode        # open Package.swift in Xcode for breakpoints
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.36.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.37.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -281,7 +286,7 @@ Useful packaging variables:
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.36.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.37.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |
@@ -384,7 +389,8 @@ also assembles a layout-only app bundle and validates its
 covers full packaged-bundle model discovery and inference locally.
 `Tests/Ink2TextAppTests` covers the AppKit window-close delegate guard and
 forwarding to SwiftUI's original window delegate plus Revert to Saved disk
-reload and untitled no-op behavior and Save a Copy snapshot/extension behavior.
+reload and untitled no-op behavior, Save a Copy snapshot/extension behavior,
+and Export Text exact UTF-8/extension behavior.
 `Tests/Ink2TextStudioTests` covers undo/redo, local document save/load
 snapshots and unsaved-change markers, recent-drawing deduplication, capping,
 persistence, filtering, removal and clearing, manual-lock saving/releasing

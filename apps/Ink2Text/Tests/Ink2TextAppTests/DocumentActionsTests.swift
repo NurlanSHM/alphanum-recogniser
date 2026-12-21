@@ -28,6 +28,36 @@ final class DocumentActionsTests: XCTestCase {
         )
     }
 
+    func testWriteTextWritesDisplayedTextExactlyAndNormalizesExtension() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let requestedURL = directory.appendingPathComponent("notes")
+        let expectedURL = requestedURL.appendingPathExtension("txt")
+        let text = "Hi, Ink2Text!\nLine two — café.\n"
+
+        XCTAssertTrue(DocumentActions.writeText(text, to: requestedURL))
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: expectedURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: requestedURL.path))
+        XCTAssertEqual(try String(contentsOf: expectedURL, encoding: .utf8), text)
+    }
+
+    func testWriteTextOverwritesExistingTxtFile() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("notes.TXT")
+        try Data("old".utf8).write(to: url)
+
+        XCTAssertTrue(DocumentActions.writeText("new", to: url))
+
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "new")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["notes.TXT"])
+    }
+
     func testWriteCopyWritesSnapshotWithoutChangingCurrentDocument() throws {
         let (defaults, suite) = isolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }

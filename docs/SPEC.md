@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.36 specification
+# Ink2Text — Beta 0.37 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.36**
+Version display: **Ink2Text - Beta 0.37**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,7 +13,7 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, `0.36`, with
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, `0.36`, `0.37`, with
 patch releases such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
@@ -79,8 +79,10 @@ exists.
   saved file. Closing with Don't Save resets the in-memory drawing before the
   window closes. File > Save a Copy… writes the current drawing snapshot to a
   separate local file without changing the current document's path, Edited
-  marker, or undo history, and records the copy in Open Recent. Manual
-  text-edit and explicit manual-lock semantics are preserved across reopening.
+  marker, or undo history, and records the copy in Open Recent. File > Export
+  Text… writes the displayed text to a local `.txt` file without changing the
+  drawing. Manual text-edit and explicit manual-lock semantics are preserved
+  across reopening.
 - **Recent drawings:** the macOS app's File > Open Recent submenu lists up to
   10 recently opened or saved local `.ink2text` paths, newest first and without
   duplicates. The list lives only in this Mac's app preferences, reopens files
@@ -187,7 +189,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.36.0",
+  "version": "0.37.0",
   "text": "Hi",
   "lines": [
     {
@@ -324,6 +326,11 @@ Simple mode:
   Edited marker. Dropping a local `.ink2text` file from Finder anywhere on the main
   window opens it through the same prompt and recent list, showing a
   drop-target hint while dragging.
+- File > Export Text… writes the displayed text (live recognition or local
+  edit) as UTF-8 to a local `.txt` file, normalizing a missing or different
+  extension, overwriting atomically, and showing an alert on write errors. It
+  is disabled when the displayed text is empty and does not change the drawing
+  or its unsaved state.
 - File > Export Evaluation Fixture… writes the current drawing and displayed
   text (live recognition or local edit) as one `.jsonl` record for
   `ink2text.evaluation`, tagged `app-export` with source `Ink2Text macOS app`.
@@ -891,6 +898,19 @@ build. The Support button is for the macOS build; the iPad build uses an
   errors show an alert and leave the current drawing untouched.
   Recognition, model contract, wire schema, and protocol version are
   unchanged; drawings stay local.
+
+### 0.37 — Export Text
+
+- Adds **File > Export Text…** to the macOS app's File menu, writing the
+  displayed text (live recognition or local free-form edit) as UTF-8 to a
+  local `.txt` file. The save panel defaults to `<document name>.txt`,
+  normalizes a missing or different extension to `.txt`, and writes
+  atomically; write errors show an alert. The item is disabled when there is
+  no displayed text.
+- Exporting text does not change the drawing, its file association, Edited
+  marker, recognition state, undo/redo history, or Open Recent, and never
+  uploads anything. Recognition, model contract, wire schema, and protocol
+  version are unchanged.
 
 ## 11. Risks
 
