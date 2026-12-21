@@ -8,13 +8,13 @@ import UniformTypeIdentifiers
 /// run on the main actor; files never leave the machine.
 @MainActor
 enum DocumentActions {
-    static func newDocument(_ studio: StudioModel) {
-        guard confirmDiscardChanges(studio) else { return }
+    static func newDocument(_ studio: StudioModel, recent: RecentDrawingStore) {
+        guard confirmDiscardChanges(studio, recent: recent) else { return }
         studio.newDocument()
     }
 
-    static func open(_ studio: StudioModel) {
-        guard confirmDiscardChanges(studio) else { return }
+    static func open(_ studio: StudioModel, recent: RecentDrawingStore) {
+        guard confirmDiscardChanges(studio, recent: recent) else { return }
 
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.ink2TextDocument]
@@ -24,14 +24,14 @@ enum DocumentActions {
         panel.message = "Open a local Ink2Text drawing"
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        load(url, in: studio)
+        load(url, in: studio, recent: recent)
     }
 
     /// Open one local drawing URL, prompting first if the current drawing has
-    /// unsaved changes. Also used when macOS delivers a file-open event.
-    static func open(_ url: URL, in studio: StudioModel) {
-        guard confirmDiscardChanges(studio) else { return }
-        load(url, in: studio)
+    /// unsaved changes. Also used for recent items and macOS file-open events.
+    static func open(_ url: URL, in studio: StudioModel, recent: RecentDrawingStore) {
+        guard confirmDiscardChanges(studio, recent: recent) else { return }
+        load(url, in: studio, recent: recent)
         bringDrawingWindowForward()
     }
 
@@ -42,25 +42,33 @@ enum DocumentActions {
             .makeKeyAndOrderFront(nil)
     }
 
-    private static func load(_ url: URL, in studio: StudioModel) {
+    private static func load(
+        _ url: URL,
+        in studio: StudioModel,
+        recent: RecentDrawingStore
+    ) {
         do {
             let file = try InkDocumentFile.load(from: url)
             try studio.load(file, from: url)
+            recent.record(url)
         } catch {
+            if !FileManager.default.fileExists(atPath: url.path) {
+                recent.remove(url)
+            }
             presentError(error, title: "Could not open drawing")
         }
     }
 
     @discardableResult
-    static func save(_ studio: StudioModel) -> Bool {
+    static func save(_ studio: StudioModel, recent: RecentDrawingStore) -> Bool {
         if let url = studio.documentURL {
-            return write(studio, to: url)
+            return write(studio, to: url, recent: recent)
         }
-        return saveAs(studio)
+        return saveAs(studio, recent: recent)
     }
 
     @discardableResult
-    static func saveAs(_ studio: StudioModel) -> Bool {
+    static func saveAs(_ studio: StudioModel, recent: RecentDrawingStore) -> Bool {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.ink2TextDocument]
         panel.nameFieldStringValue = "\(studio.documentName).\(InkDocumentFile.fileExtension)"
@@ -69,7 +77,7 @@ enum DocumentActions {
         panel.message = "Save this drawing on this Mac"
 
         guard panel.runModal() == .OK, let url = panel.url else { return false }
-        return write(studio, to: url)
+        return write(studio, to: url, recent: recent)
     }
 
     /// Save the current drawing and displayed text as one labelled JSON Lines
@@ -122,7 +130,10 @@ enum DocumentActions {
 
     /// Ask before replacing or quitting a drawing with unsaved changes.
     /// Returns false only when the user cancels or cancelling a save fails.
-    static func confirmDiscardChanges(_ studio: StudioModel) -> Bool {
+    static func confirmDiscardChanges(
+        _ studio: StudioModel,
+        recent: RecentDrawingStore
+    ) -> Bool {
         guard studio.hasUnsavedChanges else { return true }
 
         let alert = NSAlert()
@@ -135,7 +146,7 @@ enum DocumentActions {
 
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            return save(studio)
+            return save(studio, recent: recent)
         case .alertSecondButtonReturn:
             return true
         default:
@@ -143,11 +154,16 @@ enum DocumentActions {
         }
     }
 
-    private static func write(_ studio: StudioModel, to url: URL) -> Bool {
+    private static func write(
+        _ studio: StudioModel,
+        to url: URL,
+        recent: RecentDrawingStore
+    ) -> Bool {
         let destination = normalizedURL(url)
         do {
             try studio.documentFile().write(to: destination)
             studio.markSaved(to: destination)
+            recent.record(destination)
             return true
         } catch {
             presentError(error, title: "Could not save drawing")

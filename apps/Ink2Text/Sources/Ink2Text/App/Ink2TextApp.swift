@@ -7,6 +7,7 @@ import SwiftUI
 struct Ink2TextApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var studio = StudioModel()
+    @State private var recentDrawings = RecentDrawingStore()
 
     init() {
         if CommandLine.arguments.contains("--self-check") {
@@ -21,8 +22,9 @@ struct Ink2TextApp: App {
                 .frame(minWidth: 980, minHeight: 640)
                 .task {
                     appDelegate.studio = studio
+                    appDelegate.recentDrawings = recentDrawings
                     if let url = appDelegate.takePendingOpenURL() {
-                        DocumentActions.open(url, in: studio)
+                        DocumentActions.open(url, in: studio, recent: recentDrawings)
                     }
                     await studio.connectIfNeeded()
                 }
@@ -36,16 +38,39 @@ struct Ink2TextApp: App {
         .defaultSize(width: 1180, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Drawing") { DocumentActions.newDocument(studio) }
-                    .keyboardShortcut("n")
-                Button("Open Drawing…") { DocumentActions.open(studio) }
-                    .keyboardShortcut("o")
+                Button("New Drawing") {
+                    DocumentActions.newDocument(studio, recent: recentDrawings)
+                }
+                .keyboardShortcut("n")
+                Button("Open Drawing…") {
+                    DocumentActions.open(studio, recent: recentDrawings)
+                }
+                .keyboardShortcut("o")
+                Menu("Open Recent") {
+                    if recentDrawings.urls.isEmpty {
+                        Button("No Recent Drawings") {}
+                            .disabled(true)
+                    } else {
+                        ForEach(recentDrawings.urls, id: \.path) { url in
+                            Button(url.lastPathComponent) {
+                                DocumentActions.open(url, in: studio, recent: recentDrawings)
+                            }
+                            .help(url.path)
+                        }
+                        Divider()
+                        Button("Clear Menu") { recentDrawings.clear() }
+                    }
+                }
             }
             CommandGroup(replacing: .saveItem) {
-                Button("Save Drawing") { DocumentActions.save(studio) }
-                    .keyboardShortcut("s")
-                Button("Save Drawing As…") { DocumentActions.saveAs(studio) }
-                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                Button("Save Drawing") {
+                    DocumentActions.save(studio, recent: recentDrawings)
+                }
+                .keyboardShortcut("s")
+                Button("Save Drawing As…") {
+                    DocumentActions.saveAs(studio, recent: recentDrawings)
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
                 Divider()
                 Button("Export Evaluation Fixture…") {
                     DocumentActions.exportEvaluationFixture(studio)
@@ -83,6 +108,7 @@ struct Ink2TextApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var studio: StudioModel?
+    var recentDrawings: RecentDrawingStore?
     private var pendingOpenURL: URL?
     private var signalSources: [DispatchSourceSignal] = []
 
@@ -101,14 +127,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let studio else { return .terminateNow }
-        return DocumentActions.confirmDiscardChanges(studio) ? .terminateNow : .terminateCancel
+        let recent = recentDrawings ?? RecentDrawingStore()
+        return DocumentActions.confirmDiscardChanges(studio, recent: recent)
+            ? .terminateNow
+            : .terminateCancel
     }
 
     /// Handle Finder double-click or `open -a` for a local `.ink2text` file.
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
-        if let studio {
-            DocumentActions.open(url, in: studio)
+        if let studio, let recentDrawings {
+            DocumentActions.open(url, in: studio, recent: recentDrawings)
         } else if pendingOpenURL == nil {
             pendingOpenURL = url
         }
