@@ -18,6 +18,11 @@ public struct InkDocumentFile: Codable, Equatable, Sendable {
     public static let maxTextLength = 200_000
     public static let maxManualLocks = 10_000
 
+    /// Whether a URL names a local file with the `.ink2text` extension.
+    public static func isDrawingFileURL(_ url: URL) -> Bool {
+        url.isFileURL && url.pathExtension.lowercased() == fileExtension
+    }
+
     public var format: String
     public var version: Int
     public var document: InkCanvasDocument

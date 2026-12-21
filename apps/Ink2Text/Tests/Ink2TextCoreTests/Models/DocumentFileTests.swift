@@ -40,6 +40,34 @@ final class DocumentFileTests: XCTestCase {
         XCTAssertEqual(decoded.options?.spaceRatio, 0.7)
     }
 
+    func testDrawingFileURLAcceptsLocalInk2TextFilesOnly() {
+        XCTAssertTrue(
+            InkDocumentFile.isDrawingFileURL(
+                URL(fileURLWithPath: "/tmp/drawing.ink2text")
+            )
+        )
+        XCTAssertTrue(
+            InkDocumentFile.isDrawingFileURL(
+                URL(fileURLWithPath: "/tmp/drawing.INK2TEXT")
+            )
+        )
+        XCTAssertFalse(
+            InkDocumentFile.isDrawingFileURL(
+                URL(fileURLWithPath: "/tmp/drawing.txt")
+            )
+        )
+        XCTAssertFalse(
+            InkDocumentFile.isDrawingFileURL(
+                URL(fileURLWithPath: "/tmp/drawing.ink2text.txt")
+            )
+        )
+        XCTAssertFalse(
+            InkDocumentFile.isDrawingFileURL(
+                URL(string: "https://example.com/drawing.ink2text")!
+            )
+        )
+    }
+
     func testDecodeRejectsUnknownFormat() throws {
         var object = try XCTUnwrap(
             JSONSerialization.jsonObject(with: try sampleFile().encoded()) as? [String: Any]

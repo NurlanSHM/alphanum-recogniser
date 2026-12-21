@@ -35,6 +35,23 @@ enum DocumentActions {
         bringDrawingWindowForward()
     }
 
+    /// Open the first local `.ink2text` file from a Finder drag. Other dropped
+    /// URLs are ignored so the system keeps its normal drop behaviour for them.
+    @discardableResult
+    static func openDropped(
+        _ urls: [URL],
+        in studio: StudioModel,
+        recent: RecentDrawingStore
+    ) -> Bool {
+        guard let url = urls.first(where: InkDocumentFile.isDrawingFileURL) else {
+            return false
+        }
+        Task { @MainActor in
+            open(url, in: studio, recent: recent)
+        }
+        return true
+    }
+
     private static func bringDrawingWindowForward() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.windows
