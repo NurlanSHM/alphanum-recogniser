@@ -97,6 +97,14 @@ enum DocumentActions {
         return write(studio, to: url, recent: recent)
     }
 
+    /// Reload the current local drawing from disk after confirming that any
+    /// unsaved edits can be discarded. The saved file is authoritative.
+    static func revertToSaved(_ studio: StudioModel, recent: RecentDrawingStore) {
+        guard let url = studio.documentURL else { return }
+        guard confirmDiscardChanges(studio, recent: recent) else { return }
+        load(url, in: studio, recent: recent)
+    }
+
     /// Save the current drawing and displayed text as one labelled JSON Lines
     /// fixture for the offline evaluation harness. The file stays local.
     static func exportEvaluationFixture(_ studio: StudioModel) {

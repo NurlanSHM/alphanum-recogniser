@@ -38,7 +38,7 @@ let package = Package(
         ),
         .testTarget(
             name: "Ink2TextAppTests",
-            dependencies: ["Ink2Text"]
+            dependencies: ["Ink2Text", "Ink2TextCore", "Ink2TextStudio"]
         ),
     ],
     swiftLanguageModes: [.v5]

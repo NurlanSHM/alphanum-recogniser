@@ -72,6 +72,10 @@ struct Ink2TextApp: App {
                     DocumentActions.saveAs(studio, recent: recentDrawings)
                 }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
+                Button("Revert to Saved") {
+                    DocumentActions.revertToSaved(studio, recent: recentDrawings)
+                }
+                .disabled(studio.documentURL == nil)
                 Divider()
                 Button("Export Evaluation Fixture…") {
                     DocumentActions.exportEvaluationFixture(studio)

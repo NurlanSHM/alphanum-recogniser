@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.34 specification
+# Ink2Text — Beta 0.35 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.34**
+Version display: **Ink2Text - Beta 0.35**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,7 +13,7 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, with
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, with
 patch releases such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
@@ -75,8 +75,9 @@ exists.
   and reapplies only the saved manual locks before recognition (and after a
   reconnect); automatic locks are re-learned from the restored drawing. Lock
   and release changes count as unsaved changes, and unsaved changes prompt
-  before New, Open, Quit, or closing the drawing window. Closing with Don't
-  Save resets the in-memory drawing before the window closes. Manual text-edit
+  before New, Open, Quit, closing the drawing window, or reverting to the
+  saved file. Closing with Don't Save resets the in-memory drawing before the
+  window closes. Manual text-edit
   and explicit manual-lock semantics are preserved across reopening.
 - **Recent drawings:** the macOS app's File > Open Recent submenu lists up to
   10 recently opened or saved local `.ink2text` paths, newest first and without
@@ -184,7 +185,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.34.0",
+  "version": "0.35.0",
   "text": "Hi",
   "lines": [
     {
@@ -312,11 +313,11 @@ Simple mode:
 
 - Large pannable canvas, adjustable black brush, undo/redo, clear.
 - File menu saves and opens local `.ink2text` drawings (New, Open, Save,
-  Save As) with the drawing, free-form text edit, manual locks, and
-  recognition options; **Open Recent** lists up to 10 local paths opened or
-  saved on this Mac with Clear Menu, and the window title names the file and
-  marks unsaved edits. New, Open, Quit, and closing the drawing window prompt
-  before discarding unsaved changes. Dropping a local `.ink2text` file from Finder anywhere on the main
+  Save As, Revert to Saved) with the drawing, free-form text edit, manual
+  locks, and recognition options; **Open Recent** lists up to 10 local paths
+  opened or saved on this Mac with Clear Menu, and the window title names the
+  file and marks unsaved edits. New, Open, Quit, closing the drawing window,
+  and Revert to Saved prompt before discarding unsaved changes. Dropping a local `.ink2text` file from Finder anywhere on the main
   window opens it through the same prompt and recent list, showing a
   drop-target hint while dragging.
 - File > Export Evaluation Fixture… writes the current drawing and displayed
@@ -860,6 +861,19 @@ build. The Support button is for the macOS build; the iPad build uses an
 - New, Open, and Quit keep the existing Save / Don't Save / Cancel prompt.
   Recognition, model contract, wire schema, and protocol version are
   unchanged; drawings stay local.
+
+### 0.35 — Revert to Saved
+
+- Adds **File > Revert to Saved** to the macOS app, enabled when the current
+  drawing has a local `.ink2text` path. Choosing it confirms through the
+  existing Save / Don't Save / Cancel prompt when the drawing has unsaved
+  changes, then reloads and validates the saved file through the same local
+  Open path (fresh runtime document id, restored saved manual locks, recent
+  list update, and error alerts).
+- Discarding edits reloads the disk version, clearing unsaved markers and
+  undo/redo history; cancel leaves the current drawing untouched. Revert is a
+  no-op for untitled drawings. Recognition, model contract, wire schema, and
+  protocol version are unchanged; drawings stay local.
 
 ## 11. Risks
 
