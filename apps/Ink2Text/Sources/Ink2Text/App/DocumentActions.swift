@@ -151,7 +151,38 @@ enum DocumentActions {
         _ studio: StudioModel,
         recent: RecentDrawingStore
     ) -> Bool {
-        guard studio.hasUnsavedChanges else { return true }
+        decisionForUnsavedChanges(studio, recent: recent) != .cancel
+    }
+
+    /// Ask before closing the drawing window. A discarded document is reset to
+    /// a blank untitled drawing so re-opening the window does not resurrect
+    /// the changes the user chose not to save.
+    static func confirmCloseWindow(
+        _ studio: StudioModel,
+        recent: RecentDrawingStore
+    ) -> Bool {
+        switch decisionForUnsavedChanges(studio, recent: recent) {
+        case .proceed:
+            return true
+        case .discard:
+            studio.newDocument()
+            return true
+        case .cancel:
+            return false
+        }
+    }
+
+    private enum UnsavedChangesDecision {
+        case proceed
+        case discard
+        case cancel
+    }
+
+    private static func decisionForUnsavedChanges(
+        _ studio: StudioModel,
+        recent: RecentDrawingStore
+    ) -> UnsavedChangesDecision {
+        guard studio.hasUnsavedChanges else { return .proceed }
 
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -163,11 +194,11 @@ enum DocumentActions {
 
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            return save(studio, recent: recent)
+            return save(studio, recent: recent) ? .proceed : .cancel
         case .alertSecondButtonReturn:
-            return true
+            return .discard
         default:
-            return false
+            return .cancel
         }
     }
 
