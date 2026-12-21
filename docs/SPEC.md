@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.29 specification
+# Ink2Text — Beta 0.30 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.29**
+Version display: **Ink2Text - Beta 0.30**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,8 +13,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, with patch releases such as `0.28.1`
-for fixes. The product stays in beta until a signed, notarized distribution
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, with patch releases such as
+`0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
 ## 2. Locked decisions
@@ -171,7 +171,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.29.0",
+  "version": "0.30.0",
   "text": "Hi",
   "lines": [
     {
@@ -302,6 +302,11 @@ Simple mode:
   Save As) with the drawing, free-form text edit, and recognition options;
   the window title names the file and marks unsaved edits. New, Open, and Quit
   prompt before discarding unsaved changes.
+- File > Export Evaluation Fixture… writes the current drawing and displayed
+  text (live recognition or local edit) as one `.jsonl` record for
+  `ink2text.evaluation`, tagged `app-export` with source `Ink2Text macOS app`.
+  The expected text is validated as printable ASCII plus newlines; empty
+  drawings or text prompt instead of saving. Fixtures stay local.
 - Save canvas as PNG; copy text; clear text.
 - Live text panel is directly editable: typing stores a local free-form edit,
   marks it as Edited, and Restore returns to live recognition.
@@ -742,6 +747,24 @@ build. The Support button is for the macOS build; the iPad build uses an
 - Exports `com.ink2text.document` in the app `Info.plist` with the `.ink2text`
   extension. All file I/O remains local. Recognition, model contract, wire
   schema, and protocol version are unchanged.
+
+### 0.30 — Local evaluation-fixture export
+
+- Adds File > Export Evaluation Fixture… to the macOS app. It writes the
+  current protocol-1 drawing document and the displayed text (live or local
+  edit) as one sorted-key JSONL record accepted by `ink2text.evaluation`,
+  with a unique `app-…` fixture id, `app-export` tag, and local app source
+  metadata.
+- `InkEvaluationFixture` now preserves optional `tags`, `source`, and `notes`
+  metadata, encodes one newline-terminated JSON line with only schema fields,
+  and validates expected text as printable ASCII plus `\n` before saving.
+  Empty drawings or empty displayed text show explanatory alerts instead of
+  writing a fixture; write failures show an error and the `.jsonl` extension
+  is enforced.
+- Export runs entirely in-process using the same drawing state and text shown
+  in the editor; nothing is uploaded, fixtures stay at the local save-panel
+  path, and recognition, model contract, wire schema, and protocol version are
+  unchanged.
 
 ## 11. Risks
 

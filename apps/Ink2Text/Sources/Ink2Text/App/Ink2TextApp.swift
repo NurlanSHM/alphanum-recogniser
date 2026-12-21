@@ -47,6 +47,10 @@ struct Ink2TextApp: App {
                 Button("Save Drawing As…") { DocumentActions.saveAs(studio) }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                 Divider()
+                Button("Export Evaluation Fixture…") {
+                    DocumentActions.exportEvaluationFixture(studio)
+                }
+                Divider()
                 Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
                     .keyboardShortcut("w")
             }

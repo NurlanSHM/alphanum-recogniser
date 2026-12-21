@@ -9,15 +9,56 @@ public struct InkEvaluationFixture: Codable, Equatable, Sendable {
     public var id: String?
     public var expected: String
     public var document: InkCanvasDocument
+    public var tags: [String]?
+    public var source: String?
+    public var notes: String?
 
     public init(
         id: String? = nil,
         expected: String,
-        document: InkCanvasDocument
+        document: InkCanvasDocument,
+        tags: [String]? = nil,
+        source: String? = nil,
+        notes: String? = nil
     ) {
         self.id = id
         self.expected = expected
         self.document = document
+        self.tags = tags
+        self.source = source
+        self.notes = notes
+    }
+
+    /// Validate the ground-truth text exactly as `ink2text.evaluation` does:
+    /// printable ASCII (`0x20`-`0x7E`) plus `\n` line breaks.
+    public static func validateExpected(_ value: String) throws {
+        for (offset, scalar) in value.unicodeScalars.enumerated() {
+            if scalar.value == 0x0A || (0x20...0x7E).contains(scalar.value) {
+                continue
+            }
+            throw InkNativeError(
+                "expected[\(offset)] is not printable ASCII or a newline"
+            )
+        }
+    }
+
+    /// Encode one UTF-8 JSON Lines fixture record, ending in `\n`.
+    ///
+    /// Unknown metadata fields are rejected by the Python harness, so only
+    /// schema fields are emitted and optional nil fields stay omitted.
+    public func encodedJSONLine() throws -> Data {
+        try Self.validateExpected(expected)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        do {
+            var data = try encoder.encode(self)
+            data.append(0x0A)
+            return data
+        } catch {
+            throw InkNativeError(
+                "could not encode evaluation fixture: \(error.localizedDescription)"
+            )
+        }
     }
 }
 

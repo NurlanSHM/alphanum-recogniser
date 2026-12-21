@@ -83,7 +83,7 @@ README).
 │   ├── EVALUATION.md             Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
 │   ├── RELEASE.md                Release secrets, model pipeline, licensing
-│   └── SPEC.md                   Beta 0.29 product/wire specification
+│   └── SPEC.md                   Beta 0.30 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── evaluation.py             Offline local fixture evaluation, parity, baselines
@@ -197,7 +197,7 @@ fixture schema, metrics, parity, and baseline rules.
 | `InkCorrectionMemory.swift` | Local correction prototypes, atomic JSON persistence, cosine matching, soft reranking, and validation matching `personalize.py`. |
 | `InkCoreMLClassifier.swift` | `InkGlyphClassifier` protocol, Core ML wrapper validating the fixed input/output contract, `InkCoreMLModelLocator`, and `INK2TEXT_COREML`/bundle/repository discovery. |
 | `InkNativeEngine.swift` | Actor conforming to `InkRecognitionEngine`: full-canvas pipeline, all-95-class raw predictions, case-pair preservation, settled auto-lock gating, opt-in pixel-keyed prediction cache, warnings, health/version, overrides, and correction learning/clearing. |
-| `InkNativeEvaluation.swift` | `InkEvaluationFixture`/`InkNativePrediction` JSONL models and `InkNativeEvaluation.run` used by the native evaluation helper and tests. |
+| `InkNativeEvaluation.swift` | `InkEvaluationFixture`/`InkNativePrediction` JSONL models, schema-only single-line fixture encoding with expected-text validation, and `InkNativeEvaluation.run` used by the native evaluation helper and tests. |
 | `InkNativeError.swift` | Localised native engine errors. |
 
 The native classifier takes the raw `[1, 1, 64, 64]` float32 input named
@@ -221,9 +221,9 @@ softmax are inside the exported Core ML graph. Native and Python engines share
 
 | File | Responsibility |
 | --- | --- |
-| `App/Ink2TextApp.swift` | App entry point, single-window scene (external-event spawning disabled), New/Open/Save/Save As/Close menu commands, Finder file-open event delivery, `--self-check` dispatch, unsaved-change quit prompt, lifecycle shutdown. |
-| `App/DocumentActions.swift` | Main-actor Open/Save/Save As panels, `.ink2text` read/write with errors, Save/Don't Save/Cancel prompts for New/Open/Quit, and bringing the drawing window forward after a file-open event. |
-| `App/InkDocumentType.swift` | `UTType` resolution for `.ink2text` exported as `com.ink2text.document`. |
+| `App/Ink2TextApp.swift` | App entry point, single-window scene (external-event spawning disabled), New/Open/Save/Save As/Export Evaluation Fixture/Close menu commands, Finder file-open event delivery, `--self-check` dispatch, unsaved-change quit prompt, lifecycle shutdown. |
+| `App/DocumentActions.swift` | Main-actor Open/Save/Save As/export panels, `.ink2text` read/write with errors, local `.jsonl` evaluation-fixture export, Save/Don't Save/Cancel prompts for New/Open/Quit, and bringing the drawing window forward after a file-open event. |
+| `App/InkDocumentType.swift` | `UTType` resolution for `.ink2text` exported as `com.ink2text.document` and local `.jsonl` evaluation fixtures. |
 | `App/SelfCheck.swift` | Headless packaging diagnostic: app-bundle model discovery, Core ML contract and sample inference, bundled context, native engine setup. |
 | `App/SupportLink.swift` | Reads optional `INK2TEXT_SUPPORT_URL` for the quiet Support button. |
 | `Canvas/DrawingCanvas.swift` | AppKit `NSViewRepresentable` canvas: drawing, pan, zoom, double-click fit, VoiceOver group label/value/help. |
@@ -272,7 +272,7 @@ actions all stay local; corrections are cleared through the active engine
 | Native evaluation helper output or fixture decoding | `apps/Ink2Text/Sources/Ink2TextNative/InkNativeEvaluation.swift` and `Sources/Ink2TextNativeEval/main.swift` |
 | Training data, synthetic glyphs, augmentation, metrics, checkpointing | `ink2text/inknet/train.py`, `synthetic.py`, `preprocess.py`, `tests/test_training.py`, `tests/test_synthetic.py` |
 | Canvas pan/zoom/drawing | `apps/Ink2Text/Sources/Ink2Text/Canvas/DrawingCanvas.swift` |
-| Local drawing file format, save/open panels, unsaved prompts | `Ink2TextCore/Models/DocumentFile.swift`, `Ink2Text/App/DocumentActions.swift`, `Ink2TextStudio/StudioModel.swift` |
+| `.ink2text` file format, save/open panels, unsaved prompts, local fixture export | `Ink2TextCore/Models/DocumentFile.swift`, `Ink2Text/App/DocumentActions.swift`, `Ink2TextNative/InkNativeEvaluation.swift`, `Ink2TextStudio/StudioModel.swift` |
 | App layout or model card UI | `apps/Ink2Text/Sources/Ink2Text/Views/` |
 | Debounce, history, connection state | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` |
 | Version display | `ink2text/version.py` **and** `Ink2TextCore/Models/Version.swift` (packaging verifies parity) |

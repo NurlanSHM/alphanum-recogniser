@@ -4,15 +4,19 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.29 adds local `.ink2text` drawing files: the File menu saves and opens
-strokes, text edits, and recognition options on this Mac, prompts before
-discarding unsaved changes on New/Open/Quit, and shows the file name plus an
-Edited marker in the window title. It builds on Beta 0.28.1's case-pair
-preservation, settled-character automatic locks, and exact Model view, which
-sit on Beta 0.28's three-stage channel and spatial attention and
-line-relative glyph-height prior. It keeps the 222,036-word bundled context
-vocabulary with prefix guidance, sentence-aware casing, and standalone-`I`
-priors. It keeps local `.app` packaging, the headless evaluation helper, and
+Beta 0.30 adds local evaluation-fixture export: **File > Export Evaluation
+Fixture…** saves the current drawing and the text shown in the editor as one
+JSONL record for `ink2text.evaluation`, so real handwriting samples can build
+local regression sets without leaving the Mac. It builds on Beta 0.29's local
+`.ink2text` drawing files, which save and open strokes, text edits, and
+recognition options on this Mac, prompt before discarding unsaved changes on
+New/Open/Quit, and show the file name plus an Edited marker in the window
+title. It keeps Beta 0.28.1's case-pair preservation, settled-character
+automatic locks, and exact Model view, which sit on Beta 0.28's three-stage
+channel and spatial attention and line-relative glyph-height prior. It keeps
+the 222,036-word bundled context vocabulary with prefix guidance,
+sentence-aware casing, and standalone-`I` priors. It keeps local `.app`
+packaging, the headless evaluation helper, and
 the signed-release workflow, and includes local debug app targets:
 `make package` assembles `dist/Ink2Text.app` with its icon, version metadata,
 bundled context words, and a compiled Core ML model supplied from a local
@@ -41,6 +45,12 @@ no credentials, weights, or signed public release are committed to git.
   file in Finder or using `open -a` loads it into the existing drawing window
   without spawning a duplicate. The packaged `Info.plist` exports
   `com.ink2text.document` (`.ink2text`) as an Editor document type.
+- **Export Evaluation Fixture…**: the File menu saves the current drawing and
+  the displayed text as one JSON Lines record for the offline evaluation
+  harness, with `app-export` tags, a local source label, and a unique fixture
+  id. It validates that expected text is printable ASCII plus newlines before
+  showing the save panel, prompts instead of exporting an empty drawing or
+  empty text, and writes only to the chosen local `.jsonl` path.
 - Debounced whole-canvas recognition through a pluggable
   `InkRecognitionEngine`. Automatic mode prefers the native Core ML engine when
   an exported `.mlpackage` or compiled `.mlmodelc` is found via `INK2TEXT_COREML`,
@@ -141,7 +151,7 @@ make dev          # debug build in dist/dev + open it
 make dev-install  # install and open ~/Applications/Ink2Text Dev.app
 make xcode        # open Package.swift in Xcode for breakpoints
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.29.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.30.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -249,7 +259,7 @@ Useful packaging variables:
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.29.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.30.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |
@@ -341,8 +351,9 @@ and (opt-in) a real bridge round trip including lock/unlock overrides and
 correction memory.
 `Tests/Ink2TextNativeTests` covers the Swift segmentation/decoding/lock/correction
 port, Core ML model validation/locator (including `.app/Contents/Resources`
-discovery), bundled context, and a local Core ML smoke test when a model
-exists. CI also assembles a layout-only app bundle and validates its
+discovery), bundled context, local evaluation fixture decoding and JSONL
+encoding/validation, and a local Core ML smoke test when a model exists. CI
+also assembles a layout-only app bundle and validates its
 `Info.plist`, resources, executable, and ad-hoc signature. `--self-check`
 covers full packaged-bundle model discovery and inference locally.
 `Tests/Ink2TextStudioTests` covers undo/redo, local document save/load
