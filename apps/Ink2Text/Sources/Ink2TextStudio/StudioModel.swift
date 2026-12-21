@@ -154,6 +154,8 @@ public final class StudioModel {
     }
     public private(set) var recognition: InkRecognition?
     public private(set) var textOverride: String?
+    /// Explicit user overrides keyed by character id, saved with drawings.
+    public private(set) var manualLocks: [String: String] = [:]
     public private(set) var phase: Phase = .idle
     public private(set) var lastError: String?
     public var selectedCharacterID: String?
@@ -189,6 +191,10 @@ public final class StudioModel {
     private var recognizerTask: Task<Void, Never>?
     private var recognitionGeneration = 0
     private var isRestoringDocument = false
+    /// Manual locks already pushed into the connected engine for the current
+    /// document; cleared on new/load/disconnect so saved locks are
+    /// re-applied to a restored drawing or a reconnected engine.
+    private var appliedManualLocks: [String: String] = [:]
 
     public convenience init(
         engine: (any InkRecognitionEngine)? = nil,
@@ -453,6 +459,8 @@ public final class StudioModel {
         redoStack.removeAll()
         recognition = nil
         textOverride = nil
+        manualLocks.removeAll()
+        appliedManualLocks.removeAll()
         selectedCharacterID = nil
         lastError = nil
         phase = .idle
@@ -480,6 +488,8 @@ public final class StudioModel {
         options = file.options ?? .studio
         strokes = file.document.strokes
         textOverride = file.textOverride
+        manualLocks = file.manualLocks ?? [:]
+        appliedManualLocks.removeAll()
         documentID = UUID().uuidString
         documentURL = url
         hasUnsavedChanges = false
@@ -500,7 +510,8 @@ public final class StudioModel {
         InkDocumentFile(
             document: makeDocument(),
             textOverride: textOverride,
-            options: options
+            options: options,
+            manualLocks: manualLocks.isEmpty ? nil : manualLocks
         )
     }
 
@@ -581,6 +592,14 @@ public final class StudioModel {
               generation == recognitionGeneration else { return }
         phase = .recognizing
         do {
+            try await applyPendingManualLocks(
+                to: engine,
+                documentID: document.documentID,
+                generation: generation
+            )
+            guard document.documentID == documentID,
+                  generation == recognitionGeneration,
+                  !Task.isCancelled else { return }
             let result = try await engine.recognize(document, options: options)
             guard document.documentID == documentID,
                   generation == recognitionGeneration else { return }
@@ -596,6 +615,37 @@ public final class StudioModel {
                   generation == recognitionGeneration else { return }
             phase = .idle
             lastError = error.localizedDescription
+        }
+    }
+
+    /// Push saved manual locks into the connected engine before recognition.
+    /// Re-running is safe: each map only tracks locks already sent for the
+    /// current engine/document, and the engine treats duplicate locks as
+    /// idempotent overrides.
+    private func applyPendingManualLocks(
+        to engine: any InkRecognitionEngine,
+        documentID targetDocument: String,
+        generation: Int
+    ) async throws {
+        let pending = manualLocks
+            .filter { appliedManualLocks[$0.key] != $0.value }
+            .sorted { $0.key < $1.key }
+        for (characterID, char) in pending {
+            guard documentID == targetDocument,
+                  generation == recognitionGeneration,
+                  !Task.isCancelled else { return }
+            guard manualLocks[characterID] == char else { continue }
+            try await engine.lockCharacter(
+                documentID: targetDocument,
+                characterID: characterID,
+                char: char
+            )
+            guard documentID == targetDocument,
+                  generation == recognitionGeneration,
+                  !Task.isCancelled else { return }
+            if manualLocks[characterID] == char {
+                appliedManualLocks[characterID] = char
+            }
         }
     }
 
@@ -632,6 +682,11 @@ public final class StudioModel {
             guard documentID == targetDocument else { return }
             lastError = nil
             selectedCharacterID = character.id
+            appliedManualLocks[character.id] = char
+            if manualLocks[character.id] != char {
+                manualLocks[character.id] = char
+                markDirty(force: true)
+            }
             await refreshCorrections()
             scheduleRecognition(immediately: true)
         } catch {
@@ -652,6 +707,10 @@ public final class StudioModel {
             guard documentID == targetDocument else { return }
             lastError = nil
             selectedCharacterID = character.id
+            appliedManualLocks.removeValue(forKey: character.id)
+            if manualLocks.removeValue(forKey: character.id) != nil {
+                markDirty(force: true)
+            }
             await refreshCorrections()
             scheduleRecognition(immediately: true)
         } catch {
@@ -793,6 +852,7 @@ public final class StudioModel {
         stopBridge = nil
         #endif
         engine = nil
+        appliedManualLocks.removeAll()
         activeBackend = nil
         engineNotice = nil
         connection = .offline

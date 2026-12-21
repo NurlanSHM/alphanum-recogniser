@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.30)
+# Model Card: InkNet (Beta 0.31)
 
 ## Model details
 
@@ -298,8 +298,8 @@ This model is not intended for:
   run the training command to create one locally, or train your own and compare
   with the fresh mixed reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
-  0.21, 0.22, 0.23, 0.24, 0.25, 0.26, 0.27, 0.28, 0.28.1, 0.29, 0.30, and later
-  versions.
+  0.21, 0.22, 0.23, 0.24, 0.25, 0.26, 0.27, 0.28, 0.28.1, 0.29, 0.30, 0.31, and
+  later versions.
 
 ## Data licensing and privacy
 
@@ -338,13 +338,15 @@ This model is not intended for:
 
 ## Maintenance
 
-This card describes the InkNet baseline shipped with Beta 0.30 (the Beta
+This card describes the InkNet baseline shipped with Beta 0.31 (the Beta
 0.28 three-stage attention architecture added to the Beta 0.22 4x4-pooled
 head, with Beta 0.28.1 decoder, geometry, settled-lock, and Model-view fixes;
 the model weights and 64x64-to-95 contract are unchanged from Beta 0.28).
-Beta 0.29 added local `.ink2text` drawing files and Beta 0.30 adds local
-evaluation-fixture export in the app, without changing recognition or the
-model, and keeps the training pipeline. Update the evaluation section
+Beta 0.29 added local `.ink2text` drawing files, Beta 0.30 added local
+evaluation-fixture export, and Beta 0.31 saves explicit manual character locks
+in `.ink2text` files and reapplies them after reopening or reconnecting. These
+app features do not change recognition, the model, or the wire contract, and
+keep the training pipeline. Update the evaluation section
 with concrete mixed-class metrics whenever a checkpoint distribution process
 exists, and record font and dataset licence/provenance details in
 `docs/RELEASE.md` before shipping trained weights.
