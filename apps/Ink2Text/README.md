@@ -4,12 +4,11 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.34 prompts Save / Don't Save / Cancel when the main drawing window is
-closed with unsaved changes, covering the red close button and ⌘W as well as
-the File > Close Window command. Cancelling preserves the window, Save writes
-first, and Don't Save resets the in-memory drawing before the window closes so
-discarded edits do not reappear on reopen. It builds on Beta 0.33's
-drag-and-drop `.ink2text` opening, Beta 0.32's local
+Beta 0.35 adds **File > Revert to Saved** to reload the current local
+`.ink2text` drawing from disk after confirming through the unsaved-changes
+prompt, clearing unsaved markers and undo/redo history. It builds on Beta
+0.34's window-close unsaved-changes prompt (red close button, ⌘W, and File >
+Close Window), Beta 0.33's drag-and-drop `.ink2text` opening, Beta 0.32's local
 **File > Open Recent** menu, which remembers up to 10 drawing paths opened or
 saved on this Mac, and Beta 0.31's saved explicit manual character locks; it
 also builds on Beta 0.30's **File > Export Evaluation Fixture…** and Beta
@@ -40,8 +39,8 @@ no credentials, weights, or signed public release are committed to git.
 - A pannable, zoomable canvas that draws with a black brush and keeps vector
   strokes, not pixels. Scroll or option-drag pans; pinch, ⌘-scroll, or a mouse
   wheel zooms; double-click fits the page.
-- Local `.ink2text` drawing files through **File > New/Open/Save/Save As**
-  (⌘N, ⌘O, ⌘S, ⇧⌘S). A file stores the vector strokes, brush, canvas size,
+- Local `.ink2text` drawing files through **File > New/Open/Save/Save As/Revert
+  to Saved** (⌘N, ⌘O, ⌘S, ⇧⌘S). A file stores the vector strokes, brush, canvas size,
   text edits, recognition options, and explicit manual character locks;
   opening validates the file, restores the drawing and saved manual locks,
   re-applies those locks to the engine before recognition (including after a
@@ -168,7 +167,7 @@ make dev          # debug build in dist/dev + open it
 make dev-install  # install and open ~/Applications/Ink2Text Dev.app
 make xcode        # open Package.swift in Xcode for breakpoints
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.34.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.35.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -276,7 +275,7 @@ Useful packaging variables:
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.34.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.35.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |
@@ -378,7 +377,8 @@ also assembles a layout-only app bundle and validates its
 `Info.plist`, resources, executable, and ad-hoc signature. `--self-check`
 covers full packaged-bundle model discovery and inference locally.
 `Tests/Ink2TextAppTests` covers the AppKit window-close delegate guard and
-forwarding to SwiftUI's original window delegate.
+forwarding to SwiftUI's original window delegate plus Revert to Saved disk
+reload and untitled no-op behavior.
 `Tests/Ink2TextStudioTests` covers undo/redo, local document save/load
 snapshots and unsaved-change markers, recent-drawing deduplication, capping,
 persistence, filtering, removal and clearing, manual-lock saving/releasing

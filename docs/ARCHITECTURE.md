@@ -83,7 +83,7 @@ README).
 │   ├── EVALUATION.md             Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
 │   ├── RELEASE.md                Release secrets, model pipeline, licensing
-│   └── SPEC.md                   Beta 0.34 product/wire specification
+│   └── SPEC.md                   Beta 0.35 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── evaluation.py             Offline local fixture evaluation, parity, baselines
@@ -222,9 +222,9 @@ softmax are inside the exported Core ML graph. Native and Python engines share
 
 | File | Responsibility |
 | --- | --- |
-| `App/Ink2TextApp.swift` | App entry point, single-window scene (external-event spawning disabled), New/Open/Open Recent/Save/Save As/Export Evaluation Fixture/Close menu commands, Finder file-open event delivery, `--self-check` dispatch, unsaved-change quit prompt, lifecycle shutdown. |
+| `App/Ink2TextApp.swift` | App entry point, single-window scene (external-event spawning disabled), New/Open/Open Recent/Save/Save As/Revert/Export Evaluation Fixture/Close menu commands, Finder file-open event delivery, `--self-check` dispatch, unsaved-change quit prompt, lifecycle shutdown. |
 | `App/WindowCloseGuard.swift` | AppKit window-delegate proxy that intercepts `windowShouldClose(_:)` for the red close button, ⌘W, and programmatic close, prompts for unsaved changes, forwards all other callbacks to SwiftUI's delegate, and resets discarded documents. |
-| `App/DocumentActions.swift` | Main-actor Open/Open Recent/Save/Save As/export panels, dropped-file opening, `.ink2text` read/write with errors, recent-drawing recording/removal, local `.jsonl` evaluation-fixture export, Save/Don't Save/Cancel prompts for New/Open/Quit/window close (with discard reset), and bringing the drawing window forward after a file-open event. |
+| `App/DocumentActions.swift` | Main-actor Open/Open Recent/Save/Save As/Revert/export panels, dropped-file opening, `.ink2text` read/write with errors, recent-drawing recording/removal, local `.jsonl` evaluation-fixture export, Save/Don't Save/Cancel prompts for New/Open/Quit/Revert/window close (with discard reset), and bringing the drawing window forward after a file-open event. |
 | `App/InkDocumentType.swift` | `UTType` resolution for `.ink2text` exported as `com.ink2text.document` and local `.jsonl` evaluation fixtures. |
 | `App/SelfCheck.swift` | Headless packaging diagnostic: app-bundle model discovery, Core ML contract and sample inference, bundled context, native engine setup. |
 | `App/SupportLink.swift` | Reads optional `INK2TEXT_SUPPORT_URL` for the quiet Support button. |
@@ -308,7 +308,7 @@ actions all stay local; corrections are cleared through the active engine
 | `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/case-pair rescue/raw-95 predictions/settled locks/correction memory, native fixture evaluation (`InkNativeEvaluation`), Core ML contract/model locator (including `.app/Contents/Resources`), bundled context, live local Core ML smoke |
 | `apps/Ink2Text/Tests/Ink2TextNativeTests/InkGeometryPriorTests.swift` | Swift two-stage geometry-prior rules and parity with Python, neutral single/uniform lines, beam scoring without rewriting raw candidates |
 | `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, old-document and superseded in-flight stale results, exact model-view glyph and all-candidate state, override actions, saved manual-lock dirty tracking and release, restored-lock reapplication on load/reconnect, text edits, local document save/load snapshots and unsaved-change markers, recent-drawing persistence/deduplication/cap/filtering/clear, correction summary, segmentation options, backend preference/fallback, live engine integration |
-| `apps/Ink2Text/Tests/Ink2TextAppTests/` | AppKit window-close delegate guard prompting/cancellation, original-delegate veto forwarding, callback forwarding for SwiftUI, coordinator install/idempotence |
+| `apps/Ink2Text/Tests/Ink2TextAppTests/` | AppKit window-close delegate guard prompting/cancellation, original-delegate veto forwarding, callback forwarding for SwiftUI, coordinator install/idempotence, Revert to Saved disk reload/no-op behavior |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake
 classifier; it is not a test file itself.
