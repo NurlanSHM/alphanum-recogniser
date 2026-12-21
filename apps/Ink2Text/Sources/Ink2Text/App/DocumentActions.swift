@@ -97,6 +97,38 @@ enum DocumentActions {
         return write(studio, to: url, recent: recent)
     }
 
+    /// Write a snapshot of the current drawing to a separate local file.
+    /// The current document keeps its file association, unsaved marker, and
+    /// undo history; the copy is still recorded in Open Recent.
+    @discardableResult
+    static func writeCopy(
+        _ studio: StudioModel,
+        to url: URL,
+        recent: RecentDrawingStore
+    ) -> Bool {
+        let destination = normalizedURL(url)
+        do {
+            try studio.documentFile().write(to: destination)
+            recent.record(destination)
+            return true
+        } catch {
+            presentError(error, title: "Could not save a copy")
+            return false
+        }
+    }
+
+    static func saveCopy(_ studio: StudioModel, recent: RecentDrawingStore) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.ink2TextDocument]
+        panel.nameFieldStringValue = "\(studio.documentName) copy.\(InkDocumentFile.fileExtension)"
+        panel.isExtensionHidden = false
+        panel.canCreateDirectories = true
+        panel.message = "Save a copy of this drawing on this Mac"
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        writeCopy(studio, to: url, recent: recent)
+    }
+
     /// Reload the current local drawing from disk after confirming that any
     /// unsaved edits can be discarded. The saved file is authoritative.
     static func revertToSaved(_ studio: StudioModel, recent: RecentDrawingStore) {

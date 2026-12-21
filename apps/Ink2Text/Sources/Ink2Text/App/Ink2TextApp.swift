@@ -72,6 +72,10 @@ struct Ink2TextApp: App {
                     DocumentActions.saveAs(studio, recent: recentDrawings)
                 }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
+                Button("Save a Copy…") {
+                    DocumentActions.saveCopy(studio, recent: recentDrawings)
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option, .shift])
                 Button("Revert to Saved") {
                     DocumentActions.revertToSaved(studio, recent: recentDrawings)
                 }

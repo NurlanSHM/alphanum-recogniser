@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.35)
+# Model Card: InkNet (Beta 0.36)
 
 ## Model details
 
@@ -299,7 +299,7 @@ This model is not intended for:
   with the fresh mixed reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
   0.21, 0.22, 0.23, 0.24, 0.25, 0.26, 0.27, 0.28, 0.28.1, 0.29, 0.30, 0.31,
-  0.32, 0.33, 0.34, 0.35, and later versions.
+  0.32, 0.33, 0.34, 0.35, 0.36, and later versions.
 
 ## Data licensing and privacy
 
@@ -338,7 +338,7 @@ This model is not intended for:
 
 ## Maintenance
 
-This card describes the InkNet baseline shipped with Beta 0.35 (the Beta
+This card describes the InkNet baseline shipped with Beta 0.36 (the Beta
 0.28 three-stage attention architecture added to the Beta 0.22 4x4-pooled
 head, with Beta 0.28.1 decoder, geometry, settled-lock, and Model-view fixes;
 the model weights and 64x64-to-95 contract are unchanged from Beta 0.28).
@@ -346,8 +346,8 @@ Beta 0.29 added local `.ink2text` drawing files, Beta 0.30 added local
 evaluation-fixture export, Beta 0.31 saved explicit manual character locks in
 `.ink2text` files, Beta 0.32 added a local File > Open Recent list of those
 drawings, Beta 0.33 accepts dropped `.ink2text` files on the app window,
-Beta 0.34 adds the unsaved-changes prompt when closing that window, and Beta
-0.35 adds File > Revert to Saved.
+Beta 0.34 adds the unsaved-changes prompt when closing that window, Beta
+0.35 adds File > Revert to Saved, and Beta 0.36 adds File > Save a Copy.
 These app features do not change recognition, the model, or the wire contract,
 and keep the training pipeline. Update the evaluation section
 with concrete mixed-class metrics whenever a checkpoint distribution process
