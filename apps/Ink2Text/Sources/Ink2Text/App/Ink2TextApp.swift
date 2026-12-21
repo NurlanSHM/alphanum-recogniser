@@ -19,6 +19,7 @@ struct Ink2TextApp: App {
         WindowGroup("Ink2Text") {
             StudioView()
                 .environment(studio)
+                .environment(recentDrawings)
                 .frame(minWidth: 980, minHeight: 640)
                 .task {
                     appDelegate.studio = studio

@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 
 struct StudioView: View {
     @Environment(StudioModel.self) private var studio
+    @Environment(RecentDrawingStore.self) private var recentDrawings
+    @State private var isDropTargeted = false
 
     var body: some View {
         HSplitView {
@@ -15,7 +17,35 @@ struct StudioView: View {
                 .frame(minWidth: 320, idealWidth: 360, maxWidth: 460)
         }
         .background(WindowTitleUpdater(title: studio.windowTitle))
+        .overlay {
+            if isDropTargeted {
+                dropOverlay
+            }
+        }
         .toolbar { toolbarContent }
+        .dropDestination(for: URL.self) { urls, _ in
+            DocumentActions.openDropped(urls, in: studio, recent: recentDrawings)
+        } isTargeted: { isDropTargeted = $0 }
+    }
+
+    private var dropOverlay: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "arrow.down.doc")
+                .font(.system(size: 30, weight: .semibold))
+            Text("Drop .ink2text drawing to open")
+                .font(.headline)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 18)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6]))
+        }
+        .shadow(radius: 12, y: 4)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Drop a local Ink2Text drawing to open it")
     }
 
     private var canvasColumn: some View {

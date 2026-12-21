@@ -27,7 +27,7 @@ public final class RecentDrawingStore {
         var loaded: [URL] = []
         for path in stored where path.hasPrefix("/") {
             let url = URL(fileURLWithPath: path).standardizedFileURL
-            guard url.pathExtension.lowercased() == InkDocumentFile.fileExtension,
+            guard InkDocumentFile.isDrawingFileURL(url),
                   seen.insert(url.path).inserted else {
                 continue
             }
@@ -41,8 +41,7 @@ public final class RecentDrawingStore {
     /// path and trimming entries beyond the cap.
     public func record(_ url: URL) {
         let normalized = url.standardizedFileURL
-        guard normalized.isFileURL,
-              normalized.pathExtension.lowercased() == InkDocumentFile.fileExtension else {
+        guard InkDocumentFile.isDrawingFileURL(normalized) else {
             return
         }
         urls.removeAll { $0.path == normalized.path }

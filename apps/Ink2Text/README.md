@@ -4,22 +4,21 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.32 adds a local **File > Open Recent** menu that remembers up to 10
-`.ink2text` drawing paths opened or saved on this Mac, reopened through the
-same unsaved-changes prompt, with missing files dropped and a Clear Menu
-action. It builds on Beta 0.31's saved explicit manual character locks, which
-are stored in `.ink2text` files, reapplied to the active engine before
-recognition after opening or reconnecting, and removed from the saved map when
-released; automatic locks are re-learned from the restored drawing. It builds
-on Beta 0.30's **File > Export Evaluation Fixture…**, which writes the current
-drawing and displayed text as one local JSONL record for
-`ink2text.evaluation`, and Beta 0.29's `.ink2text` drawing files, which save
-and open strokes, text edits, and recognition options on this Mac, prompt
-before discarding unsaved changes on New/Open/Quit, and show the file name
-plus an Edited marker in the window title. It keeps Beta 0.28.1's case-pair
-preservation, settled-character
-automatic locks, and exact Model view, which sit on Beta 0.28's three-stage
-channel and spatial attention and line-relative glyph-height prior. It keeps
+Beta 0.33 lets you drop a local `.ink2text` drawing from Finder anywhere on
+the main window: the app shows a drop-target hint, accepts only local
+`.ink2text` file URLs (opening the first if several drawings are dropped), and
+routes the file through the existing Open path with its unsaved-changes
+prompt, validation, manual-lock restoration, recent-list update, and error
+alerts. Other dropped URLs are rejected. It builds on Beta 0.32's local
+**File > Open Recent** menu, which remembers up to 10 drawing paths opened or
+saved on this Mac, and Beta 0.31's saved explicit manual character locks; it
+also builds on Beta 0.30's **File > Export Evaluation Fixture…** and Beta
+0.29's `.ink2text` drawing files, which save and open strokes, text edits,
+recognition options, and manual locks on this Mac, prompt before discarding
+unsaved changes on New/Open/Quit, and show the file name plus an Edited marker
+in the window title. It keeps Beta 0.28.1's case-pair preservation,
+settled-character automatic locks, and exact Model view, which sit on Beta
+0.28's three-stage channel and spatial attention and line-relative glyph-height prior. It keeps
 the 222,036-word bundled context vocabulary with prefix guidance,
 sentence-aware casing, and standalone-`I` priors. It keeps local `.app`
 packaging, the headless evaluation helper, and
@@ -58,7 +57,10 @@ no credentials, weights, or signed public release are committed to git.
   preferences (newest first, duplicates collapsed); choosing one uses the same
   unsaved-changes prompt, a missing file is removed from the list after the
   alert, and Clear Menu resets it. The packaged `Info.plist` exports
-  `com.ink2text.document` (`.ink2text`) as an Editor document type.
+  `com.ink2text.document` (`.ink2text`) as an Editor document type. Dragging
+  a local `.ink2text` file from Finder anywhere onto the drawing window opens
+  it through the same unsaved-changes prompt and recent list, with a
+  drop-target hint while dragging; other dropped URLs are rejected.
 - **Export Evaluation Fixture…**: the File menu saves the current drawing and
   the displayed text as one JSON Lines record for the offline evaluation
   harness, with `app-export` tags, a local source label, and a unique fixture
@@ -165,7 +167,7 @@ make dev          # debug build in dist/dev + open it
 make dev-install  # install and open ~/Applications/Ink2Text Dev.app
 make xcode        # open Package.swift in Xcode for breakpoints
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.32.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.33.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -273,7 +275,7 @@ Useful packaging variables:
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.32.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.33.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |
@@ -347,8 +349,10 @@ Rules worth keeping:
   missing/failed models. Explicit native/bridge selection is persisted in
   `UserDefaults`. Native and Python engines share the same local
   `corrections.json`.
-- The wire format is owned by `ink2text/` in Python. Swift mirrors it and never
-  invents fields. Unknown option keys are rejected by the server, so
+- Local `.ink2text` drops use the same Open path and unsaved-changes prompt as
+  the File menu; only local file URLs with the `ink2text` extension are
+  accepted. The wire format is owned by `ink2text/` in Python. Swift mirrors it
+  and never invents fields. Unknown option keys are rejected by the server, so
   `InkRecognitionOptions` must gain a field before the UI can send it.
 - `document_id` changes with `New Drawing`. Reusing it while editing is what
   keeps character locks stable; changing it stops locks leaking across
@@ -361,9 +365,10 @@ Rules worth keeping:
 
 `Tests/Ink2TextCoreTests` pins the JSON shapes against the spec example,
 validation limits, option ranges, local `.ink2text` document-file
-round-trip/format/version/size validation including saved manual locks,
-handshake and correction decoding, and (opt-in) a real bridge round trip
-including lock/unlock overrides and correction memory.
+round-trip/format/version/size validation including saved manual locks and
+drawing-file URL eligibility, handshake and correction decoding, and (opt-in)
+a real bridge round trip including lock/unlock overrides and correction
+memory.
 `Tests/Ink2TextNativeTests` covers the Swift segmentation/decoding/lock/correction
 port, Core ML model validation/locator (including `.app/Contents/Resources`
 discovery), bundled context, local evaluation fixture decoding and JSONL
