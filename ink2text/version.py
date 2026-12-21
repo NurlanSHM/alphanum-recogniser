@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-__version__ = "0.31.0"
-DISPLAY_NAME = "Ink2Text - Beta 0.31"
+__version__ = "0.32.0"
+DISPLAY_NAME = "Ink2Text - Beta 0.32"
 PROTOCOL_VERSION = 1

@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.31 specification
+# Ink2Text — Beta 0.32 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.31**
+Version display: **Ink2Text - Beta 0.32**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,8 +13,8 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, with patch releases
-such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, with patch
+releases such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
 ## 2. Locked decisions
@@ -77,6 +77,12 @@ exists.
   and release changes count as unsaved changes, and unsaved changes prompt
   before New, Open, or Quit. Manual text-edit and explicit manual-lock
   semantics are preserved across reopening.
+- **Recent drawings:** the macOS app's File > Open Recent submenu lists up to
+  10 recently opened or saved local `.ink2text` paths, newest first and without
+  duplicates. The list lives only in this Mac's app preferences, reopens files
+  through the existing unsaved-changes prompt, drops a missing entry after its
+  alert, and can be cleared from the menu. Paths and drawings are never
+  uploaded.
 - **Release assets:** signed/notarized release automation downloads a
   checksum-pinned Core ML model archive at build time into a temporary
   workspace; model weights, datasets, training fixtures, and `.mlpackage` /
@@ -121,8 +127,8 @@ apps/Ink2Text/
   Sources/Ink2TextNative/  Swift port of segment/render/decode/corrections,
                            Core ML classifier wrapper, and InkNativeEngine
   Sources/Ink2TextNativeEval/ headless ink2text-native-eval CLI helper
-  Sources/Ink2TextStudio/  observable drawing, history, scheduling state,
-                           backend preference and fallback
+  Sources/Ink2TextStudio/  observable drawing, history, scheduling, and
+                           recent-drawing state, backend preference and fallback
   Sources/Ink2Text/        App/ entry point, Canvas/ AppKit drawing, Views/
   Packaging/package-app.sh  build/bundle/sign/notarize/make zip hooks
   Packaging/fetch-model.sh  download, SHA-256 verify, extract model archive
@@ -175,7 +181,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.31.0",
+  "version": "0.32.0",
   "text": "Hi",
   "lines": [
     {
@@ -303,9 +309,11 @@ Simple mode:
 
 - Large pannable canvas, adjustable black brush, undo/redo, clear.
 - File menu saves and opens local `.ink2text` drawings (New, Open, Save,
-  Save As) with the drawing, free-form text edit, and recognition options;
-  the window title names the file and marks unsaved edits. New, Open, and Quit
-  prompt before discarding unsaved changes.
+  Save As) with the drawing, free-form text edit, manual locks, and
+  recognition options; **Open Recent** lists up to 10 local paths opened or
+  saved on this Mac with Clear Menu, and the window title names the file and
+  marks unsaved edits. New, Open, and Quit prompt before discarding unsaved
+  changes.
 - File > Export Evaluation Fixture… writes the current drawing and displayed
   text (live recognition or local edit) as one `.jsonl` record for
   `ink2text.evaluation`, tagged `app-export` with source `Ink2Text macOS app`.
@@ -803,6 +811,20 @@ build. The Support button is for the macOS build; the iPad build uses an
   New Drawing clears them and opening another file replaces them from the
   file. Recognition, model contract, wire schema, and protocol version are
   unchanged.
+
+### 0.32 — Local recent drawings
+
+- Adds a File > Open Recent submenu to the macOS app listing up to 10 local
+  `.ink2text` paths opened or saved on this Mac, newest first and without
+  duplicates, with a disabled placeholder when empty and a Clear Menu action.
+- Successful Open, Open Recent, Save, and Save As record the chosen path in
+  app `UserDefaults` (`Ink2Text.recentDocumentPaths`); opening a recent file
+  goes through the same unsaved-changes prompt and moves it to the front.
+  Non-file URLs and non-`.ink2text` paths are ignored, stored duplicates or
+  invalid entries are filtered and capped on load, and selecting a recent file
+  that no longer exists removes its entry after the error alert.
+- Recent paths stay in local preferences and never leave the Mac. Recognition,
+  model contract, wire schema, and protocol version are unchanged.
 
 ## 11. Risks
 
