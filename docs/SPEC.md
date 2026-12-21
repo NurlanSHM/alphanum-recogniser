@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.35 specification
+# Ink2Text — Beta 0.36 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.35**
+Version display: **Ink2Text - Beta 0.36**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,7 +13,7 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, with
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, `0.36`, with
 patch releases such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
@@ -77,8 +77,10 @@ exists.
   and release changes count as unsaved changes, and unsaved changes prompt
   before New, Open, Quit, closing the drawing window, or reverting to the
   saved file. Closing with Don't Save resets the in-memory drawing before the
-  window closes. Manual text-edit
-  and explicit manual-lock semantics are preserved across reopening.
+  window closes. File > Save a Copy… writes the current drawing snapshot to a
+  separate local file without changing the current document's path, Edited
+  marker, or undo history, and records the copy in Open Recent. Manual
+  text-edit and explicit manual-lock semantics are preserved across reopening.
 - **Recent drawings:** the macOS app's File > Open Recent submenu lists up to
   10 recently opened or saved local `.ink2text` paths, newest first and without
   duplicates. The list lives only in this Mac's app preferences, reopens files
@@ -185,7 +187,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.35.0",
+  "version": "0.36.0",
   "text": "Hi",
   "lines": [
     {
@@ -313,11 +315,13 @@ Simple mode:
 
 - Large pannable canvas, adjustable black brush, undo/redo, clear.
 - File menu saves and opens local `.ink2text` drawings (New, Open, Save,
-  Save As, Revert to Saved) with the drawing, free-form text edit, manual
-  locks, and recognition options; **Open Recent** lists up to 10 local paths
+  Save As, Save a Copy, Revert to Saved) with the drawing, free-form text edit,
+  manual locks, and recognition options; **Open Recent** lists up to 10 local paths
   opened or saved on this Mac with Clear Menu, and the window title names the
   file and marks unsaved edits. New, Open, Quit, closing the drawing window,
-  and Revert to Saved prompt before discarding unsaved changes. Dropping a local `.ink2text` file from Finder anywhere on the main
+  and Revert to Saved prompt before discarding unsaved changes. Save a Copy
+  writes a separate snapshot without changing the current document's path or
+  Edited marker. Dropping a local `.ink2text` file from Finder anywhere on the main
   window opens it through the same prompt and recent list, showing a
   drop-target hint while dragging.
 - File > Export Evaluation Fixture… writes the current drawing and displayed
@@ -874,6 +878,19 @@ build. The Support button is for the macOS build; the iPad build uses an
   undo/redo history; cancel leaves the current drawing untouched. Revert is a
   no-op for untitled drawings. Recognition, model contract, wire schema, and
   protocol version are unchanged; drawings stay local.
+
+### 0.36 — Save a Copy
+
+- Adds **File > Save a Copy…** (⌥⇧⌘S) to the macOS app's File menu. The save
+  panel defaults to `<document name> copy.ink2text`, normalizes a missing or
+  different extension to `.ink2text`, and writes the current validated
+  drawing, text edit, recognition options, and manual locks atomically.
+- The current document keeps its file path and name, Edited marker,
+  recognition state, and undo/redo history, even when it is untitled or has
+  unsaved edits. The copy path is recorded in local **Open Recent**; write
+  errors show an alert and leave the current drawing untouched.
+  Recognition, model contract, wire schema, and protocol version are
+  unchanged; drawings stay local.
 
 ## 11. Risks
 

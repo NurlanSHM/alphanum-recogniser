@@ -28,6 +28,59 @@ final class DocumentActionsTests: XCTestCase {
         )
     }
 
+    func testWriteCopyWritesSnapshotWithoutChangingCurrentDocument() throws {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let originalURL = directory.appendingPathComponent("original.ink2text")
+        let copyURL = directory.appendingPathComponent("copy.ink2text")
+
+        let studio = StudioModel()
+        studio.addStroke(points: [InkPoint(x: 1, y: 2), InkPoint(x: 3, y: 4)])
+        try studio.documentFile().write(to: originalURL)
+        studio.markSaved(to: originalURL)
+        studio.setTextOverride("Edited after save")
+        XCTAssertTrue(studio.hasUnsavedChanges)
+        let recent = RecentDrawingStore(defaults: defaults)
+
+        XCTAssertTrue(DocumentActions.writeCopy(studio, to: copyURL, recent: recent))
+
+        let copy = try InkDocumentFile.load(from: copyURL)
+        XCTAssertEqual(copy.textOverride, "Edited after save")
+        XCTAssertEqual(copy.document.strokes.count, 1)
+        XCTAssertEqual(studio.documentURL?.standardizedFileURL.path, originalURL.standardizedFileURL.path)
+        XCTAssertTrue(studio.hasUnsavedChanges)
+        XCTAssertEqual(studio.text, "Edited after save")
+        XCTAssertEqual(recent.urls.map(\.path), [copyURL.standardizedFileURL.path])
+    }
+
+    func testWriteCopyNormalizesExtensionAndLeavesUntitledDocumentUntitled() throws {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let requestedURL = directory.appendingPathComponent("snapshot")
+        let expectedURL = requestedURL.appendingPathExtension(InkDocumentFile.fileExtension)
+
+        let studio = StudioModel()
+        studio.addStroke(points: [InkPoint(x: 5, y: 6), InkPoint(x: 7, y: 8)])
+        let recent = RecentDrawingStore(defaults: defaults)
+
+        XCTAssertTrue(DocumentActions.writeCopy(studio, to: requestedURL, recent: recent))
+
+        XCTAssertNil(studio.documentURL)
+        XCTAssertTrue(studio.hasUnsavedChanges)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: expectedURL.path))
+        XCTAssertEqual(recent.urls.map(\.path), [expectedURL.standardizedFileURL.path])
+        let copy = try InkDocumentFile.load(from: expectedURL)
+        XCTAssertEqual(copy.document.strokes.count, 1)
+    }
+
     func testRevertToSavedReloadsDiskFileWhenClean() throws {
         let (defaults, suite) = isolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
