@@ -20,7 +20,7 @@ and local-only at runtime.
 
 The release tag must be `v<version>` matching both
 `apps/Ink2Text/Sources/Ink2TextCore/Models/Version.swift` and
-`ink2text/version.py` (for example `v0.31.0`).
+`ink2text/version.py` (for example `v0.32.0`).
 
 ## One-time GitHub setup
 
@@ -186,8 +186,8 @@ only the compiled model needed by `Ink2Text.app`.
    ```bash
    git checkout main
    git pull --ff-only
-   git tag -s v0.31.0 -m "Ink2Text - Beta 0.31"
-   git push origin v0.31.0
+   git tag -s v0.32.0 -m "Ink2Text - Beta 0.32"
+   git push origin v0.32.0
    ```
 
    or run **Actions → Release → Run workflow** on `main`. Manual runs accept
@@ -212,8 +212,8 @@ The workflow then:
 ### Verifying a downloaded release
 
 ```bash
-shasum -a 256 -c Ink2Text-0.31.0.zip.sha256
-ditto -x -k Ink2Text-0.31.0.zip .
+shasum -a 256 -c Ink2Text-0.32.0.zip.sha256
+ditto -x -k Ink2Text-0.32.0.zip .
 codesign --verify --deep --strict --verbose=2 Ink2Text.app
 xcrun stapler validate Ink2Text.app
 spctl --assess --type execute --verbose=2 Ink2Text.app
