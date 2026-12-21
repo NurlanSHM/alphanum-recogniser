@@ -137,6 +137,41 @@ enum DocumentActions {
         load(url, in: studio, recent: recent)
     }
 
+    /// Write the displayed text (live recognition or local edit) to a local
+    /// plain-text file. This does not alter the drawing or its unsaved state.
+    static func exportText(_ studio: StudioModel) {
+        let text = studio.text
+        guard !text.isEmpty else {
+            presentMessage(
+                "Recognise or enter text before exporting.",
+                title: "Nothing to export"
+            )
+            return
+        }
+
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = "\(studio.documentName).txt"
+        panel.isExtensionHidden = false
+        panel.canCreateDirectories = true
+        panel.message = "Export the displayed text on this Mac"
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        writeText(text, to: url)
+    }
+
+    @discardableResult
+    static func writeText(_ text: String, to url: URL) -> Bool {
+        let destination = normalizedURL(url, withExtension: "txt")
+        do {
+            try Data(text.utf8).write(to: destination, options: .atomic)
+            return true
+        } catch {
+            presentError(error, title: "Could not export text")
+            return false
+        }
+    }
+
     /// Save the current drawing and displayed text as one labelled JSON Lines
     /// fixture for the offline evaluation harness. The file stays local.
     static func exportEvaluationFixture(_ studio: StudioModel) {

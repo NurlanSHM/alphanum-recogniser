@@ -81,6 +81,10 @@ struct Ink2TextApp: App {
                 }
                 .disabled(studio.documentURL == nil)
                 Divider()
+                Button("Export Text…") {
+                    DocumentActions.exportText(studio)
+                }
+                .disabled(studio.text.isEmpty)
                 Button("Export Evaluation Fixture…") {
                     DocumentActions.exportEvaluationFixture(studio)
                 }

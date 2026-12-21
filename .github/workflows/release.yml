@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag matching v<Version.swift> (for example v0.36.0)"
+        description: "Release tag matching v<Version.swift> (for example v0.37.0)"
         required: false
         type: string
       draft:

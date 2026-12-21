@@ -35,11 +35,11 @@ private actor StubEngine: InkRecognitionEngine {
     }
 
     func health() async throws -> BridgeHealth {
-        BridgeHealth(status: "ok", version: "0.36.0", protocolVersion: 1, modelLoaded: true)
+        BridgeHealth(status: "ok", version: "0.37.0", protocolVersion: 1, modelLoaded: true)
     }
 
     func version() async throws -> BridgeVersionInfo {
-        BridgeVersionInfo(display: "Ink2Text - Beta 0.36", version: "0.36.0", protocolVersion: 1)
+        BridgeVersionInfo(display: "Ink2Text - Beta 0.37", version: "0.37.0", protocolVersion: 1)
     }
 
     func lockCharacter(
@@ -1194,7 +1194,7 @@ final class StudioModelTests: XCTestCase {
         }
         XCTAssertEqual(health.status, "ok")
         XCTAssertEqual(model.activeBackend, .pythonBridge)
-        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.36")
+        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.37")
 
         model.disconnect()
         XCTAssertEqual(model.connection, .offline)
