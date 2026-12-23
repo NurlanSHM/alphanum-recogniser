@@ -4,9 +4,12 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.37 adds **File > Export Text…** to save the displayed text (live
-recognition or a local edit) to a local `.txt` file. It builds on Beta 0.36's
-**File > Save a Copy…** to write the current drawing to a new local
+Beta 0.38 adds **character-level text edits**: replacing recognised characters
+in place updates explicit manual locks and teaches local correction memory,
+while insertions, deletions, or line/space changes remain a separate free-form
+whole-text edit with Restore. It builds on Beta 0.37's **File > Export Text…**
+to save the displayed text (live recognition or a local edit) to a local `.txt`
+file, Beta 0.36's **File > Save a Copy…** to write the current drawing to a new local
 `.ink2text` file without changing the current document's path, unsaved marker,
 or undo history. It builds on Beta 0.35's **File > Revert to Saved**
 to reload the current local `.ink2text` drawing from disk after confirming
@@ -46,9 +49,9 @@ no credentials, weights, or signed public release are committed to git.
   wheel zooms; double-click fits the page.
 - Local `.ink2text` drawing files through **File > New/Open/Save/Save As/Save
   a Copy/Revert to Saved** (⌘N, ⌘O, ⌘S, ⇧⌘S, ⌥⇧⌘S). A file stores the vector
-  strokes, brush, canvas size,
-  text edits, recognition options, and explicit manual character locks;
-  opening validates the file, restores the drawing and saved manual locks,
+  strokes, brush, canvas size, free-form text edits, recognition options, and
+  explicit manual character locks (kept as distinct saved fields); opening
+  validates the file, restores the drawing and saved manual locks,
   re-applies those locks to the engine before recognition (including after a
   reconnect), and starts a fresh runtime document so old automatic or
   previous-document locks do not leak between canvases. Automatic locks are
@@ -96,8 +99,13 @@ no credentials, weights, or signed public release are committed to git.
   crops.
 - Stale-result protection: recognition passes carry a generation token and
   results from superseded passes are discarded, even inside the same document.
-- Live text panel with direct free-form editing: typing stores a local edit,
-  an Edited badge tracks it, and Restore returns to live recognition.
+- Live text panel with character-level and free-form editing. Replacing
+  recognised characters in place while preserving spaces and line breaks maps
+  them to character IDs as explicit manual locks (green **Character locks**
+  badge) and teaches local corrections. Insertions, deletions, line/space
+  changes, non-ASCII input, or a disconnected engine store a whole-text
+  **Free-form edit** (orange badge) with Restore returning to live recognition
+  with any manual locks applied.
 - Character strip with confidence, lock and stale markers.
 - A model view card showing the exact centred 64×64 white-on-black glyph
   raster sent to the classifier (re-rendered with active segmentation/render
@@ -108,9 +116,10 @@ no credentials, weights, or signed public release are committed to git.
   selected character as a manual override through the bridge. Manual overrides
   persist for the drawing and can be released from the model card to return to
   automatic decoding.
-- Manual overrides teach a local correction memory. Similar character crops get
-  a soft candidate boost on later drawings; Settings shows learned sample counts
-  and offers a Clear Learned Corrections action.
+- Manual overrides, including in-place character text edits, teach a local
+  correction memory. Similar character crops get a soft candidate boost on
+  later drawings; Settings shows learned sample counts and offers a Clear
+  Learned Corrections action.
 - Settings for the backend preference, engine status/model path, debounce,
   candidate count, context, corrections, segmentation thresholds with reset,
   brush, and the quiet support link. Recognition option changes trigger a fresh
@@ -142,9 +151,6 @@ no credentials, weights, or signed public release are committed to git.
   [`MODEL_CARD.md`](../../docs/MODEL_CARD.md). Export a local
   `.mlpackage` and packaging compiles it into the app bundle without ever
   committing weights.
-- Character-level replacement of ranges inside the text editor. Text edits are
-  currently a whole-text local override; per-character overrides use manual
-  locks (saved with `.ink2text` drawings) and the correction memory.
 - Autosave, iCloud sync, or document sharing. Drawings are saved explicitly to
   local `.ink2text` files chosen in the system panels.
 - Developer ID signing/notarization credentials and a published release. The
@@ -178,7 +184,7 @@ make dev          # debug build in dist/dev + open it
 make dev-install  # install and open ~/Applications/Ink2Text Dev.app
 make xcode        # open Package.swift in Xcode for breakpoints
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.37.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.38.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -286,7 +292,7 @@ Useful packaging variables:
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.37.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.38.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |

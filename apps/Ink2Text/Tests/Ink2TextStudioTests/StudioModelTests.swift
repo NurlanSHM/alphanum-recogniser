@@ -13,6 +13,7 @@ private actor StubEngine: InkRecognitionEngine {
     private(set) var clearCorrectionCalls = 0
     private(set) var locks: [String: String] = [:]
     private(set) var learnedCorrections: [String: String] = [:]
+    private(set) var events: [String] = []
     private(set) var lastOptions: InkRecognitionOptions?
     var result: InkRecognition
     var delay: Duration
@@ -35,11 +36,11 @@ private actor StubEngine: InkRecognitionEngine {
     }
 
     func health() async throws -> BridgeHealth {
-        BridgeHealth(status: "ok", version: "0.37.0", protocolVersion: 1, modelLoaded: true)
+        BridgeHealth(status: "ok", version: "0.38.0", protocolVersion: 1, modelLoaded: true)
     }
 
     func version() async throws -> BridgeVersionInfo {
-        BridgeVersionInfo(display: "Ink2Text - Beta 0.37", version: "0.37.0", protocolVersion: 1)
+        BridgeVersionInfo(display: "Ink2Text - Beta 0.38", version: "0.38.0", protocolVersion: 1)
     }
 
     func lockCharacter(
@@ -51,6 +52,7 @@ private actor StubEngine: InkRecognitionEngine {
         lockDocuments.append(documentID)
         locks[characterID] = char
         learnedCorrections[characterID] = char
+        events.append("lock:\(characterID)=\(char)")
     }
 
     func unlockCharacter(documentID: String, characterID: String) async throws {
@@ -58,6 +60,7 @@ private actor StubEngine: InkRecognitionEngine {
         unlockDocuments.append(documentID)
         locks.removeValue(forKey: characterID)
         learnedCorrections.removeValue(forKey: characterID)
+        events.append("unlock:\(characterID)")
     }
 
     func corrections() async throws -> CorrectionSummary {
@@ -85,6 +88,7 @@ private actor StubEngine: InkRecognitionEngine {
         options: InkRecognitionOptions
     ) async throws -> InkRecognition {
         calls += 1
+        events.append("recognize")
         lastOptions = options
         let index = calls - 1
         let selectedResult = results.isEmpty
@@ -117,6 +121,9 @@ private actor StubEngine: InkRecognitionEngine {
     private func applyingLocks(to recognition: InkRecognition) -> InkRecognition {
         guard !locks.isEmpty else { return recognition }
         var updated = recognition
+        if let lockedText = CharacterTextEdit.applying(locks: locks, to: recognition) {
+            updated.text = lockedText
+        }
         for lineIndex in updated.lines.indices {
             for characterIndex in updated.lines[lineIndex].characters.indices {
                 let id = updated.lines[lineIndex].characters[characterIndex].id
@@ -127,9 +134,6 @@ private actor StubEngine: InkRecognitionEngine {
                 }
             }
         }
-        updated.text = updated.lines
-            .map { line in line.characters.map(\.char).joined() }
-            .joined(separator: "\n")
         return updated
     }
 
@@ -207,6 +211,33 @@ final class StudioModelTests: XCTestCase {
 
     private func stroke(_ x: Double = 10) -> [InkPoint] {
         [InkPoint(x: x, y: 10), InkPoint(x: x + 20, y: 50)]
+    }
+
+    private func structuredRecognition() -> InkRecognition {
+        let box = InkBBox(x: 0, y: 0, width: 10, height: 10)
+        func character(_ char: String, _ id: String) -> InkCharacter {
+            InkCharacter(
+                char: char,
+                id: id,
+                bbox: box,
+                candidates: [InkCandidate(char: char, confidence: 0.9)],
+                confidence: 0.9
+            )
+        }
+        return InkRecognition(
+            text: "A B\nCD",
+            lines: [
+                InkLine(
+                    bbox: box,
+                    characters: [character("A", "c:1"), character("B", "c:2")]
+                ),
+                InkLine(
+                    bbox: box,
+                    characters: [character("C", "c:3"), character("D", "c:4")]
+                ),
+            ],
+            latencyMS: 2
+        )
     }
 
     func testStrokesProduceUndoAndRedo() {
@@ -720,6 +751,215 @@ final class StudioModelTests: XCTestCase {
         XCTAssertFalse(model.isTextEdited)
     }
 
+    func testEditingRecognisedCharacterInPlaceLocksItAndLearnsCorrection() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(InkDocumentFile.fileExtension)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.text, "A")
+        model.markSaved(to: url)
+        XCTAssertFalse(model.hasUnsavedChanges)
+
+        model.editText("A")
+        XCTAssertFalse(model.hasUnsavedChanges)
+        XCTAssertTrue(model.manualLocks.isEmpty)
+
+        model.editText("4")
+        XCTAssertEqual(model.text, "4")
+        XCTAssertEqual(model.manualLocks, ["c:1": "4"])
+        XCTAssertFalse(model.isTextEdited)
+        XCTAssertNil(model.textOverride)
+        XCTAssertTrue(model.hasUnsavedChanges)
+        XCTAssertEqual(model.documentFile().manualLocks, ["c:1": "4"])
+        XCTAssertNil(model.documentFile().textOverride)
+
+        try await Task.sleep(for: .milliseconds(180))
+        let lockCalls = await engine.lockCalls
+        XCTAssertEqual(lockCalls, 1)
+        let lockDocuments = await engine.lockDocuments
+        XCTAssertEqual(lockDocuments, [model.documentID])
+        let locks = await engine.locks
+        XCTAssertEqual(locks, ["c:1": "4"])
+        let learned = await engine.learnedCorrections
+        XCTAssertEqual(learned, ["c:1": "4"])
+        XCTAssertEqual(model.learnedCorrectionCount, 1)
+        XCTAssertEqual(model.correctionSummary?.characters.first?.char, "4")
+        XCTAssertEqual(model.text, "4")
+        XCTAssertEqual(model.selectedCharacter?.char, "4")
+        XCTAssertTrue(model.selectedCharacter?.locked == true)
+        XCTAssertFalse(model.selectedCharacter?.stale == true)
+        XCTAssertNil(model.lastError)
+
+        model.editText("7")
+        XCTAssertEqual(model.text, "7")
+        XCTAssertEqual(model.manualLocks, ["c:1": "7"])
+        try await Task.sleep(for: .milliseconds(180))
+        let updatedLockCalls = await engine.lockCalls
+        XCTAssertEqual(updatedLockCalls, 2)
+        let updatedLocks = await engine.locks
+        XCTAssertEqual(updatedLocks, ["c:1": "7"])
+        let updatedLearned = await engine.learnedCorrections
+        XCTAssertEqual(updatedLearned, ["c:1": "7"])
+        XCTAssertEqual(model.learnedCorrectionCount, 1)
+        XCTAssertEqual(model.selectedCharacter?.char, "7")
+        XCTAssertTrue(model.selectedCharacter?.locked == true)
+        XCTAssertFalse(model.selectedCharacter?.stale == true)
+    }
+
+    func testEditTextFallsBackToFreeFormWithoutConnectedEngine() {
+        let model = StudioModel()
+        model.addStroke(points: stroke())
+
+        model.editText("4")
+
+        XCTAssertEqual(model.text, "4")
+        XCTAssertTrue(model.isTextEdited)
+        XCTAssertEqual(model.textOverride, "4")
+        XCTAssertTrue(model.manualLocks.isEmpty)
+        XCTAssertNil(model.documentFile().manualLocks)
+        XCTAssertEqual(model.documentFile().textOverride, "4")
+    }
+
+    func testEditingRangeInPlaceLocksEveryCharacterAndKeepsSpacesAndLines() async throws {
+        let engine = StubEngine(result: structuredRecognition())
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.text, "A B\nCD")
+
+        model.editText("X Y\nZW")
+        XCTAssertEqual(model.text, "X Y\nZW")
+        XCTAssertFalse(model.isTextEdited)
+        XCTAssertNil(model.textOverride)
+        XCTAssertEqual(
+            model.manualLocks,
+            ["c:1": "X", "c:2": "Y", "c:3": "Z", "c:4": "W"]
+        )
+
+        try await Task.sleep(for: .milliseconds(180))
+        let lockCalls = await engine.lockCalls
+        XCTAssertEqual(lockCalls, 4)
+        let locks = await engine.locks
+        XCTAssertEqual(locks, model.manualLocks)
+        XCTAssertEqual(model.text, "X Y\nZW")
+        XCTAssertEqual(model.selectedCharacter?.char, "W")
+        XCTAssertTrue(model.selectedCharacter?.locked == true)
+        XCTAssertEqual(model.learnedCorrectionCount, 4)
+        XCTAssertTrue(model.hasUnsavedChanges)
+    }
+
+    func testStructuralTextEditUsesFreeFormOverrideAndRestoreReturnsToLiveText() async throws {
+        let engine = StubEngine(result: structuredRecognition())
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.text, "A B\nCD")
+
+        model.editText("A B\nXCD")
+        XCTAssertEqual(model.text, "A B\nXCD")
+        XCTAssertTrue(model.isTextEdited)
+        XCTAssertEqual(model.textOverride, "A B\nXCD")
+        XCTAssertTrue(model.manualLocks.isEmpty)
+        XCTAssertEqual(model.documentFile().textOverride, "A B\nXCD")
+        XCTAssertNil(model.documentFile().manualLocks)
+
+        model.editText("A B\nYW")
+        XCTAssertEqual(model.textOverride, "A B\nYW")
+        XCTAssertEqual(model.text, "A B\nYW")
+        XCTAssertTrue(model.manualLocks.isEmpty)
+
+        try await Task.sleep(for: .milliseconds(180))
+        let lockCalls = await engine.lockCalls
+        XCTAssertEqual(lockCalls, 0)
+
+        model.restoreRecognisedText()
+        XCTAssertEqual(model.text, "A B\nCD")
+        XCTAssertFalse(model.isTextEdited)
+        XCTAssertNil(model.textOverride)
+        XCTAssertTrue(model.manualLocks.isEmpty)
+    }
+
+    func testFreeFormEditCoexistsWithManualLocksAndRestoreShowsLockedText() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+        model.editText("4")
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.manualLocks, ["c:1": "4"])
+
+        model.editText("free-form")
+        XCTAssertEqual(model.text, "free-form")
+        XCTAssertTrue(model.isTextEdited)
+        XCTAssertEqual(model.textOverride, "free-form")
+        XCTAssertEqual(model.manualLocks, ["c:1": "4"])
+        XCTAssertEqual(model.documentFile().textOverride, "free-form")
+        XCTAssertEqual(model.documentFile().manualLocks, ["c:1": "4"])
+
+        model.restoreRecognisedText()
+        XCTAssertEqual(model.text, "4")
+        XCTAssertFalse(model.isTextEdited)
+        XCTAssertEqual(model.manualLocks, ["c:1": "4"])
+    }
+
+    func testCharacterEditPersistsAsManualLocksAndReloadsBeforeRecognition() async throws {
+        let engine = StubEngine()
+        let model = StudioModel(engine: engine)
+        model.debounce = .milliseconds(10)
+
+        model.addStroke(points: stroke())
+        try await Task.sleep(for: .milliseconds(180))
+        model.editText("4")
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.text, "4")
+        XCTAssertNil(model.textOverride)
+
+        let data = try model.documentFile().encoded()
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        XCTAssertEqual(object["manual_locks"] as? [String: String], ["c:1": "4"])
+        XCTAssertNil(object["text_override"])
+        let saved = try InkDocumentFile.decode(data)
+        XCTAssertNil(saved.textOverride)
+        XCTAssertEqual(saved.manualLocks, ["c:1": "4"])
+
+        let reloadedEngine = StubEngine()
+        let restored = StudioModel(engine: reloadedEngine)
+        restored.debounce = .milliseconds(10)
+        try restored.load(saved)
+        let freshID = restored.documentID
+        XCTAssertNotEqual(freshID, model.documentID)
+        XCTAssertEqual(restored.manualLocks, ["c:1": "4"])
+        XCTAssertNil(restored.textOverride)
+        XCTAssertEqual(restored.documentFile().manualLocks, ["c:1": "4"])
+        XCTAssertFalse(restored.hasUnsavedChanges)
+
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(restored.text, "4")
+        XCTAssertEqual(restored.selectedCharacter?.char, "4")
+        XCTAssertTrue(restored.selectedCharacter?.locked == true)
+        XCTAssertFalse(restored.selectedCharacter?.stale == true)
+        let events = await reloadedEngine.events
+        XCTAssertEqual(events, ["lock:c:1=4", "recognize"])
+        let lockDocuments = await reloadedEngine.lockDocuments
+        XCTAssertEqual(lockDocuments, [freshID])
+        XCTAssertFalse(restored.isTextEdited)
+        XCTAssertFalse(restored.hasUnsavedChanges)
+    }
+
     func testDocumentResetsDropTextEdit() async throws {
         let engine = StubEngine()
         let model = StudioModel(engine: engine)
@@ -1194,7 +1434,7 @@ final class StudioModelTests: XCTestCase {
         }
         XCTAssertEqual(health.status, "ok")
         XCTAssertEqual(model.activeBackend, .pythonBridge)
-        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.37")
+        XCTAssertEqual(model.displayName, "Ink2Text - Beta 0.38")
 
         model.disconnect()
         XCTAssertEqual(model.connection, .offline)
