@@ -15,6 +15,7 @@ concurrency:
 jobs:
   test:
     name: Python lint and tests
+    # PyTorch wheels for this Python version require arm64 macOS.
     runs-on: macos-latest
 
     steps:
@@ -43,7 +44,8 @@ jobs:
 
   swift:
     name: Swift tests (macOS)
-    runs-on: macos-latest
+    # Keep Swift CI on the stable Intel image to avoid arm64 runner queue timeouts.
+    runs-on: macos-15-intel
 
     defaults:
       run:
