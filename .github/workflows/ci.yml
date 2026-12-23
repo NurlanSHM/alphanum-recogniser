@@ -15,8 +15,8 @@ concurrency:
 jobs:
   test:
     name: Python lint and tests
-    # PyTorch wheels for this Python version require arm64 macOS.
-    runs-on: macos-latest
+    # Linux x86_64 has current PyTorch wheels and reliable hosted runners.
+    runs-on: ubuntu-latest
 
     steps:
       - name: Check out repository
@@ -41,6 +41,23 @@ jobs:
 
       - name: Run tests
         run: python -m unittest discover -s tests -v
+
+  release-scripts:
+    name: macOS release script tests
+    # Keep macOS-only packaging and notarization script tests covered.
+    runs-on: macos-15-intel
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Run release script tests
+        run: python -m unittest discover -s tests -p 'test_release.py' -v
 
   swift:
     name: Swift tests (macOS)
