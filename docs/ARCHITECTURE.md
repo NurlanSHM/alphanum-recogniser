@@ -34,7 +34,9 @@ the final line) are locked automatically at high confidence, while the active
 final word stays open for later geometry/context revision; manual locks apply
 immediately through `/v1/lock` (or the native engine's matching lock
 methods), keyed by `document_id` + cluster id, and unlocking returns a
-character to automatic decoding. `StudioModel` prefers `Ink2TextNative` in automatic mode when a Core
+character to automatic decoding. The text panel maps focused in-place edits
+onto recognised character IDs as manual locks via `CharacterTextEdit`, while
+structural rewrites use a whole-document free-form override. `StudioModel` prefers `Ink2TextNative` in automatic mode when a Core
 ML model is available and falls back to the Python bridge when it is missing or
 fails to load; both engines share `corrections.json` on macOS.
 
@@ -83,7 +85,7 @@ README).
 │   ├── EVALUATION.md             Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
 │   ├── RELEASE.md                Release secrets, model pipeline, licensing
-│   └── SPEC.md                   Beta 0.37 product/wire specification
+│   └── SPEC.md                   Beta 0.38 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── evaluation.py             Offline local fixture evaluation, parity, baselines
@@ -215,7 +217,8 @@ softmax are inside the exported Core ML graph. Native and Python engines share
 
 | File | Responsibility |
 | --- | --- |
-| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, generation-guarded stale-result rejection, text override editing/restore, manual and custom-character override actions with saved manual-lock tracking and dirty marking, engine lock reapplication before recognition/after reconnect, correction summary/clear, segmentation option reset, local document file identity (`.ink2text`) and unsaved-change tracking/load snapshot, persisted backend preference (automatic/native/bridge), generation-guarded connection lifecycle, native preference and bridge fallback, bridge configuration, and exact model-view glyph re-rendering with active options. |
+| `StudioModel.swift` | `@Observable` drawing/history/selection state, debounce scheduling, generation-guarded stale-result rejection, text editing dispatch (in-place edits to manual locks, structural rewrites to a free-form override) and restore, displayed-text lock overlay, manual and custom-character override actions with saved manual-lock tracking and dirty marking, engine lock reapplication before recognition/after reconnect, correction summary/clear, segmentation option reset, local document file identity (`.ink2text`) and unsaved-change tracking/load snapshot, persisted backend preference (automatic/native/bridge), generation-guarded connection lifecycle, native preference and bridge fallback, bridge configuration, and exact model-view glyph re-rendering with active options. |
+| `CharacterTextEdit.swift` | Aligns `InkRecognition` characters with assembled spaces/line breaks, classifies in-place edited character ranges as printable non-space ASCII manual-lock maps versus free-form overrides, and overlays active locks on displayed text. |
 | `RecentDrawingStore.swift` | `@Observable` local recent `.ink2text` path list persisted in `UserDefaults`: newest-first recording, deduplication, cap, validation/filtering on load, removal, and clearing for File > Open Recent. |
 
 ### `Ink2Text` — SwiftUI + AppKit UI
@@ -231,7 +234,7 @@ softmax are inside the exported Core ML graph. Native and Python engines share
 | `Canvas/DrawingCanvas.swift` | AppKit `NSViewRepresentable` canvas: drawing, pan, zoom, double-click fit, VoiceOver group label/value/help. |
 | `Canvas/CanvasExporter.swift` | Renders strokes to PNG data for saving the canvas. |
 | `Views/StudioView.swift` | Main split layout, window title synced to the active document, window-close unsaved-changes guard, toolbar with accessibility labels, copy text, save PNG, and whole-window `.ink2text` drop target with visual/accessibility hint. |
-| `Views/InspectorPanel.swift` | Editable text panel with Edited/Restore, character strip/chips with spoken state, model card showing the exact model-input glyph and all candidates with clickable candidate locks, custom-character lock field and release, warnings, footer. |
+| `Views/InspectorPanel.swift` | Editable text panel with distinct Free-form edit/Restore and Character locks indicators, character strip/chips with spoken state, model card showing the exact model-input glyph and all candidates with clickable candidate locks, custom-character lock field and release, warnings, footer. |
 | `Views/ModelGlyphView.swift` | Accessible exact 64x64 white-on-black model-input raster rendered by `InkGlyphRenderer` for the selected character. |
 | `Views/SettingsView.swift` | Accessible engine backend picker, active engine/model path/fallback status, connection controls, recognition and segmentation options with reset, correction-memory count/clear, about, support. |
 
@@ -265,7 +268,7 @@ actions all stay local; corrections are cleared through the active engine
 | Correction memory features, persistence, and reranking | `ink2text/recognition/personalize.py` and `Engine` wiring; Swift `InkCorrectionMemory.swift` |
 | Native Core ML model loading, contract validation, or locator | `apps/Ink2Text/Sources/Ink2TextNative/InkCoreMLClassifier.swift` |
 | Engine backend preference, native selection, or bridge fallback | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` and `Views/SettingsView.swift` |
-| Text editing, custom-character locks, and correction UI | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` and `Views/InspectorPanel.swift` |
+| Text editing, in-place edit-to-lock mapping, custom-character locks, and correction UI | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift`, `CharacterTextEdit.swift`, and `Views/InspectorPanel.swift` |
 | Whole-canvas response shape or warnings | `ink2text/recognition/engine.py` and `Ink2TextCore/Models/Recognition.swift` |
 | Bridge routes, auth, handshake, override payloads | `ink2text/bridge.py` and `Ink2TextCore/Bridge/BridgeClient.swift` / `BridgeProcess.swift` |
 | Bridge launch location or environment | `Ink2TextCore/Bridge/BridgeProcess.swift` (`BridgeLocator`) |
@@ -307,7 +310,7 @@ actions all stay local; corrections are cleared through the active engine
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |
 | `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/case-pair rescue/raw-95 predictions/settled locks/correction memory, native fixture evaluation (`InkNativeEvaluation`), Core ML contract/model locator (including `.app/Contents/Resources`), bundled context, live local Core ML smoke |
 | `apps/Ink2Text/Tests/Ink2TextNativeTests/InkGeometryPriorTests.swift` | Swift two-stage geometry-prior rules and parity with Python, neutral single/uniform lines, beam scoring without rewriting raw candidates |
-| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | Studio undo/redo, debounce, old-document and superseded in-flight stale results, exact model-view glyph and all-candidate state, override actions, saved manual-lock dirty tracking and release, restored-lock reapplication on load/reconnect, text edits, local document save/load snapshots and unsaved-change markers, recent-drawing persistence/deduplication/cap/filtering/clear, correction summary, segmentation options, backend preference/fallback, live engine integration |
+| `apps/Ink2Text/Tests/Ink2TextStudioTests/` | `CharacterTextEdit` slot alignment/classification/overlay, Studio undo/redo, debounce, old-document and superseded in-flight stale results, exact model-view glyph and all-candidate state, override actions, saved manual-lock dirty tracking and release, restored-lock reapplication on load/reconnect, in-place character/range text edits to locks and correction learning, free-form override/restore coexistence with locks, local document save/load snapshots and unsaved-change markers, recent-drawing persistence/deduplication/cap/filtering/clear, correction summary, segmentation options, backend preference/fallback, live engine integration |
 | `apps/Ink2Text/Tests/Ink2TextAppTests/` | AppKit window-close delegate guard prompting/cancellation, original-delegate veto forwarding, callback forwarding for SwiftUI, coordinator install/idempotence, Revert to Saved disk reload/no-op behavior, Save a Copy snapshot/extension/current-document preservation behavior, Export Text exact UTF-8/extension/overwrite behavior |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake

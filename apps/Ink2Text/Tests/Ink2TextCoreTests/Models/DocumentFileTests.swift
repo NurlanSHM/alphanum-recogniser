@@ -108,6 +108,25 @@ final class DocumentFileTests: XCTestCase {
         }
     }
 
+    func testRoundTripKeepsFreeFormEditDistinctFromManualLocks() throws {
+        let file = InkDocumentFile(
+            document: sampleDocument(),
+            textOverride: "Hello, world!",
+            manualLocks: ["c:s1": "H"]
+        )
+        let data = try file.encoded()
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        XCTAssertEqual(object["text_override"] as? String, "Hello, world!")
+        XCTAssertEqual(object["manual_locks"] as? [String: String], ["c:s1": "H"])
+
+        let decoded = try InkDocumentFile.decode(data)
+        XCTAssertEqual(decoded.textOverride, "Hello, world!")
+        XCTAssertEqual(decoded.manualLocks, ["c:s1": "H"])
+        XCTAssertEqual(decoded, file)
+    }
+
     func testRoundTripPreservesManualLocksAndOmitsThemWhenUnset() throws {
         let file = InkDocumentFile(
             document: sampleDocument(),

@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.37 specification
+# Ink2Text — Beta 0.38 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.37**
+Version display: **Ink2Text - Beta 0.38**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,7 +13,7 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, `0.36`, `0.37`, with
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, `0.36`, `0.37`, `0.38`, with
 patch releases such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
@@ -68,21 +68,25 @@ exists.
   line-break regressions, Python/native parity, and baseline gates. Fixtures
   and reports stay local and are never committed or uploaded.
 - **Local drawings:** the macOS app saves and opens versioned `.ink2text`
-  files containing the protocol-1 canvas document, any free-form text edit,
-  the active recognition options, and explicit manual character locks. Files
-  are validated strictly, stay on the local disk chosen by the user, and
-  never enter the bridge or network. Opening uses a fresh runtime document id
-  and reapplies only the saved manual locks before recognition (and after a
-  reconnect); automatic locks are re-learned from the restored drawing. Lock
-  and release changes count as unsaved changes, and unsaved changes prompt
-  before New, Open, Quit, closing the drawing window, or reverting to the
+  files containing the protocol-1 canvas document, any free-form whole-text
+  edit, the active recognition options, and explicit manual character locks as
+  distinct optional fields. Files are validated strictly, stay on the local
+  disk chosen by the user, and never enter the bridge or network. Focused
+  in-place character/range text edits map back to recognised character IDs as
+  manual locks and feed correction memory; insertions, deletions, line/space
+  changes, non-ASCII input, or a disconnected engine remain whole-document
+  `text_override` edits. Opening uses a fresh runtime document id and reapplies
+  only the saved manual locks before recognition (and after a reconnect);
+  automatic locks are re-learned from the restored drawing. Lock, in-place
+  text-edit, and release changes count as unsaved changes, and unsaved changes
+  prompt before New, Open, Quit, closing the drawing window, or reverting to the
   saved file. Closing with Don't Save resets the in-memory drawing before the
   window closes. File > Save a Copy… writes the current drawing snapshot to a
   separate local file without changing the current document's path, Edited
   marker, or undo history, and records the copy in Open Recent. File > Export
   Text… writes the displayed text to a local `.txt` file without changing the
-  drawing. Manual text-edit and explicit manual-lock semantics are preserved
-  across reopening.
+  drawing. Manual character-lock, in-place character-edit, and free-form
+  text-edit semantics are preserved across reopening.
 - **Recent drawings:** the macOS app's File > Open Recent submenu lists up to
   10 recently opened or saved local `.ink2text` paths, newest first and without
   duplicates. The list lives only in this Mac's app preferences, reopens files
@@ -189,7 +193,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.37.0",
+  "version": "0.38.0",
   "text": "Hi",
   "lines": [
     {
@@ -255,7 +259,9 @@ applies to the drawing where it was made and lasts until it is released.
 8. Observe confidence; lock stable characters at or above the threshold.
    Manual overrides take precedence, are never marked stale, and record a
    compact crop feature when the crop is known.
-9. Assemble text; local free-form text edits overlay the result in the app.
+9. Assemble text; local in-place character edits map to manual locks and
+   correction learning, while whole-document rewrites overlay a free-form
+   override in the app.
 
 Isolated characters remain ambiguous by nature. The UI shows alternatives
 instead of pretending certainty.
@@ -337,8 +343,16 @@ Simple mode:
   The expected text is validated as printable ASCII plus newlines; empty
   drawings or text prompt instead of saving. Fixtures stay local.
 - Save canvas as PNG; copy text; clear text.
-- Live text panel is directly editable: typing stores a local free-form edit,
-  marks it as Edited, and Restore returns to live recognition.
+- Live text panel is directly editable. Replacing recognised non-space
+  characters in place while preserving spaces and line breaks maps changed
+  characters to their recognised IDs as explicit manual locks and teaches the
+  active engine's correction memory; local locks display immediately and are
+  reapplied before recognition on reopen. Insertions, deletions, line/space
+  changes, non-ASCII input, or a disconnected engine become a whole-document
+  free-form edit with an orange **Free-form edit** badge and Restore. Active
+  character locks show a distinct green **Character locks** badge; saved
+  `.ink2text` files store free-form overrides in `text_override` and focused
+  character/range edits in `manual_locks`.
 - Character chips show confidence and lock state.
 - Clicking a chip offers its top alternatives; choosing one locks that
   character as a manual override, and a custom-character field accepts any
@@ -378,7 +392,10 @@ Local drawing file (`.ink2text`, app-only and separate from the wire contract):
 `document` uses the validated protocol-1 canvas shape from the recognition
 request body. `text_override`, `options`, and `manual_locks` are optional
 (omitted when unset); `options` records the active recognition settings so
-reopening reproduces the same decoding. `manual_locks` maps character ids
+reopening reproduces the same decoding. `text_override` is a whole-document
+free-form rewrite. Focused in-place character/range edits are stored in
+`manual_locks`, never in `text_override`, and both fields may coexist when a
+free-form rewrite is shown over manual locks. `manual_locks` maps character ids
 (`c:` followed by the cluster's sorted stroke ids, for example `c:s1`) to one
 printable, non-space ASCII character (`0x21`–`0x7E`). Keys must be non-empty
 and the map may hold at most 10,000 entries. Automatic locks are never stored;
@@ -911,6 +928,28 @@ build. The Support button is for the macOS build; the iPad build uses an
   marker, recognition state, undo/redo history, or Open Recent, and never
   uploads anything. Recognition, model contract, wire schema, and protocol
   version are unchanged.
+
+### 0.38 — Character-level text edits
+
+- Adds `CharacterTextEdit` to `Ink2TextStudio`, aligning recognition lines and
+  character IDs with assembled spaces and line breaks. In-place replacements of
+  recognised non-space printable ASCII characters that preserve structure map
+  back to character IDs; `StudioModel.editText(_:)` stores them as explicit
+  manual locks, overlays active locks on the displayed text immediately, marks
+  the drawing Edited only when lock state changes, and schedules immediate
+  recognition so the active engine applies each lock once and records local
+  correction prototypes through the existing bridge/native lock APIs.
+- Insertions, deletions, line/space changes, non-ASCII input, disconnected
+  engines, and edits after an existing rewrite fall back to the existing
+  whole-document `text_override` free-form path. Restore clears only the
+  free-form override and keeps manual locks. Loading `.ink2text` files still
+  reapplies saved locks before recognition and re-learns automatic locks.
+- The text panel now shows distinct **Free-form edit** (orange, with Restore)
+  and **Character locks** (green, with count) badges and help explaining the
+  distinction. Saved files keep `text_override` and `manual_locks` separate.
+  Recognition, model contract, wire schema, protocol version, local-only
+  behavior, stale-lock rules, undo history, and Python/Swift parity are
+  unchanged; docs, UI copy, and version metadata update to Beta 0.38.
 
 ## 11. Risks
 

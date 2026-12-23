@@ -5,7 +5,7 @@ final class RecognitionDecodingTests: XCTestCase {
     private let response = """
     {
       "protocol": 1,
-      "version": "0.37.0",
+      "version": "0.38.0",
       "text": "Hi",
       "lines": [
         {
@@ -32,7 +32,7 @@ final class RecognitionDecodingTests: XCTestCase {
         let result = try JSONDecoder().decode(InkRecognition.self, from: Data(response.utf8))
 
         XCTAssertEqual(result.protocolVersion, 1)
-        XCTAssertEqual(result.version, "0.37.0")
+        XCTAssertEqual(result.version, "0.38.0")
         XCTAssertEqual(result.text, "Hi")
         XCTAssertEqual(result.latencyMS, 12.4)
         XCTAssertEqual(result.lines.count, 1)
@@ -50,7 +50,7 @@ final class RecognitionDecodingTests: XCTestCase {
     func testDecodesHealthAndHandshake() throws {
         let health = try JSONDecoder().decode(
             BridgeHealth.self,
-            from: Data(#"{"status":"ok","version":"0.37.0","protocol":1,"model":false}"#.utf8)
+            from: Data(#"{"status":"ok","version":"0.38.0","protocol":1,"model":false}"#.utf8)
         )
         XCTAssertEqual(health.status, "ok")
         XCTAssertEqual(health.protocolVersion, 1)
@@ -59,7 +59,7 @@ final class RecognitionDecodingTests: XCTestCase {
         let handshake = try JSONDecoder().decode(
             BridgeHandshake.self,
             from: Data(
-                #"{"host":"127.0.0.1","port":8123,"token":"abc","token_file":"/tmp/token","version":"0.37.0"}"#.utf8
+                #"{"host":"127.0.0.1","port":8123,"token":"abc","token_file":"/tmp/token","version":"0.38.0"}"#.utf8
             )
         )
         XCTAssertEqual(handshake.port, 8123)

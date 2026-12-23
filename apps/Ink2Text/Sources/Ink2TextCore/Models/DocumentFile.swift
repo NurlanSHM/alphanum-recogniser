@@ -26,13 +26,16 @@ public struct InkDocumentFile: Codable, Equatable, Sendable {
     public var format: String
     public var version: Int
     public var document: InkCanvasDocument
-    /// Whole-text local edit. `nil` means "show live recognition".
+    /// Whole-document free-form local edit. `nil` means "show live recognition"
+    /// with any saved manual locks. In-place character/range edits are stored
+    /// in `manualLocks` instead of this field.
     public var textOverride: String?
     /// Options active when the drawing was saved, so reopening reproduces the
     /// same segmentation and decoding settings.
     public var options: InkRecognitionOptions?
-    /// Explicit user character locks keyed by character id. Automatic locks
-    /// are not stored; they are re-learned from the restored drawing.
+    /// Explicit user character locks keyed by character id. In-place text
+    /// edits and Model view choices are stored here. Automatic locks are not
+    /// stored; they are re-learned from the restored drawing.
     public var manualLocks: [String: String]?
 
     public init(

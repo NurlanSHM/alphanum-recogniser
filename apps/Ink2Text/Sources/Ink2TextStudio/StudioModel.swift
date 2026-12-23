@@ -279,9 +279,18 @@ public final class StudioModel {
 
     // MARK: Derived state
 
-    /// Text shown to the user: an explicit edit wins over live recognition.
-    public var text: String { textOverride ?? recognition?.text ?? "" }
+    /// Text shown to the user: an explicit free-form edit wins over live
+    /// recognition. Otherwise active manual locks are overlaid on the
+    /// recognised text so in-place edits display immediately while the engine
+    /// refreshes.
+    public var text: String {
+        if let textOverride { return textOverride }
+        guard let recognition else { return "" }
+        return CharacterTextEdit.applying(locks: manualLocks, to: recognition)
+            ?? recognition.text
+    }
 
+    /// Whether a whole-document free-form edit is active.
     public var isTextEdited: Bool { textOverride != nil }
 
     /// File name without the extension, for save panels and menus.
@@ -295,10 +304,51 @@ public final class StudioModel {
         return hasUnsavedChanges ? "\(name) — Edited" : name
     }
 
-    /// Replace the displayed text with a local, free-form correction.
+    /// Replace the displayed text with a local, free-form whole-document edit.
     public func setTextOverride(_ value: String) {
         textOverride = value
         markDirty(force: true)
+    }
+
+    /// Apply text typed into the live panel.
+    ///
+    /// In-place replacements of recognised non-space characters preserve the
+    /// assembled spaces and line breaks, so those edits become explicit manual
+    /// locks for the active engine (which also learns local correction
+    /// prototypes). Insertions, deletions, line or space changes, non-ASCII
+    /// input, disconnected engines, and edits made after a free-form override
+    /// remain whole-document free-form edits through `textOverride`.
+    public func editText(_ value: String) {
+        guard value != text else { return }
+        guard textOverride == nil,
+              engine != nil,
+              let recognition else {
+            setTextOverride(value)
+            return
+        }
+        switch CharacterTextEdit.outcome(
+            from: text,
+            to: value,
+            recognition: recognition
+        ) {
+        case .unchanged:
+            return
+        case let .locks(changes):
+            applyTextLocks(changes)
+        case .freeForm:
+            setTextOverride(value)
+        }
+    }
+
+    private func applyTextLocks(_ changes: [String: String]) {
+        var changed = false
+        for (characterID, char) in changes where manualLocks[characterID] != char {
+            manualLocks[characterID] = char
+            changed = true
+        }
+        guard changed else { return }
+        markDirty(force: true)
+        scheduleRecognition(immediately: true)
     }
 
     /// Return to the live recognised text.
@@ -592,7 +642,7 @@ public final class StudioModel {
               generation == recognitionGeneration else { return }
         phase = .recognizing
         do {
-            try await applyPendingManualLocks(
+            let appliedLocks = try await applyPendingManualLocks(
                 to: engine,
                 documentID: document.documentID,
                 generation: generation
@@ -600,6 +650,11 @@ public final class StudioModel {
             guard document.documentID == documentID,
                   generation == recognitionGeneration,
                   !Task.isCancelled else { return }
+            if appliedLocks {
+                Task { @MainActor [weak self] in
+                    await self?.refreshCorrections()
+                }
+            }
             let result = try await engine.recognize(document, options: options)
             guard document.documentID == documentID,
                   generation == recognitionGeneration else { return }
@@ -626,14 +681,15 @@ public final class StudioModel {
         to engine: any InkRecognitionEngine,
         documentID targetDocument: String,
         generation: Int
-    ) async throws {
+    ) async throws -> Bool {
         let pending = manualLocks
             .filter { appliedManualLocks[$0.key] != $0.value }
             .sorted { $0.key < $1.key }
+        var applied = false
         for (characterID, char) in pending {
             guard documentID == targetDocument,
                   generation == recognitionGeneration,
-                  !Task.isCancelled else { return }
+                  !Task.isCancelled else { return applied }
             guard manualLocks[characterID] == char else { continue }
             try await engine.lockCharacter(
                 documentID: targetDocument,
@@ -642,11 +698,13 @@ public final class StudioModel {
             )
             guard documentID == targetDocument,
                   generation == recognitionGeneration,
-                  !Task.isCancelled else { return }
+                  !Task.isCancelled else { return applied }
             if manualLocks[characterID] == char {
                 appliedManualLocks[characterID] = char
+                applied = true
             }
         }
+        return applied
     }
 
     public func selectCharacter(id: String?) {

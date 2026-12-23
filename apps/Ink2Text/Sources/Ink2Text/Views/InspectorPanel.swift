@@ -35,12 +35,19 @@ private struct TextPanel: View {
                 Text("Text")
                     .font(.headline)
                 if studio.isTextEdited {
-                    Label("Edited", systemImage: "pencil")
+                    Label("Free-form edit", systemImage: "pencil")
                         .font(.caption2.weight(.medium))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(Color.orange.opacity(0.16), in: Capsule())
                         .foregroundStyle(.orange)
+                } else if !studio.manualLocks.isEmpty {
+                    Label("Character locks", systemImage: "lock.fill")
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.green.opacity(0.16), in: Capsule())
+                        .foregroundStyle(.green)
                 }
                 Spacer()
                 if !studio.text.isEmpty {
@@ -62,7 +69,7 @@ private struct TextPanel: View {
                 TextEditor(
                     text: Binding(
                         get: { studio.text },
-                        set: { studio.setTextOverride($0) }
+                        set: { studio.editText($0) }
                     )
                 )
                 .font(.system(.body, design: .monospaced))
@@ -79,7 +86,7 @@ private struct TextPanel: View {
 
             HStack(spacing: 8) {
                 if studio.isTextEdited {
-                    Text("Local edit overrides live recognition until restored.")
+                    Text("Free-form edit overrides live recognition until restored.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -88,8 +95,12 @@ private struct TextPanel: View {
                     }
                     .controlSize(.small)
                     .help("Return to the live recognised text")
+                } else if !studio.manualLocks.isEmpty {
+                    Text("\(studio.manualLocks.count) character lock\(studio.manualLocks.count == 1 ? "" : "s") saved; in-place edits teach local corrections.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 } else {
-                    Text("Type directly in the box to make a free-form edit.")
+                    Text("Edit characters in place to lock them; insert or delete for a free-form rewrite.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
