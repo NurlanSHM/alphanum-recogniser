@@ -5,18 +5,22 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.38.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.39.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.38 adds
-character-level text edits: replacing recognised characters in place locks
-their character IDs and teaches local correction memory, while insertions,
-deletions, or line/space changes remain a distinct free-form text override with
-Restore. It builds on Beta 0.37's **File > Export Text…** to save the displayed
-text (live recognition or a local edit) to a local `.txt` file, Beta 0.36's
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.39 upgrades
+InkNet with residual convolution blocks, an extra 128-channel residual
+convolution, and label-smoothed training while keeping the 64×64-to-95 Core ML
+and ONNX contract unchanged; earlier checkpoints must be retrained. It builds
+on Beta 0.38's character-level text edits: replacing recognised characters in
+place locks their character IDs and teaches local correction memory, while
+insertions, deletions, or line/space changes remain a distinct free-form text
+override with Restore. It also builds on Beta 0.37's **File > Export Text…**
+to save the displayed text (live recognition or a local edit) to a local
+`.txt` file, Beta 0.36's
 **File > Save a Copy…**, Beta 0.35's **File > Revert to Saved**, Beta 0.34's
 Save / Don't Save / Cancel prompt when closing the drawing window, Beta 0.33's
 drag-and-drop `.ink2text` opening, Beta 0.32's local File > Open Recent
@@ -56,11 +60,11 @@ The iPad app is the eventual product target; Windows follows later.
   stroke document and returns lines, characters, bounding boxes, candidates,
   and confidence. Internally it segments strokes into lines and character
   clusters and classifies normalised 64x64 crops.
-- **Attention-equipped InkNet.** Three lightweight CBAM-style blocks combine
-  channel squeeze-and-excitation with spatial stroke gating across the
-  32/64/128-channel stages before the fixed 4x4 pool and 2048 -> 256 -> 95
-  head. The 64x64-to-95 contract stays unchanged for ONNX, Core ML, and the
-  local app.
+- **Residual attention InkNet.** Three residual convolution blocks and
+  lightweight CBAM-style attention blocks (channel squeeze-and-excitation with
+  a spatial stroke gate) run across 32/64/128-channel stages before the fixed
+  4x4 pool and 2048 -> 256 -> 95 head (841,972 parameters). The 64x64-to-95
+  contract stays unchanged for ONNX, Core ML, and the local app.
 - **Line-aware casing.** In Python and Swift, when context is enabled, lines
   that mix short x-height clusters with full-height clusters softly prefer
   lowercase forms on short glyphs and penalise x-height lowercase on
@@ -218,14 +222,14 @@ python -m pip install -r requirements.txt
 
 ```bash
 # Downloads EMNIST ByClass to data/EMNIST/raw on first use, adds 12,000
-# synthetic full-ASCII glyphs by default, then trains 4 epochs.
-python -m ink2text.inknet.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
+# synthetic full-ASCII glyphs by default, then trains 8 epochs.
+python -m ink2text.inknet.train --output inknet_byclass.pth
 
 # Fast offline smoke run over all 94 non-space classes (no download).
 python -m ink2text.inknet.train --synthetic-only --synthetic 1880 --epochs 2
 
-# Reproduce the original EMNIST-only reference baseline.
-python -m ink2text.inknet.train --synthetic 0 --epochs 4 --batch-size 256 --output inknet_byclass.pth
+# EMNIST-only run (no synthetic glyphs).
+python -m ink2text.inknet.train --synthetic 0 --output inknet_byclass.pth
 
 # Recognise a JSON document from the command line.
 python -m ink2text.bridge --recognize request.json
@@ -246,10 +250,11 @@ Python 3.12; install `requirements-coreml.txt` in that environment, or run
 Core ML callers score one crop per `prediction` call.
 
 Training uses MPS automatically on Apple silicon and falls back to CUDA or CPU.
-InkNet's current 4x4 pooled head with three-stage attention has 694,132
-parameters (Beta 0.28), so checkpoints from Beta 0.27 and earlier—including
-the attention-free 688,447-parameter head—must be retrained. No model weights
-or datasets are committed. See
+InkNet's current residual attention architecture has 841,972
+parameters and a 4x4 pooled head; checkpoints trained before Beta 0.39
+(including the Beta 0.28–0.38 694,132-parameter attention model, the earlier
+688,447-parameter attention-free model, and the 8x8 head) must be retrained.
+No model weights or datasets are committed. See
 [`MODEL_CARD.md`](docs/MODEL_CARD.md) for the fresh mixed baseline metrics,
 training setup, and current limitations.
 
@@ -290,7 +295,7 @@ make dev            # debug build in dist/dev + open it
 make dev-install    # install and open ~/Applications/Ink2Text Dev.app
 make xcode          # open Package.swift in Xcode
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.38.0.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.39.0.zip
 ```
 
 For a double-clickable debug app without opening a terminal, run
@@ -364,8 +369,10 @@ current pipeline without changing clients.
 Checkpoints are loaded with `torch.load(..., weights_only=True)` by default and
 must contain only tensors and primitive metadata; legacy pickle files require
 an `allow_legacy=True` opt-in. InkNet uses a 4x4 pooled classifier head with
-three-stage attention (694,132 parameters) since Beta 0.28; checkpoints
-trained before Beta 0.28 (including the earlier 8x8 head) must be retrained.
+residual convolution blocks, three-stage attention, and 841,972 parameters
+since Beta 0.39; checkpoints trained before Beta 0.39 (including the
+694,132-parameter Beta 0.28–0.38 model and the earlier 8x8 head) must be
+retrained.
 
 For a file-by-file map of the Python package, Swift shell, tests, and "where to
 change what", see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The full wire
@@ -444,7 +451,7 @@ pull request.
 │   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
 │   ├── RELEASE.md              # Release secrets, model pipeline, licensing
-│   └── SPEC.md                 # Beta 0.38 product and wire specification
+│   └── SPEC.md                 # Beta 0.39 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI

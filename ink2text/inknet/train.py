@@ -72,6 +72,7 @@ DEFAULT_EPOCHS = 8
 DEFAULT_BATCH_SIZE = 128
 DEFAULT_LR = 1e-3
 DEFAULT_WEIGHT_DECAY = 1e-4
+DEFAULT_LABEL_SMOOTHING = 0.05
 
 
 # ---------------------------------------------------------------------------
@@ -608,7 +609,7 @@ def train(args: argparse.Namespace) -> Path:
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer, T_max=max(1, args.epochs)
     )
-    criterion = nn.CrossEntropyLoss()
+    criterion = nn.CrossEntropyLoss(label_smoothing=args.label_smoothing)
 
     output = Path(args.output).expanduser()
     report_path = (
@@ -619,6 +620,7 @@ def train(args: argparse.Namespace) -> Path:
     history: list[dict[str, object]] = []
     best_top1 = -1.0
     best_epoch = 0
+    best_test: dict[str, object] | None = None
     best_synthetic_test: dict[str, object] | None = None
     metrics: dict[str, object] = {}
     synthetic_metrics: dict[str, object] | None = None
@@ -685,12 +687,13 @@ def train(args: argparse.Namespace) -> Path:
         if float(metrics["top1"]) > best_top1:
             best_top1 = float(metrics["top1"])
             best_epoch = epoch
+            best_test = metrics
             best_synthetic_test = synthetic_metrics
             metadata: dict[str, object] = {
                 "dataset": dataset_name,
                 "architecture": (
-                    "InkNet-v3 (4x4 pooled head, 3-stage CBAM attention, "
-                    f"{parameter_count} parameters)"
+                    "InkNet-v4 (4x4 pooled head, residual convs, 3-stage CBAM "
+                    f"attention, {parameter_count} parameters)"
                 ),
                 "input_size": INPUT_SIZE,
                 "normalization": {"mean": NORM_MEAN, "std": NORM_STD},
@@ -710,6 +713,7 @@ def train(args: argparse.Namespace) -> Path:
                 ),
                 "fonts": list(available_fonts(fonts)) or ["Pillow default"],
                 "augmentation": not args.no_augment,
+                "label_smoothing": args.label_smoothing,
                 "seed": args.seed,
                 "created": datetime.now(timezone.utc).isoformat(),
             }
@@ -723,9 +727,10 @@ def train(args: argparse.Namespace) -> Path:
         "output": str(output),
         "best_epoch": best_epoch,
         "best_test_top1": best_top1,
-        "best_test_top5": max(
-            (entry["test_top5"] for entry in history), default=0.0
+        "best_test_top5": (
+            best_test["top5"] if best_test is not None else 0.0
         ),
+        "best_test": best_test,
         "final_test": metrics,
         "final_synthetic_test": synthetic_metrics,
         "best_synthetic_test": best_synthetic_test,
@@ -759,6 +764,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
     parser.add_argument("--lr", type=float, default=DEFAULT_LR)
     parser.add_argument("--weight-decay", type=float, default=DEFAULT_WEIGHT_DECAY)
+    parser.add_argument(
+        "--label-smoothing",
+        type=float,
+        default=DEFAULT_LABEL_SMOOTHING,
+        help=(
+            "cross-entropy label smoothing "
+            f"(default {DEFAULT_LABEL_SMOOTHING}; 0 disables)"
+        ),
+    )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--device", help="torch device, for example mps or cpu")
@@ -802,6 +816,8 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error("--lr must be greater than zero")
     if args.weight_decay < 0:
         parser.error("--weight-decay must not be negative")
+    if not 0.0 <= args.label_smoothing < 1.0:
+        parser.error("--label-smoothing must be between 0 and 1")
     if args.workers < 0:
         parser.error("--workers must not be negative")
     if args.limit_train is not None and args.limit_train < 1:

@@ -21,6 +21,7 @@ from ink2text.inknet import train as trainer
 from ink2text.inknet.model import (
     BasicAttention,
     InkNet,
+    ResidualConv,
     TorchClassifier,
     export_coreml,
     export_main,
@@ -243,17 +244,37 @@ class ModelArchitectureTests(unittest.TestCase):
         model = InkNet(NUM_CLASSES)
 
         parameters = sum(parameter.numel() for parameter in model.parameters())
-        self.assertEqual(parameters, 694_132)
+        self.assertEqual(parameters, 841_972)
         attention = [
             module for module in model.modules() if isinstance(module, BasicAttention)
         ]
         self.assertEqual(len(attention), 3)
-        self.assertIsInstance(model.features[6], BasicAttention)
+        residual = [
+            module for module in model.modules() if isinstance(module, ResidualConv)
+        ]
+        self.assertEqual(len(residual), 3)
+        self.assertIsInstance(model.features[3], ResidualConv)
+        self.assertIsInstance(model.features[4], BasicAttention)
         self.assertIsInstance(model.features[-1], torch.nn.AdaptiveAvgPool2d)
         self.assertEqual(tuple(model.classifier[2].weight.shape), (256, 2048))
         with torch.inference_mode():
             output = model(torch.zeros(2, 1, 64, 64))
         self.assertEqual(tuple(output.shape), (2, NUM_CLASSES))
+
+    def test_residual_conv_preserves_identity_path(self) -> None:
+        residual = ResidualConv(8).eval()
+        with torch.no_grad():
+            residual.conv.weight.zero_()
+            residual.conv.bias.zero_()
+            residual.norm.weight.fill_(1.0)
+            residual.norm.bias.zero_()
+            residual.norm.running_mean.zero_()
+            residual.norm.running_var.fill_(1.0)
+        features = torch.rand(2, 8, 4, 4)
+        with torch.inference_mode():
+            output = residual(features)
+        self.assertEqual(tuple(output.shape), tuple(features.shape))
+        torch.testing.assert_close(output, features)
 
     def test_attention_modules_gate_channels_and_spatial_locations(self) -> None:
         torch.manual_seed(0)
@@ -503,6 +524,8 @@ class CheckpointTests(unittest.TestCase):
             ["--batch-size", "0"],
             ["--lr", "0"],
             ["--weight-decay", "-1"],
+            ["--label-smoothing", "-0.1"],
+            ["--label-smoothing", "1.0"],
             ["--workers", "-1"],
             ["--limit-train", "0"],
             ["--log-every", "-1"],
@@ -523,6 +546,7 @@ class CheckpointTests(unittest.TestCase):
         trainer.validate_args(parser, args)
         self.assertEqual(args.synthetic, trainer.DEFAULT_SYNTHETIC_SAMPLES)
         self.assertFalse(args.synthetic_only)
+        self.assertEqual(args.label_smoothing, trainer.DEFAULT_LABEL_SMOOTHING)
         self.assertEqual(args.font, [])
 
 
@@ -672,6 +696,7 @@ class TrainingPipelineTests(unittest.TestCase):
             self.assertEqual(data["best_epoch"], 1)
             self.assertEqual(data["final_test"]["count"], 2)
             self.assertEqual(data["best_test_top1"], data["final_test"]["top1"])
+            self.assertEqual(data["best_test"], data["final_test"])
             self.assertIn("per_class", data["final_test"])
             self.assertIn("confusions", data["final_test"])
             self.assertIsNone(data["best_synthetic_test"])
@@ -680,7 +705,8 @@ class TrainingPipelineTests(unittest.TestCase):
             payload = torch.load(output, map_location="cpu", weights_only=False)
             metadata = payload["metadata"]
             self.assertTrue(metadata["synthetic_only"])
-            self.assertIn("InkNet-v3", metadata["architecture"])
+            self.assertIn("InkNet-v4", metadata["architecture"])
+            self.assertEqual(metadata["label_smoothing"], 0.05)
             self.assertEqual(metadata["emnist_train_samples"], 0)
             self.assertEqual(metadata["synthetic_train_samples"], 12)
             self.assertEqual(metadata["synthetic_test_samples"], 2)
@@ -688,6 +714,53 @@ class TrainingPipelineTests(unittest.TestCase):
             self.assertTrue(metadata["fonts"])
             classifier = TorchClassifier(output, device="cpu")
             self.assertEqual(classifier.charset, CLASSES)
+
+    def test_report_keeps_best_epoch_metrics_when_later_epochs_regress(self) -> None:
+        best = {"top1": 0.75, "top5": 0.9, "count": 2}
+        final = {"top1": 0.5, "top5": 0.8, "count": 2}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "best.pth"
+            report = root / "best.report.json"
+
+            with (
+                patch.object(trainer, "evaluate", side_effect=[best, final]),
+                redirect_stdout(io.StringIO()),
+            ):
+                code = trainer.main(
+                    [
+                        "--synthetic-only",
+                        "--synthetic",
+                        "12",
+                        "--epochs",
+                        "2",
+                        "--batch-size",
+                        "6",
+                        "--device",
+                        "cpu",
+                        "--log-every",
+                        "0",
+                        "--no-augment",
+                        "--output",
+                        str(output),
+                        "--report",
+                        str(report),
+                    ]
+                )
+
+            self.assertEqual(code, 0)
+            data = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(data["best_epoch"], 1)
+            self.assertEqual(data["best_test_top1"], 0.75)
+            self.assertEqual(data["best_test_top5"], 0.9)
+            self.assertEqual(data["best_test"], best)
+            self.assertEqual(data["final_test"], final)
+            metadata = torch.load(output, map_location="cpu", weights_only=False)[
+                "metadata"
+            ]
+            self.assertEqual(metadata["epochs_completed"], 1)
+            self.assertEqual(metadata["best_test_top1"], 0.75)
+            self.assertEqual(metadata["best_test_top5"], 0.9)
 
     def test_mixed_training_reports_synthetic_holdout(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

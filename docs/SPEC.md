@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.38 specification
+# Ink2Text — Beta 0.39 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.38**
+Version display: **Ink2Text - Beta 0.39**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,7 +13,7 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, `0.36`, `0.37`, `0.38`, with
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, `0.36`, `0.37`, `0.38`, `0.39`, with
 patch releases such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
@@ -193,7 +193,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.38.0",
+  "version": "0.39.0",
   "text": "Hi",
   "lines": [
     {
@@ -271,18 +271,26 @@ instead of pretending certainty.
 - Working model name: **InkNet**.
 - Input: `1×64×64` grayscale, values in `[0, 1]`.
 - Output: 95 logits; softmax is applied before export.
-- Compact CNN with batch norm and dropout: three stride-2 pooling stages,
-  a lightweight channel and spatial attention block (CBAM-style: squeeze
-  ratio 8 channel MLP plus a 3x3 spatial gate over channel mean/max) after
-  each stage, `AdaptiveAvgPool2d((4, 4))`, and a 2048 -> 256 -> 95
-  classifier head (694,132 parameters total since Beta 0.28).
+- Compact CNN with batch norm and dropout: three stride-2 pooling stages
+  (32 -> 64 -> 128 channels). Each stage convolution is followed by a
+  stride-preserving residual 3x3 convolution with an identity skip
+  (`ResidualConv`) and a lightweight channel and spatial attention block
+  (CBAM-style: squeeze ratio 8 channel MLP plus a 3x3 spatial gate over
+  channel mean/max). `AdaptiveAvgPool2d((4, 4))` and a
+  2048 -> 256 -> 95 classifier head follow (841,972 parameters total since
+  Beta 0.39; the Beta 0.28–0.38 attention model had 694,132).
+- Training uses cross-entropy with label smoothing `0.05` by default
+  (`--label-smoothing 0` disables it) and cosine learning-rate decay; the
+  trainer records `label_smoothing` in checkpoint metadata and reports the
+  best epoch's full metrics under `best_test`.
 - Checkpoints are plain state dictionaries with primitive metadata, loaded with
   `torch.load(..., weights_only=True)` by default; legacy pickle files require an
-  explicit `allow_legacy=True` opt-in. The Beta 0.28 attention blocks are
-  incompatible with earlier checkpoints (Beta 0.20 to 0.27 had the same 4x4
-  pooled head without attention and 688,447 parameters; Beta 0.19 and earlier
-  used an 8x8 head with 2,261,311 parameters), so retrain them with the
-  current trainer.
+  explicit `allow_legacy=True` opt-in. Beta 0.39 adds residual blocks in all
+  three stages (including a new third-stage 128-channel residual convolution),
+  so Beta 0.28–0.38 attention checkpoints (694,132 parameters) and earlier
+  checkpoints (Beta 0.20–0.27
+  4x4 pooled head without attention, 688,447 parameters; Beta 0.19 and earlier
+  8x8 head, 2,261,311 parameters) must be retrained with the current trainer.
 - Export: ONNX opset 17 with input `image_0_1` `[N, 1, 64, 64]` and output
   `probabilities` `[N, 95]`. Optional Core ML export writes an mlprogram
   `.mlpackage` with input `image_0_1` `[1, 1, 64, 64]` and output
@@ -950,6 +958,30 @@ build. The Support button is for the macOS build; the iPad build uses an
   Recognition, model contract, wire schema, protocol version, local-only
   behavior, stale-lock rules, undo history, and Python/Swift parity are
   unchanged; docs, UI copy, and version metadata update to Beta 0.38.
+
+### 0.39 — Residual attention InkNet and label-smoothed training
+
+- Adds `ResidualConv`, a stride-preserving 3x3 residual convolution with batch
+  norm and an identity skip, to InkNet. It converts the second convolution in
+  the first two stages to a residual block and adds a third-stage
+  128-channel residual convolution, increasing the model from 694,132 to
+  841,972 parameters while keeping the
+  fixed `[N, 1, 64, 64]` -> `[N, 95]` contract, normalisation/softmax
+  placement, ONNX opset 17, Core ML mlprogram export, and decoder/lock
+  behavior unchanged. Checkpoints from Beta 0.28–0.38 and earlier must be
+  retrained.
+- Adds `--label-smoothing` (default `0.05`; `0` disables) to the trainer's
+  95-way cross-entropy loss, validates it in `[0, 1)`, and records it in
+  checkpoint metadata. The JSON report now stores the selected epoch's full
+  test metrics under `best_test` and computes `best_test_top5` from that same
+  epoch instead of taking the maximum across epochs.
+- Updates model architecture tests, trainer pipeline/metadata/CLI tests, model
+  card, specification, architecture map, READMEs, and version metadata to
+  Beta 0.39. The local 8-epoch reference run reaches 86.77% EMNIST top-1,
+  73.52% macro F1, and 92.71% synthetic-holdout top-1 (91.47% macro F1),
+  compared with 86.68% / 73.05% / 91.79% / 90.13% for Beta 0.28's attention
+  model; see `docs/MODEL_CARD.md` for the epoch table, confusions, and
+  limitations.
 
 ## 11. Risks
 
