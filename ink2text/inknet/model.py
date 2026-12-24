@@ -57,6 +57,19 @@ class BasicAttention(nn.Module):
         return features * spatial_gate
 
 
+class ResidualConv(nn.Module):
+    """One stride-preserving residual convolution with batch norm."""
+
+    def __init__(self, channels: int) -> None:
+        super().__init__()
+        self.conv = nn.Conv2d(channels, channels, 3, padding=1)
+        self.norm = nn.BatchNorm2d(channels)
+        self.activation = nn.ReLU(inplace=True)
+
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        return self.activation(self.norm(self.conv(features)) + features)
+
+
 class InkNet(nn.Module):
     """Compact 95-class handwriting classifier with a fixed 64x64 input."""
 
@@ -66,22 +79,19 @@ class InkNet(nn.Module):
             nn.Conv2d(1, 32, 3, padding=1),
             nn.BatchNorm2d(32),
             nn.ReLU(inplace=True),
-            nn.Conv2d(32, 32, 3, padding=1),
-            nn.BatchNorm2d(32),
-            nn.ReLU(inplace=True),
+            ResidualConv(32),
             BasicAttention(32),
             nn.MaxPool2d(2),
             nn.Conv2d(32, 64, 3, padding=1),
             nn.BatchNorm2d(64),
             nn.ReLU(inplace=True),
-            nn.Conv2d(64, 64, 3, padding=1),
-            nn.BatchNorm2d(64),
-            nn.ReLU(inplace=True),
+            ResidualConv(64),
             BasicAttention(64),
             nn.MaxPool2d(2),
             nn.Conv2d(64, 128, 3, padding=1),
             nn.BatchNorm2d(128),
             nn.ReLU(inplace=True),
+            ResidualConv(128),
             BasicAttention(128),
             nn.MaxPool2d(2),
             nn.AdaptiveAvgPool2d((4, 4)),
@@ -167,8 +177,8 @@ class TorchClassifier:
         except RuntimeError as error:
             raise ValueError(
                 "checkpoint is incompatible with the current InkNet architecture "
-                "(4x4 pooled head with attention, 2048 classifier inputs); retrain "
-                "checkpoints saved before Beta 0.28"
+                "(4x4 pooled head with residual attention); retrain "
+                "checkpoints saved before Beta 0.39"
             ) from error
         self.model.to(self.device)
         self.model.eval()

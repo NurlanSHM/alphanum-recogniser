@@ -20,7 +20,7 @@ and local-only at runtime.
 
 The release tag must be `v<version>` matching both
 `apps/Ink2Text/Sources/Ink2TextCore/Models/Version.swift` and
-`ink2text/version.py` (for example `v0.38.0`).
+`ink2text/version.py` (for example `v0.39.0`).
 
 ## One-time GitHub setup
 
@@ -98,7 +98,7 @@ Train locally, export a Core ML `.mlpackage`, and store the archive outside
 git (for example private object storage or a private release):
 
 ```bash
-python -m ink2text.inknet.train --epochs 4 --batch-size 256 --output inknet_byclass.pth
+python -m ink2text.inknet.train --epochs 8 --batch-size 256 --output inknet_byclass.pth
 python -m ink2text.inknet.model --checkpoint inknet_byclass.pth --coreml inknet_byclass.mlpackage
 ditto -c -k --keepParent inknet_byclass.mlpackage inknet_byclass-model.zip
 shasum -a 256 inknet_byclass-model.zip    # set as INK2TEXT_MODEL_SHA256
@@ -186,8 +186,8 @@ only the compiled model needed by `Ink2Text.app`.
    ```bash
    git checkout main
    git pull --ff-only
-   git tag -s v0.38.0 -m "Ink2Text - Beta 0.38"
-   git push origin v0.38.0
+   git tag -s v0.39.0 -m "Ink2Text - Beta 0.39"
+   git push origin v0.39.0
    ```
 
    or run **Actions → Release → Run workflow** on `main`. Manual runs accept
@@ -212,8 +212,8 @@ The workflow then:
 ### Verifying a downloaded release
 
 ```bash
-shasum -a 256 -c Ink2Text-0.38.0.zip.sha256
-ditto -x -k Ink2Text-0.38.0.zip .
+shasum -a 256 -c Ink2Text-0.39.0.zip.sha256
+ditto -x -k Ink2Text-0.39.0.zip .
 codesign --verify --deep --strict --verbose=2 Ink2Text.app
 xcrun stapler validate Ink2Text.app
 spctl --assess --type execute --verbose=2 Ink2Text.app

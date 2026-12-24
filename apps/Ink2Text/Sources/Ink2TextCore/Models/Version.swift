@@ -6,7 +6,7 @@ import Foundation
 /// the running Python bridge and only falls back to these defaults when the
 /// bridge is offline.
 public enum Ink2TextVersion {
-    public static let semantic = "0.38.0"
-    public static let displayName = "Ink2Text - Beta 0.38"
+    public static let semantic = "0.39.0"
+    public static let displayName = "Ink2Text - Beta 0.39"
     public static let protocolVersion = 1
 }

@@ -85,7 +85,7 @@ README).
 │   ├── EVALUATION.md             Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
 │   ├── RELEASE.md                Release secrets, model pipeline, licensing
-│   └── SPEC.md                   Beta 0.38 product/wire specification
+│   └── SPEC.md                   Beta 0.39 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── evaluation.py             Offline local fixture evaluation, parity, baselines
@@ -145,7 +145,7 @@ README).
 
 | File | Responsibility |
 | --- | --- |
-| `model.py` | `InkNet` CNN with three CBAM-style channel/spatial attention blocks, a 4x4 pooled classifier head, `TorchClassifier` safe checkpoint loader/inference (opting into prediction caching), ONNX export with normalisation and softmax inside the graph, and optional lazy-imported Core ML `mlprogram` export. |
+| `model.py` | `InkNet` CNN with residual convolution blocks, three CBAM-style channel/spatial attention blocks, a 4x4 pooled classifier head, `TorchClassifier` safe checkpoint loader/inference (opting into prediction caching), ONNX export with normalisation and softmax inside the graph, and optional lazy-imported Core ML `mlprogram` export. |
 | `preprocess.py` | Torch-free shared glyph framing (`fit_glyph`), NumPy normalisation (`glyph_array`/`input_array`), and Pillow stroke-weight/affine augmentation. |
 | `synthetic.py` | Torch-free local-font renderer and balanced deterministic dataset for all 94 non-space printable ASCII glyphs; optional extra font paths. |
 | `train.py` | EMNIST ByClass download/IDX parsing and label mapping, per-worker RNG seeding, torch dataset wrappers (`_TorchSynthetic`), synthetic mix/`--synthetic-only`, rich evaluation metrics (macro/weighted precision/recall/F1, per-class metrics, unseen classes, confusion pairs, synthetic holdout), atomic primitive-metadata checkpoint saving, CLI (`python -m ink2text.inknet.train`). |

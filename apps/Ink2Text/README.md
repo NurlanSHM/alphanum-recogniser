@@ -4,14 +4,17 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.38 adds **character-level text edits**: replacing recognised characters
-in place updates explicit manual locks and teaches local correction memory,
-while insertions, deletions, or line/space changes remain a separate free-form
-whole-text edit with Restore. It builds on Beta 0.37's **File > Export Text…**
-to save the displayed text (live recognition or a local edit) to a local `.txt`
-file, Beta 0.36's **File > Save a Copy…** to write the current drawing to a new local
-`.ink2text` file without changing the current document's path, unsaved marker,
-or undo history. It builds on Beta 0.35's **File > Revert to Saved**
+Beta 0.39 upgrades the InkNet classifier with residual convolution blocks and
+label-smoothed training (the 64x64-to-95 model contract is unchanged; retrain
+earlier checkpoints). It builds on Beta 0.38's **character-level text edits**:
+replacing recognised characters in place updates explicit manual locks and
+teaches local correction memory, while insertions, deletions, or line/space
+changes remain a separate free-form whole-text edit with Restore. It also
+builds on Beta 0.37's **File > Export Text…**
+to save the displayed text (live recognition or a local edit) to a local
+`.txt` file, Beta 0.36's **File > Save a Copy…** to write the current drawing
+to a new local `.ink2text` file without changing the current document's path,
+unsaved marker, or undo history. It builds on Beta 0.35's **File > Revert to Saved**
 to reload the current local `.ink2text` drawing from disk after confirming
 through the unsaved-changes prompt, clearing unsaved markers and undo/redo
 history. It builds on Beta
@@ -25,8 +28,9 @@ recognition options, and manual locks on this Mac, prompt before discarding
 unsaved changes on New/Open/Quit and on window close, and show the file name
 plus an Edited marker in the window title. It keeps Beta 0.28.1's case-pair preservation,
 settled-character automatic locks, and exact Model view, which sit on Beta
-0.28's three-stage channel and spatial attention and line-relative glyph-height prior. It keeps
-the 222,036-word bundled context vocabulary with prefix guidance,
+0.39's residual attention InkNet and Beta 0.28's line-relative glyph-height
+prior. It keeps the 222,036-word bundled context vocabulary with prefix
+guidance,
 sentence-aware casing, and standalone-`I` priors. It keeps local `.app`
 packaging, the headless evaluation helper, and
 the signed-release workflow, and includes local debug app targets:
@@ -184,7 +188,7 @@ make dev          # debug build in dist/dev + open it
 make dev-install  # install and open ~/Applications/Ink2Text Dev.app
 make xcode        # open Package.swift in Xcode for breakpoints
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.38.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.39.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -292,7 +296,7 @@ Useful packaging variables:
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.38.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.39.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |
