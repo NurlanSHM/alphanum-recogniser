@@ -164,18 +164,26 @@ public final class BridgeProcess: @unchecked Sendable {
 
     private let configuration: Configuration
     private let lock = NSLock()
-    private let stdoutPipe = Pipe()
-    private let stderrPipe = Pipe()
 
     private var process: Process?
     private var continuation: CheckedContinuation<BridgeHandshake, Error>?
     private var storedHandshake: BridgeHandshake?
+    private var stdoutPipe: Pipe?
+    private var stderrPipe: Pipe?
     private var stdoutBuffer = Data()
     private var stderrTail = ""
     private var stderrBuffer = Data()
+    /// Incremented on every start, stop, or child exit. Late callbacks from a
+    /// previous process or a cancelled start carry an older generation and are
+    /// ignored.
+    private var lifecycleGeneration: UInt64 = 0
 
     public init(configuration: Configuration) {
         self.configuration = configuration
+    }
+
+    deinit {
+        stop()
     }
 
     public var handshake: BridgeHandshake? {
@@ -186,74 +194,83 @@ public final class BridgeProcess: @unchecked Sendable {
 
     /// Start the bridge and wait for the handshake line.
     public func start() async throws -> BridgeHandshake {
-        if let state = startState() {
-            switch state {
-            case let .ready(handshake):
-                return handshake
-            case .alreadyStarting:
-                throw BridgeError.launch("The engine is already starting.")
-            }
-        }
-
-        return try await withCheckedThrowingContinuation { continuation in
-            install(continuation)
-            do {
-                try launch()
-            } catch {
-                finish(.failure(error))
-            }
+        try await withCheckedThrowingContinuation { pending in
+            begin(pending)
         }
     }
 
-    private enum StartState {
-        case ready(BridgeHandshake)
-        case alreadyStarting
-    }
-
-    private func startState() -> StartState? {
+    private func begin(_ pending: CheckedContinuation<BridgeHandshake, Error>) {
         lock.lock()
-        defer { lock.unlock() }
-        if let storedHandshake { return .ready(storedHandshake) }
-        if continuation != nil { return .alreadyStarting }
-        return nil
-    }
-
-    private func install(_ pending: CheckedContinuation<BridgeHandshake, Error>) {
-        lock.lock()
+        if let storedHandshake {
+            lock.unlock()
+            pending.resume(returning: storedHandshake)
+            return
+        }
+        if continuation != nil {
+            lock.unlock()
+            pending.resume(throwing: BridgeError.launch("The engine is already starting."))
+            return
+        }
+        lifecycleGeneration &+= 1
+        let generation = lifecycleGeneration
         continuation = pending
+        stdoutBuffer.removeAll(keepingCapacity: true)
+        stderrBuffer.removeAll(keepingCapacity: true)
+        stderrTail = ""
         lock.unlock()
+
+        do {
+            try launch(generation: generation)
+        } catch {
+            finish(.failure(error), generation: generation)
+        }
     }
 
-    /// Stop the child process. Safe to call more than once.
+    /// Stop the child process and fail any in-flight `start()`. Safe to call
+    /// more than once and while a start is pending.
     public func stop() {
         lock.lock()
+        lifecycleGeneration &+= 1
+        let pending = continuation
+        continuation = nil
+        storedHandshake = nil
         let running = process
         process = nil
-        storedHandshake = nil
+        let pipes = [stdoutPipe, stderrPipe].compactMap { $0 }
+        stdoutPipe = nil
+        stderrPipe = nil
+        stdoutBuffer.removeAll(keepingCapacity: false)
+        stderrBuffer.removeAll(keepingCapacity: false)
+        stderrTail = ""
         lock.unlock()
 
-        stdoutPipe.fileHandleForReading.readabilityHandler = nil
-        stderrPipe.fileHandleForReading.readabilityHandler = nil
-        running?.terminationHandler = nil
-        guard let running, running.isRunning else { return }
-        running.terminate()
-        DispatchQueue.global().async {
-            running.waitUntilExit()
+        for pipe in pipes {
+            pipe.fileHandleForReading.readabilityHandler = nil
         }
+        running?.terminationHandler = nil
+        if let running, running.isRunning {
+            running.terminate()
+            DispatchQueue.global().async {
+                running.waitUntilExit()
+            }
+        }
+        pending?.resume(throwing: BridgeError.processExited("The engine was stopped."))
     }
 
-    private func launch() throws {
+    private func launch(generation: UInt64) throws {
         let process = Process()
         process.executableURL = configuration.pythonExecutable
         process.arguments = configuration.arguments
         process.currentDirectoryURL = configuration.workingDirectory
         process.environment = configuration.processEnvironment
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
         process.standardInput = FileHandle.nullDevice
 
         process.terminationHandler = { [weak self] finished in
-            self?.handleExit(status: finished.terminationStatus)
+            self?.handleExit(finished, generation: generation)
         }
 
         stdoutPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -262,7 +279,7 @@ public final class BridgeProcess: @unchecked Sendable {
                 handle.readabilityHandler = nil
                 return
             }
-            self?.consumeStdout(data)
+            self?.consumeStdout(data, generation: generation)
         }
 
         stderrPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -271,43 +288,94 @@ public final class BridgeProcess: @unchecked Sendable {
                 handle.readabilityHandler = nil
                 return
             }
-            self?.consumeStderr(data)
+            self?.consumeStderr(data, generation: generation)
         }
+
+        lock.lock()
+        guard lifecycleGeneration == generation, continuation != nil else {
+            lock.unlock()
+            stdoutPipe.fileHandleForReading.readabilityHandler = nil
+            stderrPipe.fileHandleForReading.readabilityHandler = nil
+            throw BridgeError.processExited("The engine was stopped.")
+        }
+        self.process = process
+        self.stdoutPipe = stdoutPipe
+        self.stderrPipe = stderrPipe
+        lock.unlock()
 
         do {
             try process.run()
         } catch {
+            lock.lock()
+            if self.process === process {
+                self.process = nil
+                self.stdoutPipe = nil
+                self.stderrPipe = nil
+            }
+            lock.unlock()
+            process.terminationHandler = nil
+            stdoutPipe.fileHandleForReading.readabilityHandler = nil
+            stderrPipe.fileHandleForReading.readabilityHandler = nil
             throw BridgeError.launch(error.localizedDescription)
         }
 
+        // `stop()` can race with `run()` between the check above and launch.
+        // If the start was cancelled, reap the just-launched child promptly.
         lock.lock()
-        self.process = process
+        let isCurrent = lifecycleGeneration == generation && self.process === process
+        if !isCurrent, self.process === process {
+            self.process = nil
+            self.stdoutPipe = nil
+            self.stderrPipe = nil
+        }
         lock.unlock()
+        guard isCurrent else {
+            process.terminationHandler = nil
+            stdoutPipe.fileHandleForReading.readabilityHandler = nil
+            stderrPipe.fileHandleForReading.readabilityHandler = nil
+            if process.isRunning {
+                process.terminate()
+                DispatchQueue.global().async {
+                    process.waitUntilExit()
+                }
+            }
+            throw BridgeError.processExited("The engine was stopped.")
+        }
     }
 
-    private func consumeStdout(_ data: Data) {
+    private func consumeStdout(_ data: Data, generation: UInt64) {
         lock.lock()
+        guard lifecycleGeneration == generation,
+              storedHandshake == nil,
+              continuation != nil else {
+            lock.unlock()
+            return
+        }
         stdoutBuffer.append(data)
         var handshake: BridgeHandshake?
         while let newline = stdoutBuffer.firstIndex(of: 0x0A) {
             let line = Data(stdoutBuffer[stdoutBuffer.startIndex..<newline])
             stdoutBuffer.removeSubrange(stdoutBuffer.startIndex...newline)
             guard !line.isEmpty else { continue }
-            if handshake == nil,
-               let decoded = try? JSONDecoder().decode(BridgeHandshake.self, from: line),
+            if let decoded = try? JSONDecoder().decode(BridgeHandshake.self, from: line),
                !decoded.token.isEmpty {
                 handshake = decoded
+                break
             }
         }
         lock.unlock()
 
         if let handshake {
-            finish(.success(handshake))
+            finish(.success(handshake), generation: generation)
         }
     }
 
-    private func consumeStderr(_ data: Data) {
+    private func consumeStderr(_ data: Data, generation: UInt64) {
         lock.lock()
+        guard lifecycleGeneration == generation else {
+            lock.unlock()
+            return
+        }
         stderrBuffer.append(data)
         if stderrBuffer.count > 8_000 {
             stderrBuffer.removeFirst(stderrBuffer.count - 8_000)
@@ -316,18 +384,41 @@ public final class BridgeProcess: @unchecked Sendable {
         lock.unlock()
     }
 
-    private func handleExit(status: Int32) {
+    private func handleExit(_ finished: Process, generation: UInt64) {
         lock.lock()
-        let tail = stderrTail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard lifecycleGeneration == generation else {
+            lock.unlock()
+            return
+        }
+        lifecycleGeneration &+= 1
+        if process === finished {
+            process = nil
+            stdoutPipe = nil
+            stderrPipe = nil
+        }
         let hadHandshake = storedHandshake != nil
+        storedHandshake = nil
+        let pending = hadHandshake ? nil : continuation
+        if !hadHandshake {
+            continuation = nil
+        }
+        let tail = stderrTail.trimmingCharacters(in: .whitespacesAndNewlines)
+        stdoutBuffer.removeAll(keepingCapacity: false)
+        stderrBuffer.removeAll(keepingCapacity: false)
+        stderrTail = ""
         lock.unlock()
-        guard !hadHandshake else { return }
-        let detail = tail.isEmpty ? "Exit status \(status)." : tail
-        finish(.failure(BridgeError.processExited(detail)))
+
+        guard let pending else { return }
+        let detail = tail.isEmpty ? "Exit status \(finished.terminationStatus)." : tail
+        pending.resume(throwing: BridgeError.processExited(detail))
     }
 
-    private func finish(_ result: Result<BridgeHandshake, Error>) {
+    private func finish(_ result: Result<BridgeHandshake, Error>, generation: UInt64) {
         lock.lock()
+        guard lifecycleGeneration == generation else {
+            lock.unlock()
+            return
+        }
         let pending = continuation
         continuation = nil
         if case let .success(handshake) = result {
