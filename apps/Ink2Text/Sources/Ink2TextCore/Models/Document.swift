@@ -7,6 +7,7 @@ public enum InkLimits {
     public static let maxPointsPerStroke = 20_000
     public static let maxTotalPoints = 200_000
     public static let maxBrush: Double = 1_000
+    public static let maxDocumentIDLength = 200
 }
 
 /// A malformed stroke document. The message matches the server wording where
@@ -99,10 +100,29 @@ extension InkStroke: Codable {
     }
 
     public init(from decoder: Decoder) throws {
+        try self.init(from: decoder, defaultWidth: 1)
+    }
+
+    init(from decoder: Decoder, defaultWidth: Double) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let width: Double
+        if container.contains(.width) {
+            guard try !container.decodeNil(forKey: .width) else {
+                throw DecodingError.valueNotFound(
+                    Double.self,
+                    DecodingError.Context(
+                        codingPath: container.codingPath + [CodingKeys.width],
+                        debugDescription: "stroke width must not be null"
+                    )
+                )
+            }
+            width = try container.decode(Double.self, forKey: .width)
+        } else {
+            width = defaultWidth
+        }
         self.init(
             id: try container.decode(String.self, forKey: .id),
-            width: try container.decodeIfPresent(Double.self, forKey: .width) ?? 1,
+            width: width,
             points: try container.decode([InkPoint].self, forKey: .points)
         )
     }
@@ -142,6 +162,11 @@ public struct InkCanvasDocument: Equatable, Sendable {
     /// Validate before crossing the bridge so errors surface instantly and in
     /// the same words the server would use.
     public func validate() throws {
+        guard documentID.unicodeScalars.count <= InkLimits.maxDocumentIDLength else {
+            throw InkDocumentError(
+                "document_id must be at most \(InkLimits.maxDocumentIDLength) characters"
+            )
+        }
         guard width.isFinite, width > 0, width <= InkLimits.maxCanvas else {
             throw InkDocumentError("canvas.width must be greater than zero and at most \(Int(InkLimits.maxCanvas))")
         }
@@ -230,19 +255,76 @@ extension InkCanvasDocument: Codable {
 
     struct Brush: Codable, Equatable, Sendable {
         var size: Double
+
+        init(size: Double = 1) {
+            self.size = size
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case size
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            if container.contains(.size) {
+                guard try !container.decodeNil(forKey: .size) else {
+                    throw DecodingError.valueNotFound(
+                        Double.self,
+                        DecodingError.Context(
+                            codingPath: container.codingPath + [CodingKeys.size],
+                            debugDescription: "brush.size must not be null"
+                        )
+                    )
+                }
+                size = try container.decode(Double.self, forKey: .size)
+            } else {
+                size = 1
+            }
+        }
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let documentID: String
+        if container.contains(.documentID) {
+            guard try !container.decodeNil(forKey: .documentID) else {
+                throw DecodingError.valueNotFound(
+                    String.self,
+                    DecodingError.Context(
+                        codingPath: container.codingPath + [CodingKeys.documentID],
+                        debugDescription: "document_id must not be null"
+                    )
+                )
+            }
+            documentID = try container.decode(String.self, forKey: .documentID)
+        } else {
+            documentID = ""
+        }
         let canvas = try container.decode(Canvas.self, forKey: .canvas)
         let brush = try container.decodeIfPresent(Brush.self, forKey: .brush)
+        let brushSize = brush?.size ?? 1
+        let strokes: [InkStroke]
+        if container.contains(.strokes) {
+            var array = try container.nestedUnkeyedContainer(forKey: .strokes)
+            var decoded: [InkStroke] = []
+            while !array.isAtEnd {
+                let strokeDecoder = try array.superDecoder()
+                decoded.append(
+                    try InkStroke(from: strokeDecoder, defaultWidth: brushSize)
+                )
+            }
+            strokes = decoded
+        } else {
+            strokes = []
+        }
         self.init(
-            documentID: try container.decodeIfPresent(String.self, forKey: .documentID) ?? "",
+            documentID: documentID,
             width: canvas.width,
             height: canvas.height,
-            brushSize: brush?.size ?? 1,
-            strokes: try container.decodeIfPresent([InkStroke].self, forKey: .strokes) ?? []
+            brushSize: brushSize,
+            strokes: strokes
         )
+        try validate()
     }
 
     public func encode(to encoder: Encoder) throws {

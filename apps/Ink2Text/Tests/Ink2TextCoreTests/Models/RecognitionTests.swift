@@ -64,7 +64,7 @@ final class RecognitionDecodingTests: XCTestCase {
         )
         XCTAssertEqual(handshake.port, 8123)
         XCTAssertEqual(handshake.tokenFile, "/tmp/token")
-        XCTAssertEqual(handshake.baseURL.absoluteString, "http://127.0.0.1:8123")
+        XCTAssertEqual(try handshake.baseURL.absoluteString, "http://127.0.0.1:8123")
     }
 
     func testDecodesCorrectionSummary() throws {

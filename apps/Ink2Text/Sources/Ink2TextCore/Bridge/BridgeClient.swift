@@ -17,10 +17,24 @@ public struct BridgeHandshake: Codable, Equatable, Sendable {
     }
 
     /// Loopback base URL. IPv6 hosts are bracketed.
+    ///
+    /// Throws when the handshake does not describe a loopback endpoint so a
+    /// malformed child response cannot crash or redirect requests off-device.
     public var baseURL: URL {
-        let authority = host.contains(":") ? "[\(host)]" : host
-        return URL(string: "http://\(authority):\(port)")!
+        get throws {
+            guard Self.loopbackHosts.contains(host),
+                  (1...65_535).contains(port) else {
+                throw BridgeError.invalidResponse
+            }
+            let authority = host.contains(":") ? "[\(host)]" : host
+            guard let url = URL(string: "http://\(authority):\(port)") else {
+                throw BridgeError.invalidResponse
+            }
+            return url
+        }
     }
+
+    private static let loopbackHosts: Set<String> = ["127.0.0.1", "::1", "localhost"]
 
     private enum CodingKeys: String, CodingKey {
         case host
@@ -89,8 +103,8 @@ public actor LoopbackBridgeClient: InkRecognitionEngine {
     private let token: String
     private let session: URLSession
 
-    public init(handshake: BridgeHandshake) {
-        self.init(baseURL: handshake.baseURL, token: handshake.token)
+    public init(handshake: BridgeHandshake) throws {
+        try self.init(baseURL: handshake.baseURL, token: handshake.token)
     }
 
     public init(baseURL: URL, token: String) {

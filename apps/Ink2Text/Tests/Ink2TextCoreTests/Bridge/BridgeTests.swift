@@ -37,9 +37,24 @@ final class BridgeContractTests: XCTestCase {
         )
     }
 
-    func testIPv6HandshakeIsBracketed() {
+    func testIPv6HandshakeIsBracketed() throws {
         let handshake = BridgeHandshake(host: "::1", port: 9000, token: "t", version: "0.39.0")
-        XCTAssertEqual(handshake.baseURL.absoluteString, "http://[::1]:9000")
+        XCTAssertEqual(try handshake.baseURL.absoluteString, "http://[::1]:9000")
+    }
+
+    func testMalformedHandshakeIsRejected() throws {
+        let invalid = [
+            BridgeHandshake(host: "example.com", port: 9000, token: "t", version: "0.39.0"),
+            BridgeHandshake(host: "127.0.0.1/evil", port: 9000, token: "t", version: "0.39.0"),
+            BridgeHandshake(host: "127.0.0.1", port: 0, token: "t", version: "0.39.0"),
+            BridgeHandshake(host: "127.0.0.1", port: 70_000, token: "t", version: "0.39.0"),
+        ]
+        for handshake in invalid {
+            XCTAssertThrowsError(try handshake.baseURL)
+            XCTAssertThrowsError(try LoopbackBridgeClient(handshake: handshake))
+        }
+        let valid = BridgeHandshake(host: "localhost", port: 1, token: "t", version: "0.39.0")
+        XCTAssertNoThrow(try LoopbackBridgeClient(handshake: valid))
     }
 }
 
@@ -94,7 +109,7 @@ final class BridgeIntegrationTests: XCTestCase {
         )
         defer { process.stop() }
 
-        let client = LoopbackBridgeClient(handshake: handshake)
+        let client = try LoopbackBridgeClient(handshake: handshake)
         let health = try await client.health()
         XCTAssertEqual(health.status, "ok")
         XCTAssertEqual(health.protocolVersion, Ink2TextVersion.protocolVersion)
@@ -147,7 +162,7 @@ final class BridgeIntegrationTests: XCTestCase {
         let (process, handshake) = try await launch(checkpoint: checkpoint)
         defer { process.stop() }
 
-        let client = LoopbackBridgeClient(handshake: handshake)
+        let client = try LoopbackBridgeClient(handshake: handshake)
         let health = try await client.health()
         XCTAssertEqual(health.status, "ok")
         XCTAssertTrue(health.modelLoaded)
