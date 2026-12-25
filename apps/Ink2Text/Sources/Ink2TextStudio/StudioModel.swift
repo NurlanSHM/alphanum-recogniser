@@ -209,7 +209,7 @@ public final class StudioModel {
             bridgeLauncher: { configuration in
                 let process = BridgeProcess(configuration: configuration)
                 let handshake = try await process.start()
-                let client = LoopbackBridgeClient(handshake: handshake)
+                let client = try LoopbackBridgeClient(handshake: handshake)
                 return BridgeLaunch(engine: client, stop: { process.stop() })
             }
         )

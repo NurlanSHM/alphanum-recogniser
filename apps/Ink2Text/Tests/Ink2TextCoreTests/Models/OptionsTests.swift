@@ -18,6 +18,36 @@ final class OptionTests: XCTestCase {
         XCTAssertThrowsError(try InkRecognitionOptions(lineGapRatio: 2.1).validate())
     }
 
+    func testDecodeRejectsUnknownOptions() {
+        let data = Data(#"{"zeta":true,"top_k":3,"alpha":1}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(InkRecognitionOptions.self, from: data)) { error in
+            XCTAssertEqual(
+                error.localizedDescription,
+                "unknown option(s): alpha, zeta"
+            )
+        }
+    }
+
+    func testDecodeRejectsExplicitNulls() throws {
+        for key in [
+            "top_k", "lock_threshold", "stable_frames", "context",
+            "space_ratio", "char_gap_ratio", "line_gap_ratio",
+        ] {
+            let data = Data("{\"\(key)\":null}".utf8)
+            XCTAssertThrowsError(
+                try JSONDecoder().decode(InkRecognitionOptions.self, from: data),
+                "explicit null for \(key) should be rejected"
+            )
+        }
+    }
+
+    func testDecodeValidatesRanges() {
+        let data = Data(#"{"top_k":0}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(InkRecognitionOptions.self, from: data)) { error in
+            XCTAssertEqual(error.localizedDescription, "top_k must be between 1 and 20")
+        }
+    }
+
     func testSegmentationOptionsRoundTrip() throws {
         let options = InkRecognitionOptions(
             spaceRatio: 0.75,

@@ -110,6 +110,82 @@ final class DocumentTests: XCTestCase {
         XCTAssertThrowsError(try InkCanvasDocument(strokes: strokes).validate())
     }
 
+    func testDocumentIDLengthIsLimited() {
+        let maxID = String(repeating: "a", count: InkLimits.maxDocumentIDLength)
+        XCTAssertNoThrow(try InkCanvasDocument(documentID: maxID).validate())
+
+        let tooLong = InkCanvasDocument(documentID: maxID + "a")
+        XCTAssertThrowsError(try tooLong.validate()) { error in
+            XCTAssertEqual(
+                error.localizedDescription,
+                "document_id must be at most 200 characters"
+            )
+        }
+
+        let data = Data(
+            "{\"document_id\":\"\(maxID)a\",\"canvas\":{\"width\":10,\"height\":10}}".utf8
+        )
+        XCTAssertThrowsError(try JSONDecoder().decode(InkCanvasDocument.self, from: data))
+    }
+
+    func testDecodeUsesDocumentBrushForMissingStrokeWidth() throws {
+        let data = Data(
+            #"{"canvas":{"width":100,"height":100},"brush":{"size":6.5},"strokes":[{"id":"s1","points":[[1,2]]}]}"#.utf8
+        )
+        let document = try JSONDecoder().decode(InkCanvasDocument.self, from: data)
+        XCTAssertEqual(document.brushSize, 6.5)
+        XCTAssertEqual(document.strokes.first?.width, 6.5)
+    }
+
+    func testDecodeRejectsExplicitNullStrokeWidthAndDocumentID() {
+        let nullWidth = Data(
+            #"{"canvas":{"width":100,"height":100},"strokes":[{"id":"s1","width":null,"points":[[1,2]]}]}"#.utf8
+        )
+        XCTAssertThrowsError(try JSONDecoder().decode(InkCanvasDocument.self, from: nullWidth))
+
+        let nullDocumentID = Data(
+            #"{"document_id":null,"canvas":{"width":100,"height":100}}"#.utf8
+        )
+        XCTAssertThrowsError(
+            try JSONDecoder().decode(InkCanvasDocument.self, from: nullDocumentID)
+        )
+    }
+
+    func testDecodeRejectsInvalidDocument() {
+        let data = Data(#"{"canvas":{"width":0,"height":100}}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(InkCanvasDocument.self, from: data)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("canvas.width"))
+        }
+    }
+
+    func testDecodeDefaultsMissingBrushAndStrokes() throws {
+        let data = Data(#"{"canvas":{"width":100,"height":100}}"#.utf8)
+        let document = try JSONDecoder().decode(InkCanvasDocument.self, from: data)
+        XCTAssertEqual(document.brushSize, 1)
+        XCTAssertTrue(document.strokes.isEmpty)
+
+        let nullBrush = Data(
+            #"{"canvas":{"width":100,"height":100},"brush":null}"#.utf8
+        )
+        XCTAssertEqual(
+            try JSONDecoder().decode(InkCanvasDocument.self, from: nullBrush).brushSize,
+            1
+        )
+
+        let emptyBrush = Data(
+            #"{"canvas":{"width":100,"height":100},"brush":{}}"#.utf8
+        )
+        XCTAssertEqual(
+            try JSONDecoder().decode(InkCanvasDocument.self, from: emptyBrush).brushSize,
+            1
+        )
+
+        let nullStrokes = Data(
+            #"{"canvas":{"width":100,"height":100},"strokes":null}"#.utf8
+        )
+        XCTAssertThrowsError(try JSONDecoder().decode(InkCanvasDocument.self, from: nullStrokes))
+    }
+
     func testStrokeBoundsIncludeBrushWidth() throws {
         let stroke = InkStroke(
             id: "a",

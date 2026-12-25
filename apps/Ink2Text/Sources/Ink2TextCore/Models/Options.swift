@@ -74,17 +74,74 @@ public struct InkRecognitionOptions: Codable, Equatable, Sendable {
         case lineGapRatio = "line_gap_ratio"
     }
 
+    private struct DecodingKey: CodingKey {
+        var stringValue: String
+        var intValue: Int?
+
+        init?(stringValue: String) {
+            self.stringValue = stringValue
+        }
+
+        init?(intValue: Int) {
+            self.intValue = intValue
+            self.stringValue = String(intValue)
+        }
+    }
+
     public init(from decoder: Decoder) throws {
+        let allKeys = try decoder.container(keyedBy: DecodingKey.self).allKeys
+        let unknown = allKeys
+            .map(\.stringValue)
+            .filter { CodingKeys(rawValue: $0) == nil }
+            .sorted()
+        guard unknown.isEmpty else {
+            throw InkRecognitionOptionsError(
+                "unknown option(s): \(unknown.joined(separator: ", "))"
+            )
+        }
+
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
-            topK: try container.decodeIfPresent(Int.self, forKey: .topK),
-            lockThreshold: try container.decodeIfPresent(Double.self, forKey: .lockThreshold),
-            stableFrames: try container.decodeIfPresent(Int.self, forKey: .stableFrames),
-            context: try container.decodeIfPresent(Bool.self, forKey: .context),
-            spaceRatio: try container.decodeIfPresent(Double.self, forKey: .spaceRatio),
-            charGapRatio: try container.decodeIfPresent(Double.self, forKey: .charGapRatio),
-            lineGapRatio: try container.decodeIfPresent(Double.self, forKey: .lineGapRatio)
+            topK: try Self.decodePresent(
+                Int.self, forKey: .topK, from: container, expected: "an integer"
+            ),
+            lockThreshold: try Self.decodePresent(
+                Double.self, forKey: .lockThreshold, from: container, expected: "a number"
+            ),
+            stableFrames: try Self.decodePresent(
+                Int.self, forKey: .stableFrames, from: container, expected: "an integer"
+            ),
+            context: try Self.decodePresent(
+                Bool.self, forKey: .context, from: container, expected: "a boolean"
+            ),
+            spaceRatio: try Self.decodePresent(
+                Double.self, forKey: .spaceRatio, from: container, expected: "a number"
+            ),
+            charGapRatio: try Self.decodePresent(
+                Double.self, forKey: .charGapRatio, from: container, expected: "a number"
+            ),
+            lineGapRatio: try Self.decodePresent(
+                Double.self, forKey: .lineGapRatio, from: container, expected: "a number"
+            )
         )
+        try validate()
+    }
+
+    private static func decodePresent<T: Decodable>(
+        _ type: T.Type,
+        forKey key: CodingKeys,
+        from container: KeyedDecodingContainer<CodingKeys>,
+        expected: String
+    ) throws -> T? {
+        guard container.contains(key) else { return nil }
+        if try container.decodeNil(forKey: key) {
+            throw InkRecognitionOptionsError("\(key.rawValue) must be \(expected)")
+        }
+        do {
+            return try container.decode(type, forKey: key)
+        } catch {
+            throw InkRecognitionOptionsError("\(key.rawValue) must be \(expected)")
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
