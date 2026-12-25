@@ -267,7 +267,7 @@ final class BridgeProcessTests: XCTestCase {
         let pid = await waitForPID(in: pidFile)
         XCTAssertNotNil(pid)
 
-        weak let weakProcess = process
+        weak var weakProcess = process
         process = nil
         XCTAssertNil(weakProcess, "BridgeProcess should deinitialize")
 
