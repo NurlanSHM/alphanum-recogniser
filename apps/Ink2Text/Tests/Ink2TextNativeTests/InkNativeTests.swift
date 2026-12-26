@@ -1538,6 +1538,57 @@ final class InkNativeEvaluationTests: XCTestCase {
         XCTAssertEqual(fixture.notes, "note")
     }
 
+    func testDecodeFixtureRejectsUnknownFieldsAndInvalidExpected() throws {
+        let document = makeDocument(makeStroke("a", 10, 10, 10, 90))
+        let documentJSON = String(
+            data: try JSONEncoder().encode(document),
+            encoding: .utf8
+        )!
+
+        let unknown = #"{"expected":"H","unexpected":true,"document":\#(documentJSON)}"#
+        XCTAssertThrowsError(
+            try InkNativeEvaluation.decodeFixture(Data(unknown.utf8), recordIndex: 0)
+        ) { error in
+            XCTAssertTrue(error.localizedDescription.contains("unknown fixture field"))
+        }
+
+        for invalid in ["Hi\tthere", "café", "line\rbreak"] {
+            let expectedJSON = String(
+                data: try JSONEncoder().encode(invalid),
+                encoding: .utf8
+            )!
+            let line = #"{"expected":\#(expectedJSON),"document":\#(documentJSON)}"#
+            XCTAssertThrowsError(
+                try InkNativeEvaluation.decodeFixture(Data(line.utf8), recordIndex: 0)
+            ) { error in
+                XCTAssertTrue(error.localizedDescription.contains("expected"))
+            }
+        }
+    }
+
+    func testRunRejectsEmptyFixtureFile() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ink2text-eval-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let input = directory.appendingPathComponent("fixtures.jsonl")
+        let output = directory.appendingPathComponent("native.jsonl")
+        try "\n\n".write(to: input, atomically: true, encoding: .utf8)
+
+        do {
+            _ = try await InkNativeEvaluation.run(
+                inputURL: input,
+                outputURL: output,
+                classifier: FakeClassifier(rounds: []),
+                context: InkContextModel(),
+                options: InkRecognitionOptions(stableFrames: 1)
+            )
+            XCTFail("expected empty fixture file to be rejected")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("no fixtures"))
+        }
+    }
+
     func testEncodesEvaluationFixtureAsSingleJSONLine() throws {
         let document = makeDocument(makeStroke("a", 10, 10, 10, 90))
         let fixture = InkEvaluationFixture(
