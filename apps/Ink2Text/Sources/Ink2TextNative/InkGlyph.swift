@@ -153,8 +153,8 @@ public enum InkGlyphRenderer {
 
         let target = size - 2 * padding
         let scale = Double(target) / Double(max(cropped.width, cropped.height))
-        let newWidth = max(1, Int((Double(cropped.width) * scale).rounded()))
-        let newHeight = max(1, Int((Double(cropped.height) * scale).rounded()))
+        let newWidth = max(1, Self.pythonRounded(Double(cropped.width) * scale))
+        let newHeight = max(1, Self.pythonRounded(Double(cropped.height) * scale))
         var scaled = [UInt8](repeating: 0, count: newWidth * newHeight)
         scaled.withUnsafeMutableBytes { raw in
             guard let context = makeContext(
@@ -170,8 +170,8 @@ public enum InkGlyphRenderer {
         }
 
         let centre = massCentre(scaled, width: newWidth, height: newHeight)
-        var offsetX = Int((Double(size) / 2.0 - centre.x).rounded())
-        var offsetY = Int((Double(size) / 2.0 - centre.y).rounded())
+        var offsetX = Self.pythonRounded(Double(size) / 2.0 - centre.x)
+        var offsetY = Self.pythonRounded(Double(size) / 2.0 - centre.y)
         offsetX = max(0, min(size - newWidth, offsetX))
         offsetY = max(0, min(size - newHeight, offsetY))
 
@@ -188,9 +188,9 @@ public enum InkGlyphRenderer {
     }
 
     /// Python's `round()` uses half-to-even; Swift's default rounds half away
-    /// from zero. Brush widths are usually integers, but keep stroke widths
-    /// aligned with the Python renderer for exact halves.
-    private static func pythonRounded(_ value: Double) -> Int {
+    /// from zero. Use this for scaled dimensions, crop offsets, and stroke
+    /// widths so the native renderer stays aligned with Python at exact halves.
+    static func pythonRounded(_ value: Double) -> Int {
         let lower = Int(value.rounded(.down))
         let fraction = value - Double(lower)
         if fraction > 0.5 { return lower + 1 }
