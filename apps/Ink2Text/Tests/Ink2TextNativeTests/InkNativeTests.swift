@@ -978,6 +978,45 @@ final class InkCorrectionMemoryTests: XCTestCase {
         XCTAssertEqual(InkCorrectionMemory(path: path).count, 0)
     }
 
+    func testLoadSkipsIndividualMalformedPrototypes() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ink2text-native-memory-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("corrections.json")
+
+        var memory = InkCorrectionMemory(path: path)
+        try memory.record(
+            source: "doc:valid1",
+            feature: feature(active: 1),
+            char: "0",
+            created: 1
+        )
+        try memory.record(
+            source: "doc:valid2",
+            feature: feature(active: 2),
+            char: "1",
+            created: 2
+        )
+        let raw = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any]
+        )
+        let valid = try XCTUnwrap(raw["prototypes"] as? [[String: Any]])
+        XCTAssertEqual(valid.count, 2)
+        var badSource = valid[0]
+        badSource["source"] = 123
+        var badCreated = valid[1]
+        badCreated["created"] = "not-a-number"
+        var payload = raw
+        payload["prototypes"] = [valid[0], badSource, "not an object", valid[1], badCreated]
+        try JSONSerialization.data(withJSONObject: payload).write(to: path)
+
+        let loaded = InkCorrectionMemory(path: path)
+
+        XCTAssertNil(loaded.loadError)
+        XCTAssertEqual(loaded.count, 2)
+        XCTAssertEqual(loaded.stats().characters.map(\.char), ["0", "1"])
+    }
+
     func testRerankBoostsMatchingPrototypeAndHonoursTopK() throws {
         var memory = InkCorrectionMemory()
         try memory.record(source: "doc:c", feature: feature(active: 7), char: "0")

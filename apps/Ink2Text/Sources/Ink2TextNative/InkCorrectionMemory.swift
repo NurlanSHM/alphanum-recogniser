@@ -236,11 +236,6 @@ public struct InkCorrectionMemory: Sendable {
         return lower.isMultiple(of: 2) ? lower : lower + 1
     }
 
-    private struct FilePayload: Codable {
-        var version: Int
-        var prototypes: [FilePrototype]
-    }
-
     private struct FilePrototype: Codable {
         var source: String
         var char: String
@@ -248,11 +243,32 @@ public struct InkCorrectionMemory: Sendable {
         var created: Double?
     }
 
+    /// Decode array elements independently so one malformed prototype does not
+    /// discard every other valid entry, matching Python's per-entry skipping.
+    private struct LossyDecodable<Value: Decodable>: Decodable {
+        var value: Value?
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            value = try? container.decode(Value.self)
+        }
+    }
+
+    private struct FilePayload: Codable {
+        var version: Int
+        var prototypes: [FilePrototype]
+    }
+
+    private struct LoadedFilePayload: Decodable {
+        var version: Int
+        var prototypes: [LossyDecodable<FilePrototype>]
+    }
+
     private mutating func load(from path: URL) {
         guard let data = try? Data(contentsOf: path) else {
             return
         }
-        guard let payload = try? JSONDecoder().decode(FilePayload.self, from: data) else {
+        guard let payload = try? JSONDecoder().decode(LoadedFilePayload.self, from: data) else {
             loadError = "could not read correction memory"
             return
         }
@@ -261,7 +277,8 @@ public struct InkCorrectionMemory: Sendable {
             return
         }
 
-        for prototype in payload.prototypes {
+        for entry in payload.prototypes {
+            guard let prototype = entry.value else { continue }
             let created = prototype.created ?? 0.0
             guard !prototype.source.isEmpty,
                   InkASCII.isPredictable(prototype.char),
