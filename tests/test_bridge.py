@@ -346,5 +346,47 @@ class BridgeTests(unittest.TestCase):
         self.assertIn("error", json.loads(stderr.getvalue()))
 
 
+class TokenFileTests(unittest.TestCase):
+    def test_token_file_is_owner_only_and_tightens_existing_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "nested" / "bridge-token"
+            bridge._write_token_file(path, "first")
+            self.assertEqual(path.read_text(encoding="utf-8"), "first")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+            path.chmod(0o644)
+            bridge._write_token_file(path, "second")
+
+            self.assertEqual(path.read_text(encoding="utf-8"), "second")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_token_file_replaces_symlink_without_touching_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "target.txt"
+            target.write_text("keep", encoding="utf-8")
+            target.chmod(0o644)
+            path = Path(directory) / "bridge-token"
+            path.symlink_to(target)
+
+            bridge._write_token_file(path, "secret")
+
+            self.assertFalse(path.is_symlink())
+            self.assertEqual(path.read_text(encoding="utf-8"), "secret")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+
+    def test_token_write_failure_cleans_up_temporary_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bridge-token"
+            with mock.patch.object(
+                bridge.os, "replace", side_effect=OSError("disk full")
+            ):
+                with self.assertRaises(OSError):
+                    bridge._write_token_file(path, "secret")
+
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+
 if __name__ == "__main__":
     unittest.main()
