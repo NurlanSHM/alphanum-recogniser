@@ -137,6 +137,21 @@ final class DocumentTests: XCTestCase {
         XCTAssertEqual(document.strokes.first?.width, 6.5)
     }
 
+    func testDecodeRejectsExtraPointElements() throws {
+        let extra = Data(
+            #"{"canvas":{"width":100,"height":100},"strokes":[{"id":"s1","points":[[1,2,3,4]]}]}"#.utf8
+        )
+        XCTAssertThrowsError(try JSONDecoder().decode(InkCanvasDocument.self, from: extra))
+
+        let valid = Data(
+            #"{"canvas":{"width":100,"height":100},"strokes":[{"id":"s1","points":[[1,2],[3,4,5]]}]}"#.utf8
+        )
+        let document = try JSONDecoder().decode(InkCanvasDocument.self, from: valid)
+        XCTAssertEqual(document.strokes.first?.points.count, 2)
+        XCTAssertNil(document.strokes.first?.points[0].t)
+        XCTAssertEqual(document.strokes.first?.points[1].t, 5)
+    }
+
     func testDecodeRejectsExplicitNullStrokeWidthAndDocumentID() {
         let nullWidth = Data(
             #"{"canvas":{"width":100,"height":100},"strokes":[{"id":"s1","width":null,"points":[[1,2]]}]}"#.utf8
