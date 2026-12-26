@@ -20,19 +20,32 @@ private actor StubEngine: InkRecognitionEngine {
     var results: [InkRecognition]
     var delays: [Duration]
     var ignoresCancellation: Bool
+    var lockDelay: Duration
+    var unlockDelay: Duration
+    var correctionsDelay: Duration
 
     init(
         result: InkRecognition = StubEngine.sample,
         delay: Duration = .zero,
         results: [InkRecognition] = [],
         delays: [Duration] = [],
-        ignoresCancellation: Bool = false
+        ignoresCancellation: Bool = false,
+        lockDelay: Duration = .zero,
+        unlockDelay: Duration = .zero,
+        correctionsDelay: Duration = .zero
     ) {
         self.result = result
         self.delay = delay
         self.results = results
         self.delays = delays
         self.ignoresCancellation = ignoresCancellation
+        self.lockDelay = lockDelay
+        self.unlockDelay = unlockDelay
+        self.correctionsDelay = correctionsDelay
+    }
+
+    func setUnlockDelay(_ delay: Duration) {
+        unlockDelay = delay
     }
 
     func health() async throws -> BridgeHealth {
@@ -50,6 +63,9 @@ private actor StubEngine: InkRecognitionEngine {
     ) async throws {
         lockCalls += 1
         lockDocuments.append(documentID)
+        if lockDelay > .zero {
+            try await Task.sleep(for: lockDelay)
+        }
         locks[characterID] = char
         learnedCorrections[characterID] = char
         events.append("lock:\(characterID)=\(char)")
@@ -58,6 +74,9 @@ private actor StubEngine: InkRecognitionEngine {
     func unlockCharacter(documentID: String, characterID: String) async throws {
         unlockCalls += 1
         unlockDocuments.append(documentID)
+        if unlockDelay > .zero {
+            try await Task.sleep(for: unlockDelay)
+        }
         locks.removeValue(forKey: characterID)
         learnedCorrections.removeValue(forKey: characterID)
         events.append("unlock:\(characterID)")
@@ -65,6 +84,9 @@ private actor StubEngine: InkRecognitionEngine {
 
     func corrections() async throws -> CorrectionSummary {
         correctionCalls += 1
+        if correctionsDelay > .zero {
+            try await Task.sleep(for: correctionsDelay)
+        }
         var counts: [String: Int] = [:]
         for char in learnedCorrections.values {
             counts[char, default: 0] += 1
@@ -425,6 +447,121 @@ final class StudioModelTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(180))
         XCTAssertEqual(model.text, "Z")
         XCTAssertEqual(model.modelView?.character.candidates, allCandidates)
+    }
+
+    func testLockCompletingAfterReconnectStillAppliesToNewEngine() async throws {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(
+            EnginePreference.nativeCoreML.rawValue,
+            forKey: StudioModel.enginePreferenceDefaultsKey
+        )
+        let first = StubEngine(lockDelay: .milliseconds(150))
+        let second = StubEngine()
+        let sequence = TestEngineSequence([first, second])
+        let modelURL = URL(fileURLWithPath: "/tmp/inknet_byclass.mlpackage")
+        let model = StudioModel(
+            defaults: defaults,
+            modelLookup: { _ in modelURL },
+            nativeEngineFactory: { _ in sequence.next() },
+            bridgeLauncher: { _ in
+                throw TestFailure(message: "bridge must not launch")
+            }
+        )
+        model.debounce = .milliseconds(10)
+        model.addStroke(points: stroke())
+        await model.connectIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(model.text, "A")
+        let characterID = try XCTUnwrap(model.selectedCharacter?.id)
+        let documentID = model.documentID
+
+        let lockTask = Task { await model.chooseCharacter("0") }
+        try await Task.sleep(for: .milliseconds(30))
+        model.disconnect()
+        await model.connectIfNeeded()
+        await lockTask.value
+        try await Task.sleep(for: .milliseconds(180))
+
+        let secondLocks = await second.lockCalls
+        let secondDocuments = await second.lockDocuments
+        let secondLockState = await second.locks
+        XCTAssertEqual(secondLocks, 1)
+        XCTAssertEqual(secondDocuments, [documentID])
+        XCTAssertEqual(secondLockState, [characterID: "0"])
+        XCTAssertEqual(model.manualLocks, [characterID: "0"])
+        XCTAssertEqual(model.text, "0")
+        model.shutdown()
+    }
+
+    func testLockReleasedDuringReconnectUnlocksNewEngine() async throws {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(
+            EnginePreference.nativeCoreML.rawValue,
+            forKey: StudioModel.enginePreferenceDefaultsKey
+        )
+        let first = StubEngine()
+        let second = StubEngine()
+        let sequence = TestEngineSequence([first, second])
+        let modelURL = URL(fileURLWithPath: "/tmp/inknet_byclass.mlpackage")
+        let model = StudioModel(
+            defaults: defaults,
+            modelLookup: { _ in modelURL },
+            nativeEngineFactory: { _ in sequence.next() },
+            bridgeLauncher: { _ in
+                throw TestFailure(message: "bridge must not launch")
+            }
+        )
+        model.debounce = .milliseconds(10)
+        model.addStroke(points: stroke())
+        await model.connectIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        await model.chooseCharacter("0")
+        try await Task.sleep(for: .milliseconds(160))
+        XCTAssertEqual(model.text, "0")
+        let characterID = try XCTUnwrap(model.selectedCharacter?.id)
+        let documentID = model.documentID
+        await first.setUnlockDelay(.milliseconds(150))
+
+        let releaseTask = Task { await model.releaseLock() }
+        try await Task.sleep(for: .milliseconds(30))
+        model.disconnect()
+        await model.connectIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        await releaseTask.value
+        try await Task.sleep(for: .milliseconds(180))
+
+        let secondLocks = await second.lockCalls
+        let secondUnlocks = await second.unlockCalls
+        let secondUnlockDocuments = await second.unlockDocuments
+        let secondLockState = await second.locks
+        XCTAssertEqual(secondLocks, 1)
+        XCTAssertEqual(secondUnlocks, 1)
+        XCTAssertEqual(secondUnlockDocuments, [documentID])
+        XCTAssertTrue(secondLockState.isEmpty)
+        XCTAssertTrue(model.manualLocks.isEmpty)
+        XCTAssertEqual(model.text, "A")
+        XCTAssertEqual(model.selectedCharacter?.id, characterID)
+        model.shutdown()
+    }
+
+    func testStaleCorrectionRefreshIsIgnoredAfterDisconnect() async throws {
+        let engine = StubEngine(correctionsDelay: .milliseconds(150))
+        try await engine.lockCharacter(
+            documentID: "doc",
+            characterID: "c:1",
+            char: "0"
+        )
+        let model = StudioModel(engine: engine)
+
+        let refreshTask = Task { await model.refreshCorrections() }
+        try await Task.sleep(for: .milliseconds(30))
+        model.disconnect()
+        await refreshTask.value
+
+        XCTAssertNil(model.correctionSummary)
+        XCTAssertEqual(model.learnedCorrectionCount, 0)
     }
 
     func testDebounceMillisecondsRoundTrips() {
