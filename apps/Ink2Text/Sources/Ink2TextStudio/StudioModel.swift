@@ -682,10 +682,28 @@ public final class StudioModel {
         documentID targetDocument: String,
         generation: Int
     ) async throws -> Bool {
+        var applied = false
+        let stale = appliedManualLocks
+            .filter { manualLocks[$0.key] != $0.value }
+            .sorted { $0.key < $1.key }
+        for (characterID, _) in stale {
+            guard documentID == targetDocument,
+                  generation == recognitionGeneration,
+                  !Task.isCancelled else { return applied }
+            try await engine.unlockCharacter(
+                documentID: targetDocument,
+                characterID: characterID
+            )
+            guard documentID == targetDocument,
+                  generation == recognitionGeneration,
+                  !Task.isCancelled else { return applied }
+            appliedManualLocks.removeValue(forKey: characterID)
+            applied = true
+        }
+
         let pending = manualLocks
             .filter { appliedManualLocks[$0.key] != $0.value }
             .sorted { $0.key < $1.key }
-        var applied = false
         for (characterID, char) in pending {
             guard documentID == targetDocument,
                   generation == recognitionGeneration,
@@ -730,6 +748,7 @@ public final class StudioModel {
     private func lockSelectedCharacter(_ char: String) async {
         guard let engine, let character = selectedCharacter else { return }
         let targetDocument = documentID
+        let generation = connectionGeneration
         do {
             try await engine.lockCharacter(
                 documentID: targetDocument,
@@ -737,17 +756,25 @@ public final class StudioModel {
                 char: char
             )
             guard documentID == targetDocument else { return }
-            lastError = nil
-            selectedCharacterID = character.id
-            appliedManualLocks[character.id] = char
+            let sameConnection = generation == connectionGeneration
+            if sameConnection {
+                lastError = nil
+                selectedCharacterID = character.id
+                appliedManualLocks[character.id] = char
+            }
             if manualLocks[character.id] != char {
                 manualLocks[character.id] = char
                 markDirty(force: true)
             }
-            await refreshCorrections()
+            if sameConnection {
+                await refreshCorrections()
+                guard documentID == targetDocument,
+                      generation == connectionGeneration else { return }
+            }
             scheduleRecognition(immediately: true)
         } catch {
-            guard documentID == targetDocument else { return }
+            guard documentID == targetDocument,
+                  generation == connectionGeneration else { return }
             lastError = error.localizedDescription
         }
     }
@@ -756,22 +783,31 @@ public final class StudioModel {
     public func releaseLock() async {
         guard let engine, let character = selectedCharacter else { return }
         let targetDocument = documentID
+        let generation = connectionGeneration
         do {
             try await engine.unlockCharacter(
                 documentID: targetDocument,
                 characterID: character.id
             )
             guard documentID == targetDocument else { return }
-            lastError = nil
-            selectedCharacterID = character.id
-            appliedManualLocks.removeValue(forKey: character.id)
+            let sameConnection = generation == connectionGeneration
+            if sameConnection {
+                lastError = nil
+                selectedCharacterID = character.id
+                appliedManualLocks.removeValue(forKey: character.id)
+            }
             if manualLocks.removeValue(forKey: character.id) != nil {
                 markDirty(force: true)
             }
-            await refreshCorrections()
+            if sameConnection {
+                await refreshCorrections()
+                guard documentID == targetDocument,
+                      generation == connectionGeneration else { return }
+            }
             scheduleRecognition(immediately: true)
         } catch {
-            guard documentID == targetDocument else { return }
+            guard documentID == targetDocument,
+                  generation == connectionGeneration else { return }
             lastError = error.localizedDescription
         }
     }
@@ -782,8 +818,11 @@ public final class StudioModel {
             correctionSummary = nil
             return
         }
+        let generation = connectionGeneration
         do {
-            correctionSummary = try await engine.corrections()
+            let summary = try await engine.corrections()
+            guard generation == connectionGeneration else { return }
+            correctionSummary = summary
         } catch {
             // Statistics are diagnostic; a transient failure should not
             // interrupt recognition or erase the last known summary.
@@ -794,19 +833,24 @@ public final class StudioModel {
     public func clearLearnedCorrections() async {
         guard let engine else { return }
         let targetDocument = documentID
+        let generation = connectionGeneration
         do {
             try await engine.clearCorrections()
-            guard documentID == targetDocument else {
+            guard generation == connectionGeneration else { return }
+            lastError = nil
+            if documentID != targetDocument {
                 await refreshCorrections()
                 return
             }
-            lastError = nil
             await refreshCorrections()
+            guard documentID == targetDocument,
+                  generation == connectionGeneration else { return }
             if !strokes.isEmpty {
                 scheduleRecognition(immediately: true)
             }
         } catch {
-            guard documentID == targetDocument else { return }
+            guard documentID == targetDocument,
+                  generation == connectionGeneration else { return }
             lastError = error.localizedDescription
         }
     }
