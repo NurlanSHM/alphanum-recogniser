@@ -352,6 +352,16 @@ final class InkGlyphRendererTests: XCTestCase {
         XCTAssertEqual(InkGlyphRenderer.render(cluster, padding: 40), blank)
         XCTAssertTrue(InkGlyphRenderer.render(cluster, padding: 0).pixels.contains { $0 > 0 })
     }
+
+    func testRendererRoundsHalvesToEvenLikePython() {
+        XCTAssertEqual(InkGlyphRenderer.pythonRounded(22.5), 22)
+        XCTAssertEqual(InkGlyphRenderer.pythonRounded(23.5), 24)
+        XCTAssertEqual(InkGlyphRenderer.pythonRounded(2.5), 2)
+        XCTAssertEqual(InkGlyphRenderer.pythonRounded(3.5), 4)
+        XCTAssertEqual(InkGlyphRenderer.pythonRounded(-0.5), 0)
+        XCTAssertEqual(InkGlyphRenderer.pythonRounded(-1.5), -2)
+        XCTAssertEqual(InkGlyphRenderer.pythonRounded(-2.5), -2)
+    }
 }
 
 final class InkDecoderTests: XCTestCase {
