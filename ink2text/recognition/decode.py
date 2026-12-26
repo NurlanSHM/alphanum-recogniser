@@ -172,6 +172,8 @@ class ContextModel:
             score += self._token_score(token, sentence_start)
             if any(char.isalpha() for char in token):
                 sentence_start = _ends_sentence(token)
+            elif _ends_sentence(token):
+                sentence_start = True
             start = index
         score += self._token_score(chars[start:], sentence_start)
 

@@ -600,6 +600,40 @@ final class InkDecoderTests: XCTestCase {
         )
     }
 
+    func testStandaloneSentencePunctuationResetsSentenceStart() {
+        let context = InkContextModel(
+            trigrams: ["zzz": 0.0],
+            classPenalty: 0,
+            casePenalty: 0,
+            uppercasePenalty: 0,
+            initialUppercasePenalty: 0,
+            midSentenceInitialUppercasePenalty: 1.0,
+            mixedCasePenalty: 0
+        )
+        let spaces = Array(repeating: false, count: 5) + [true, true]
+            + Array(repeating: false, count: 4)
+        let standalone = context.scoreSequence(
+            ["H", "e", "l", "l", "o", "!", "W", "o", "r", "l", "d"],
+            spacesBefore: spaces
+        )
+        let resumed = context.scoreSequence(
+            ["H", "e", "l", "l", "o", "x", "W", "o", "r", "l", "d"],
+            spacesBefore: spaces
+        )
+        let comma = context.scoreSequence(
+            ["H", "e", "l", "l", "o", ",", "W", "o", "r", "l", "d"],
+            spacesBefore: spaces
+        )
+
+        XCTAssertEqual(standalone, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(
+            resumed,
+            -context.midSentenceInitialUppercasePenalty,
+            accuracy: 1e-9
+        )
+        XCTAssertEqual(comma, resumed, accuracy: 1e-9)
+    }
+
     func testPrefixBonusGuidesPartialWords() {
         let context = InkContextModel(
             words: ["hello"],

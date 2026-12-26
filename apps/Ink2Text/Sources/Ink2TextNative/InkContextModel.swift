@@ -133,6 +133,8 @@ public struct InkContextModel: Sendable {
             score += tokenScore(token, sentenceStart: sentenceStart)
             if token.joined().contains(where: \.isLetter) {
                 sentenceStart = endsSentence(token)
+            } else if endsSentence(token) {
+                sentenceStart = true
             }
             start = index
         }
