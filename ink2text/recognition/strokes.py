@@ -155,7 +155,10 @@ class InkDocument:
             if not isinstance(raw, dict):
                 raise DocumentError(f"strokes[{index}] must be an object")
 
-            stroke_id = str(raw.get("id", f"s{index}"))
+            raw_id = raw.get("id", f"s{index}")
+            if not isinstance(raw_id, str):
+                raise DocumentError(f"strokes[{index}].id must be a string")
+            stroke_id = raw_id
             if not stroke_id:
                 raise DocumentError(f"strokes[{index}].id must not be empty")
             if stroke_id in seen_ids:
@@ -175,14 +178,14 @@ class InkDocument:
 
             points: list[Point] = []
             for point_index, raw_point in enumerate(raw_points):
-                if not isinstance(raw_point, (list, tuple)) or len(raw_point) < 2:
+                if not isinstance(raw_point, (list, tuple)) or len(raw_point) not in (2, 3):
                     raise DocumentError(
                         f"strokes[{index}].points[{point_index}] must be [x, y] or [x, y, t]"
                     )
                 x = _finite(raw_point[0], f"strokes[{index}].points[{point_index}].x")
                 y = _finite(raw_point[1], f"strokes[{index}].points[{point_index}].y")
                 t = None
-                if len(raw_point) >= 3 and raw_point[2] is not None:
+                if len(raw_point) == 3 and raw_point[2] is not None:
                     t = _finite(raw_point[2], f"strokes[{index}].points[{point_index}].t")
                 points.append(Point(x, y, t))
 

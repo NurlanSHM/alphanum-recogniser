@@ -46,6 +46,23 @@ class DocumentTests(unittest.TestCase):
         with self.assertRaises(DocumentError):
             InkDocument.from_json({"canvas": {"width": 10, "height": 10}, "strokes": [{}]})
 
+    def test_rejects_non_string_stroke_ids_and_extra_point_elements(self):
+        for bad_id in (123, None, True, 1.5):
+            payload = make_document(make_stroke("s1", 10, 20, 30, 40)).to_json()
+            payload["strokes"][0]["id"] = bad_id
+            with self.subTest(bad_id=bad_id):
+                with self.assertRaisesRegex(DocumentError, "id must be a string"):
+                    InkDocument.from_json(payload)
+
+        payload = make_document(make_stroke("s1", 10, 20, 30, 40)).to_json()
+        payload["strokes"][0]["points"][0] = [10, 20, 30, 40]
+        with self.assertRaisesRegex(DocumentError, r"must be \[x, y\] or \[x, y, t\]"):
+            InkDocument.from_json(payload)
+
+        payload = make_document(make_stroke("s1", 10, 20, 30, 40)).to_json()
+        del payload["strokes"][0]["id"]
+        self.assertEqual(InkDocument.from_json(payload).strokes[0].id, "s0")
+
 
 if __name__ == "__main__":
     unittest.main()

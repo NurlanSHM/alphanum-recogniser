@@ -44,6 +44,14 @@ extension InkPoint: Codable {
         let x = try container.decode(Double.self)
         let y = try container.decode(Double.self)
         let t = container.isAtEnd ? nil : try container.decodeIfPresent(Double.self)
+        guard container.isAtEnd else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(
+                    codingPath: container.codingPath,
+                    debugDescription: "point must be [x, y] or [x, y, t]"
+                )
+            )
+        }
         self.init(x: x, y: y, t: t)
     }
 
