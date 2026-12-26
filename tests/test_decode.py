@@ -383,6 +383,61 @@ class DecodeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     store.force_lock(char_id, char)
 
+    def test_lock_store_validates_configuration_and_observations(self):
+        invalid_configs = [
+            {"threshold": True},
+            {"threshold": "0.95"},
+            {"threshold": float("nan")},
+            {"threshold": 1.1},
+            {"stable_frames": True},
+            {"stable_frames": 2.0},
+            {"stable_frames": "2"},
+            {"stable_frames": 0},
+        ]
+        for kwargs in invalid_configs:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    LockStore(**kwargs)
+
+        store = LockStore(threshold=0.95, stable_frames=2)
+        self.assertEqual(store.observe("c1", "H", 0.99), ("H", False, False))
+        before = store.snapshot()
+        invalid_observations = [
+            ("", "H", 0.99, {}),
+            (123, "H", 0.99, {}),
+            ("c1", "AB", 0.99, {}),
+            ("c1", " ", 0.99, {}),
+            ("c1", "\n", 0.99, {}),
+            ("c1", 1, 0.99, {}),
+            ("c1", "H", 1.2, {}),
+            ("c1", "H", float("nan"), {}),
+            ("c1", "H", True, {}),
+            ("c1", "H", 0.99, {"evidence_char": "HO"}),
+            ("c1", "H", 0.99, {"evidence_char": 123}),
+            ("c1", "H", 0.99, {"evidence_confidence": -0.1}),
+            ("c1", "H", 0.99, {"threshold": 1.1}),
+            ("c1", "H", 0.99, {"threshold": True}),
+            ("c1", "H", 0.99, {"threshold": float("nan")}),
+            ("c1", "H", 0.99, {"stable_frames": 0}),
+            ("c1", "H", 0.99, {"stable_frames": True}),
+            ("c1", "H", 0.99, {"stable_frames": 1.0}),
+        ]
+        for char_id, char, confidence, extra in invalid_observations:
+            with self.subTest(char_id=char_id, char=char, confidence=confidence, extra=extra):
+                with self.assertRaises(ValueError):
+                    store.observe(char_id, char, confidence, **extra)
+        self.assertEqual(store.snapshot(), before)
+
+        self.assertEqual(
+            store.observe("c1", "H", 0.5, threshold=0.5, stable_frames=1),
+            ("H", True, False),
+        )
+
+        reset_store = LockStore(threshold=0.95, stable_frames=2)
+        reset_store.observe("c1", "H", 0.99)
+        self.assertEqual(reset_store.observe("c1", "", 0.0), ("", False, False))
+        self.assertEqual(reset_store.observe("c1", "H", 0.99), ("H", False, False))
+
 
 class GeometryPriorTests(unittest.TestCase):
     def test_single_uniform_and_tiny_lines_are_neutral(self):

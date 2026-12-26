@@ -236,6 +236,38 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             RecognitionOptions.from_dict({"top_k": 0})
 
+    def test_direct_options_reject_wrong_types_and_non_finite_values(self):
+        invalid = [
+            {"top_k": True},
+            {"top_k": 5.0},
+            {"top_k": "5"},
+            {"lock_threshold": True},
+            {"lock_threshold": "0.9"},
+            {"lock_threshold": float("nan")},
+            {"lock_threshold": float("inf")},
+            {"stable_frames": True},
+            {"stable_frames": 2.0},
+            {"stable_frames": "2"},
+            {"space_ratio": True},
+            {"space_ratio": "0.6"},
+            {"char_gap_ratio": float("nan")},
+            {"line_gap_ratio": float("inf")},
+        ]
+        for kwargs in invalid:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    RecognitionOptions(**kwargs)
+
+        options = RecognitionOptions(
+            top_k=1,
+            lock_threshold=1,
+            stable_frames=10,
+            space_ratio=2,
+            char_gap_ratio=0,
+            line_gap_ratio=1,
+        )
+        self.assertEqual(options.top_k, 1)
+
     def test_default_options_match_segmentation_defaults(self):
         options = RecognitionOptions()
         self.assertEqual(options.space_ratio, DEFAULT_SPACE_RATIO)
