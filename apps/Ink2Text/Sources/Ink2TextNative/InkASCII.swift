@@ -12,7 +12,8 @@ public enum InkASCII {
     public static let predictable: Set<String> = Set(printable.dropFirst())
 
     public static func isPredictable(_ char: String) -> Bool {
-        guard char.count == 1, let scalar = char.unicodeScalars.first else {
+        let scalars = char.unicodeScalars
+        guard scalars.count == 1, let scalar = scalars.first else {
             return false
         }
         return (0x21...0x7E).contains(scalar.value)
@@ -24,7 +25,8 @@ public enum InkASCII {
 
     /// Return the opposite-case ASCII letter, or nil for non-letters.
     public static func swapCase(_ char: String) -> String? {
-        guard char.count == 1, let scalar = char.unicodeScalars.first else {
+        let scalars = char.unicodeScalars
+        guard scalars.count == 1, let scalar = scalars.first else {
             return nil
         }
         switch scalar.value {

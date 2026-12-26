@@ -720,8 +720,7 @@ public final class StudioModel {
     /// Lock the selected character to any printable non-space ASCII glyph,
     /// including one the model did not propose.
     public func chooseCharacter(_ raw: String) async {
-        guard raw.count == 1, let scalar = raw.unicodeScalars.first,
-              (0x21...0x7E).contains(scalar.value) else {
+        guard InkASCII.isPredictable(raw) else {
             lastError = "Enter one printable ASCII character (not a space)."
             return
         }
