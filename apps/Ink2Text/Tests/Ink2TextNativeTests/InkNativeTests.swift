@@ -317,6 +317,21 @@ final class InkSegmenterTests: XCTestCase {
     }
 }
 
+final class InkASCIIHelpersTests: XCTestCase {
+    func testPrintableASCIIHelpersRejectMultiScalarGraphemes() {
+        XCTAssertTrue(InkASCII.isPredictable("A"))
+        XCTAssertTrue(InkASCII.isPredictable("!"))
+        XCTAssertFalse(InkASCII.isPredictable(" "))
+        XCTAssertFalse(InkASCII.isPredictable("a\u{0301}"))
+        XCTAssertFalse(InkASCII.isPredictable("é"))
+        XCTAssertNil(InkASCII.swapCase("a\u{0301}"))
+        XCTAssertNil(InkASCII.swapCase("A\u{0301}"))
+        XCTAssertEqual(InkASCII.swapCase("a"), "A")
+        XCTAssertEqual(InkASCII.swapCase("Z"), "z")
+        XCTAssertNil(InkASCII.swapCase("0"))
+    }
+}
+
 final class InkGlyphRendererTests: XCTestCase {
     func testRendererPreservesTopDownOrientation() {
         let cluster = InkSegmenter.segment(

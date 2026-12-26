@@ -1012,7 +1012,7 @@ final class StudioModelTests: XCTestCase {
         model.addStroke(points: stroke())
         try await Task.sleep(for: .milliseconds(180))
 
-        for input in ["", " ", "AB", "é", "\t"] {
+        for input in ["", " ", "AB", "é", "a\u{0301}", "\t"] {
             await model.chooseCharacter(input)
             XCTAssertNotNil(model.lastError, "expected rejection for \(input.debugDescription)")
         }
