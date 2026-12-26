@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -537,6 +538,8 @@ def summarize_engine_results(
     confusion_limit: int = DEFAULT_CONFUSION_LIMIT,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
     """Build metrics and per-fixture results from precomputed predictions."""
+    if not isinstance(predictions, dict):
+        raise ValueError("predictions must be an object keyed by fixture id")
     expected: list[str] = []
     predicted: list[str] = []
     results: list[dict[str, object]] = []
@@ -544,13 +547,29 @@ def summarize_engine_results(
         row = predictions.get(fixture.id)
         if row is None:
             raise ValueError(f"missing native prediction for fixture {fixture.id}")
+        if not isinstance(row, dict):
+            raise ValueError(f"prediction for fixture {fixture.id} is not an object")
         text = row.get("text")
         if not isinstance(text, str):
             raise ValueError(f"prediction for fixture {fixture.id} is not a string")
         edits = _align(fixture.expected, text)
         distance = sum(1 for edit in edits if edit.kind != "match")
         warnings = row.get("warnings", [])
+        if not isinstance(warnings, list) or not all(
+            isinstance(warning, str) for warning in warnings
+        ):
+            raise ValueError(
+                f"prediction warnings for fixture {fixture.id} must be a list of strings"
+            )
         latency = row.get("latency_ms", 0.0)
+        if (
+            isinstance(latency, bool)
+            or not isinstance(latency, (int, float))
+            or not math.isfinite(latency)
+        ):
+            raise ValueError(
+                f"prediction latency for fixture {fixture.id} must be a finite number"
+            )
         expected.append(fixture.expected)
         predicted.append(text)
         results.append(
@@ -565,10 +584,8 @@ def summarize_engine_results(
                     if fixture.expected
                     else (0.0 if distance == 0 else 1.0)
                 ),
-                "warnings": list(warnings) if isinstance(warnings, list) else [],
-                "latency_ms": round(float(latency), 3)
-                if isinstance(latency, (int, float))
-                else 0.0,
+                "warnings": list(warnings),
+                "latency_ms": round(float(latency), 3),
                 "tags": list(fixture.tags),
             }
         )
@@ -693,6 +710,42 @@ def run_native_evaluator(
     return predictions
 
 
+def _result_texts(
+    results: Sequence[dict[str, object]],
+    fixtures: Sequence[EvaluationFixture],
+    label: str,
+) -> dict[str, str]:
+    texts: dict[str, str] = {}
+    for index, row in enumerate(results):
+        if not isinstance(row, dict):
+            raise ValueError(f"{label} result {index} is not an object")
+        fixture_id = row.get("id")
+        if not isinstance(fixture_id, str) or not fixture_id:
+            raise ValueError(f"{label} result {index} has no non-empty string id")
+        if fixture_id in texts:
+            raise ValueError(f"{label} results contain duplicate id: {fixture_id}")
+        text = row.get("predicted")
+        if not isinstance(text, str):
+            raise ValueError(f"{label} result for {fixture_id} has no predicted string")
+        texts[fixture_id] = text
+    expected_ids = {fixture.id for fixture in fixtures}
+    missing = [fixture.id for fixture in fixtures if fixture.id not in texts]
+    if missing:
+        raise ValueError(
+            f"{label} results are missing fixture(s): "
+            + ", ".join(missing[:5])
+            + (" ..." if len(missing) > 5 else "")
+        )
+    unexpected = sorted(set(texts) - expected_ids)
+    if unexpected:
+        raise ValueError(
+            f"{label} results contain unexpected fixture id(s): "
+            + ", ".join(unexpected[:5])
+            + (" ..." if len(unexpected) > 5 else "")
+        )
+    return texts
+
+
 def compare_engines(
     fixtures: Sequence[EvaluationFixture],
     python_results: Sequence[dict[str, object]],
@@ -701,17 +754,23 @@ def compare_engines(
     mismatch_limit: int | None = None,
 ) -> dict[str, object]:
     """Compare per-fixture Python and native predicted texts."""
-    python_by_id = {str(row["id"]): str(row["predicted"]) for row in python_results}
-    native_by_id = {str(row["id"]): str(row["predicted"]) for row in native_results}
+    if mismatch_limit is not None and (
+        isinstance(mismatch_limit, bool)
+        or not isinstance(mismatch_limit, int)
+        or mismatch_limit < 0
+    ):
+        raise ValueError("mismatch_limit must be a non-negative integer")
+    python_by_id = _result_texts(python_results, fixtures, "Python")
+    native_by_id = _result_texts(native_results, fixtures, "native")
     mismatches: list[dict[str, object]] = []
     edit_distance = 0
     for fixture in fixtures:
-        left = python_by_id.get(fixture.id)
-        right = native_by_id.get(fixture.id)
+        left = python_by_id[fixture.id]
+        right = native_by_id[fixture.id]
         if left == right:
             continue
         distance = sum(
-            1 for edit in _align(left or "", right or "") if edit.kind != "match"
+            1 for edit in _align(left, right) if edit.kind != "match"
         )
         edit_distance += distance
         mismatches.append(
@@ -746,15 +805,32 @@ _BASELINE_CHECKS: tuple[tuple[tuple[str, ...], str, bool], ...] = (
 )
 
 
-def _metric_value(metrics: object, path: tuple[str, ...]) -> float:
+def _metric_value(metrics: object, path: tuple[str, ...]) -> float | None:
     value: object = metrics
     for key in path:
-        if not isinstance(value, dict) or key not in value:
-            raise ValueError(f"missing metric: {'.'.join(path)}")
+        if not isinstance(value, dict):
+            raise ValueError(f"metric parent is not an object: {'.'.join(path)}")
+        if key not in value:
+            return None
         value = value[key]
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"metric is not numeric: {'.'.join(path)}")
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
+        raise ValueError(f"metric is not a finite number: {'.'.join(path)}")
     return float(value)
+
+
+def _report_fixture_ids(report: dict[str, object], label: str) -> list[str]:
+    raw_ids = report.get("fixture_ids")
+    if not isinstance(raw_ids, list) or not all(
+        isinstance(item, str) and item for item in raw_ids
+    ):
+        raise ValueError(f"{label} must contain a fixture_ids list of non-empty strings")
+    if len(set(raw_ids)) != len(raw_ids):
+        raise ValueError(f"{label} fixture_ids contain duplicates")
+    return sorted(raw_ids)
 
 
 def compare_to_baseline(
@@ -764,10 +840,17 @@ def compare_to_baseline(
     tolerance: float = 0.0,
 ) -> dict[str, object]:
     """Check a report's primary metrics against an earlier local report."""
-    if tolerance < 0:
-        raise ValueError("tolerance must not be negative")
-    current_ids = sorted(str(item) for item in report.get("fixture_ids", []))
-    baseline_ids = sorted(str(item) for item in baseline.get("fixture_ids", []))
+    if not isinstance(report, dict) or not isinstance(baseline, dict):
+        raise ValueError("report and baseline must be objects")
+    if (
+        isinstance(tolerance, bool)
+        or not isinstance(tolerance, (int, float))
+        or not math.isfinite(tolerance)
+        or tolerance < 0
+    ):
+        raise ValueError("tolerance must be a finite non-negative number")
+    current_ids = _report_fixture_ids(report, "report")
+    baseline_ids = _report_fixture_ids(baseline, "baseline")
     compatible = current_ids == baseline_ids
     current_metrics = report.get("metrics")
     baseline_metrics = baseline.get("metrics")
@@ -776,10 +859,9 @@ def compare_to_baseline(
     if not isinstance(current_metrics, dict) or not isinstance(baseline_metrics, dict):
         raise ValueError("report and baseline must contain metrics objects")
     for path, name, lower_is_better in _BASELINE_CHECKS:
-        try:
-            current = _metric_value(current_metrics, path)
-            previous = _metric_value(baseline_metrics, path)
-        except ValueError:
+        current = _metric_value(current_metrics, path)
+        previous = _metric_value(baseline_metrics, path)
+        if current is None or previous is None:
             continue
         delta = _rounded(current - previous)
         if lower_is_better:
@@ -797,6 +879,8 @@ def compare_to_baseline(
         checks.append(row)
         if regressed:
             regressions.append(row)
+    if not checks:
+        raise ValueError("report and baseline have no comparable metrics")
     if not compatible:
         regressions.append(
             {

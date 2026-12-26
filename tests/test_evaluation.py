@@ -14,6 +14,7 @@ from unittest import mock
 
 from ink2text import evaluation
 from ink2text.evaluation import (
+    EvaluationFixture,
     FixtureError,
     compare_engines,
     compare_to_baseline,
@@ -414,6 +415,64 @@ class BaselineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare_to_baseline(worse, baseline, tolerance=-0.1)
 
+    def test_rejects_malformed_fixture_ids_and_tolerances(self):
+        baseline = self._report(["a"], ["cat"], ["cat"])
+
+        bad_ids = [
+            "a",
+            None,
+            4,
+            ["a", 4],
+            ["a", ""],
+            ["a", "a"],
+        ]
+        for fixture_ids in bad_ids:
+            with self.subTest(fixture_ids=fixture_ids):
+                report = self._report(["a"], ["cat"], ["cat"])
+                report["fixture_ids"] = fixture_ids
+                with self.assertRaisesRegex(ValueError, "fixture_ids"):
+                    compare_to_baseline(report, baseline)
+
+        with self.assertRaisesRegex(ValueError, "fixture_ids"):
+            compare_to_baseline({"metrics": baseline["metrics"]}, baseline)
+        with self.assertRaisesRegex(ValueError, "must be objects"):
+            compare_to_baseline([], baseline)
+
+        for tolerance in (float("nan"), float("inf"), float("-inf"), -0.1):
+            with self.subTest(tolerance=tolerance):
+                with self.assertRaisesRegex(ValueError, "tolerance"):
+                    compare_to_baseline(baseline, baseline, tolerance=tolerance)
+        for tolerance in (True, "0.1"):
+            with self.subTest(tolerance=tolerance):
+                with self.assertRaisesRegex(ValueError, "tolerance"):
+                    compare_to_baseline(baseline, baseline, tolerance=tolerance)
+
+    def test_rejects_malformed_metrics_and_keeps_legacy_missing_metrics(self):
+        baseline = self._report(["a"], ["cat"], ["cat"])
+        for value in (float("nan"), float("inf"), True, "0.0"):
+            with self.subTest(value=value):
+                report = self._report(["a"], ["cat"], ["cat"])
+                report["metrics"]["cer"] = value
+                with self.assertRaisesRegex(ValueError, "finite number"):
+                    compare_to_baseline(report, baseline)
+
+        malformed_parent = self._report(["a"], ["cat"], ["cat"])
+        malformed_parent["metrics"]["spacing"] = "bad"
+        with self.assertRaisesRegex(ValueError, "not an object"):
+            compare_to_baseline(malformed_parent, baseline)
+
+        with self.assertRaisesRegex(ValueError, "no comparable metrics"):
+            compare_to_baseline(
+                {"fixture_ids": ["a"], "metrics": {}},
+                {"fixture_ids": ["a"], "metrics": {}},
+            )
+
+        legacy = self._report(["a"], ["cat"], ["cat"])
+        del legacy["metrics"]["spacing"]
+        result = compare_to_baseline(baseline, legacy)
+        self.assertTrue(result["ok"])
+        self.assertNotIn("spacing.f1", [row["metric"] for row in result["checks"]])
+
 
 class NativeParityTests(unittest.TestCase):
     def _fixture_file(self, directory: str) -> Path:
@@ -528,6 +587,80 @@ class NativeParityTests(unittest.TestCase):
                 run_native_evaluator(
                     fixtures_path, fixtures, bad_helper, model, RecognitionOptions()
                 )
+
+    def test_summarize_validates_prediction_rows(self):
+        fixture = EvaluationFixture(
+            id="one",
+            expected="H",
+            document=make_document(make_stroke("a", 10, 10, 10, 90)),
+        )
+        with self.assertRaisesRegex(ValueError, "predictions must be an object"):
+            summarize_engine_results([fixture], [])
+        with self.assertRaisesRegex(ValueError, "not an object"):
+            summarize_engine_results([fixture], {"one": "H"})
+        with self.assertRaisesRegex(ValueError, "not a string"):
+            summarize_engine_results([fixture], {"one": {"text": 4}})
+        for warnings in ("none", [1], None):
+            with self.subTest(warnings=warnings):
+                with self.assertRaisesRegex(ValueError, "warnings"):
+                    summarize_engine_results(
+                        [fixture], {"one": {"text": "H", "warnings": warnings}}
+                    )
+        for latency in (float("nan"), float("inf"), True, "1.5"):
+            with self.subTest(latency=latency):
+                with self.assertRaisesRegex(ValueError, "latency"):
+                    summarize_engine_results(
+                        [fixture], {"one": {"text": "H", "latency_ms": latency}}
+                    )
+
+        metrics, results = summarize_engine_results(
+            [fixture], {"one": {"text": "H"}}
+        )
+        self.assertEqual(metrics["exact_match"], 1)
+        self.assertEqual(results[0]["warnings"], [])
+        self.assertEqual(results[0]["latency_ms"], 0.0)
+
+        metrics, results = summarize_engine_results(
+            [fixture],
+            {"one": {"text": "H", "warnings": ["kept"], "latency_ms": 1.25}},
+        )
+        self.assertEqual(metrics["exact_match"], 1)
+        self.assertEqual(results[0]["warnings"], ["kept"])
+        self.assertEqual(results[0]["latency_ms"], 1.25)
+
+    def test_compare_engines_validates_both_result_lists(self):
+        fixture = EvaluationFixture(
+            id="one",
+            expected="H",
+            document=make_document(make_stroke("a", 10, 10, 10, 90)),
+        )
+        good = [{"id": "one", "predicted": "H"}]
+        with self.assertRaisesRegex(ValueError, "Python results are missing"):
+            compare_engines([fixture], [], good)
+        with self.assertRaisesRegex(ValueError, "native results are missing"):
+            compare_engines([fixture], good, [])
+        with self.assertRaisesRegex(ValueError, "duplicate id"):
+            compare_engines(
+                [fixture],
+                [{"id": "one", "predicted": "H"}, {"id": "one", "predicted": "H"}],
+                good,
+            )
+        with self.assertRaisesRegex(ValueError, "unexpected fixture"):
+            compare_engines(
+                [fixture],
+                good + [{"id": "two", "predicted": "H"}],
+                good,
+            )
+        for row, pattern in (
+            ("bad", "not an object"),
+            ({"id": "", "predicted": "H"}, "non-empty string id"),
+            ({"id": "one", "predicted": 4}, "no predicted string"),
+        ):
+            with self.subTest(row=row):
+                with self.assertRaisesRegex(ValueError, pattern):
+                    compare_engines([fixture], [row], good)
+        with self.assertRaisesRegex(ValueError, "mismatch_limit"):
+            compare_engines([fixture], good, good, mismatch_limit=-1)
 
     def test_summary_reports_parity_and_baseline(self):
         report = {
