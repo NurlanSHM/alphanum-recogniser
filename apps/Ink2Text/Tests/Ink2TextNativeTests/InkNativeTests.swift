@@ -338,6 +338,20 @@ final class InkGlyphRendererTests: XCTestCase {
         XCTAssertGreaterThan(topLeft, 0)
         XCTAssertGreaterThan(topLeft, topRight)
     }
+
+    func testRendererRejectsSizesAndPaddingOutsideFixedBuffer() {
+        let cluster = InkSegmenter.segment(
+            makeDocument(makeStroke("a", 10, 10, 10, 90))
+        )[0].characters[0]
+        let blank = InkGlyph(pixels: [UInt8](repeating: 0, count: InkGlyph.pixelCount))
+
+        XCTAssertTrue(InkGlyphRenderer.render(cluster).pixels.contains { $0 > 0 })
+        XCTAssertEqual(InkGlyphRenderer.render(cluster, size: 32), blank)
+        XCTAssertEqual(InkGlyphRenderer.render(cluster, size: 128), blank)
+        XCTAssertEqual(InkGlyphRenderer.render(cluster, padding: -4), blank)
+        XCTAssertEqual(InkGlyphRenderer.render(cluster, padding: 40), blank)
+        XCTAssertTrue(InkGlyphRenderer.render(cluster, padding: 0).pixels.contains { $0 > 0 })
+    }
 }
 
 final class InkDecoderTests: XCTestCase {

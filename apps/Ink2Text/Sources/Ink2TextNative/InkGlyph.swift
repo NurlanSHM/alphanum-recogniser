@@ -66,12 +66,18 @@ public struct InkGlyph: Equatable, Hashable, Sendable {
 
 /// Renders stroke clusters using the same framing as the Python renderer.
 public enum InkGlyphRenderer {
+    /// Render a cluster into the fixed 64x64 `InkGlyph` input format.
+    ///
+    /// `InkGlyph` always stores a 64x64 buffer, so non-64 sizes and negative
+    /// padding are rejected with a blank glyph instead of indexing past it.
     public static func render(
         _ cluster: InkCharCluster,
         size: Int = InkGlyph.size,
         padding: Int = 2
     ) -> InkGlyph {
-        guard size > 2 * padding else {
+        guard size == InkGlyph.size,
+              padding >= 0,
+              size > 2 * padding else {
             return InkGlyph(pixels: [UInt8](repeating: 0, count: InkGlyph.pixelCount))
         }
 
