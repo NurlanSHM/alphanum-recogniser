@@ -3,8 +3,9 @@ import Ink2TextCore
 
 /// One labelled whole-canvas fixture from a local evaluation JSONL file.
 ///
-/// The fixture schema is owned by `ink2text/evaluation.py`; unknown metadata
-/// fields such as `tags`, `source`, and `notes` are ignored here.
+/// The fixture schema is owned by `ink2text/evaluation.py`. Unknown fields are
+/// rejected at decode time, matching the Python harness rather than being
+/// silently ignored.
 public struct InkEvaluationFixture: Codable, Equatable, Sendable {
     public var id: String?
     public var expected: String
@@ -12,6 +13,29 @@ public struct InkEvaluationFixture: Codable, Equatable, Sendable {
     public var tags: [String]?
     public var source: String?
     public var notes: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case expected
+        case document
+        case tags
+        case source
+        case notes
+    }
+
+    private struct AnyCodingKey: CodingKey {
+        var stringValue: String
+        var intValue: Int?
+
+        init?(stringValue: String) {
+            self.stringValue = stringValue
+            self.intValue = nil
+        }
+
+        init?(intValue: Int) {
+            return nil
+        }
+    }
 
     public init(
         id: String? = nil,
@@ -27,6 +51,45 @@ public struct InkEvaluationFixture: Codable, Equatable, Sendable {
         self.tags = tags
         self.source = source
         self.notes = notes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.container(keyedBy: AnyCodingKey.self)
+        let allowed: Set<String> = [
+            CodingKeys.id.rawValue,
+            CodingKeys.expected.rawValue,
+            CodingKeys.document.rawValue,
+            CodingKeys.tags.rawValue,
+            CodingKeys.source.rawValue,
+            CodingKeys.notes.rawValue,
+        ]
+        let unknown = raw.allKeys
+            .map(\.stringValue)
+            .filter { !allowed.contains($0) }
+            .sorted()
+        guard unknown.isEmpty else {
+            throw InkNativeError(
+                "unknown fixture field(s): \(unknown.joined(separator: ", "))"
+            )
+        }
+
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(String.self, forKey: .id)
+        expected = try container.decode(String.self, forKey: .expected)
+        document = try container.decode(InkCanvasDocument.self, forKey: .document)
+        tags = try container.decodeIfPresent([String].self, forKey: .tags)
+        source = try container.decodeIfPresent(String.self, forKey: .source)
+        notes = try container.decodeIfPresent(String.self, forKey: .notes)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(id, forKey: .id)
+        try container.encode(expected, forKey: .expected)
+        try container.encode(document, forKey: .document)
+        try container.encodeIfPresent(tags, forKey: .tags)
+        try container.encodeIfPresent(source, forKey: .source)
+        try container.encodeIfPresent(notes, forKey: .notes)
     }
 
     /// Validate the ground-truth text exactly as `ink2text.evaluation` does:
@@ -101,6 +164,7 @@ public enum InkNativeEvaluation {
         } catch {
             throw InkNativeError("invalid fixture JSON: \(error.localizedDescription)")
         }
+        try InkEvaluationFixture.validateExpected(fixture.expected)
         let id: String
         if let rawID = fixture.id {
             guard !rawID.isEmpty else {
@@ -170,6 +234,9 @@ public enum InkNativeEvaluation {
                     latencyMS: result.latencyMS
                 )
             )
+        }
+        guard !predictions.isEmpty else {
+            throw InkNativeError("fixture file contains no fixtures: \(inputURL.path)")
         }
 
         let encoder = JSONEncoder()
