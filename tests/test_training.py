@@ -99,6 +99,47 @@ class EmnistLayoutTests(unittest.TestCase):
             self.assertFalse(trainer._valid_idx(bad, images=True))
             self.assertFalse(trainer._valid_idx(root / "missing.idx", images=False))
 
+    def test_idx_validation_matches_loader_sizes_and_dimensions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            images_path = root / "images.idx"
+            labels_path = root / "labels.idx"
+            _write_images(images_path, np.ones((2, 3, 4), dtype=np.uint8))
+            _write_labels(labels_path, [0, 1])
+            self.assertTrue(trainer._valid_idx(images_path, images=True))
+            self.assertTrue(trainer._valid_idx(labels_path, images=False))
+
+            images_path.write_bytes(images_path.read_bytes() + b"\x00")
+            labels_path.write_bytes(labels_path.read_bytes() + b"\x00")
+            self.assertFalse(trainer._valid_idx(images_path, images=True))
+            self.assertFalse(trainer._valid_idx(labels_path, images=False))
+            with self.assertRaisesRegex(ValueError, "wrong size"):
+                trainer.load_idx_images(images_path)
+            with self.assertRaisesRegex(ValueError, "wrong size"):
+                trainer.load_idx_labels(labels_path)
+
+            zero_count = root / "empty.idx"
+            zero_count.write_bytes(struct.pack(">IIII", 0x00000803, 0, 28, 28))
+            self.assertFalse(trainer._valid_idx(zero_count, images=True))
+            with self.assertRaisesRegex(ValueError, "no samples"):
+                trainer.load_idx_images(zero_count)
+
+            zero_labels = root / "empty-labels.idx"
+            zero_labels.write_bytes(struct.pack(">II", 0x00000801, 0))
+            self.assertFalse(trainer._valid_idx(zero_labels, images=False))
+            with self.assertRaisesRegex(ValueError, "no samples"):
+                trainer.load_idx_labels(zero_labels)
+
+            for count, rows, cols in ((2, 0, 4), (2, 3, 0)):
+                empty_axis = root / f"images-{rows}-{cols}.idx"
+                empty_axis.write_bytes(
+                    struct.pack(">IIII", 0x00000803, count, rows, cols)
+                )
+                with self.subTest(rows=rows, cols=cols):
+                    self.assertFalse(trainer._valid_idx(empty_axis, images=True))
+                    with self.assertRaisesRegex(ValueError, "dimensions"):
+                        trainer.load_idx_images(empty_axis)
+
     def test_byclass_characters_map_into_95_class_space(self) -> None:
         self.assertEqual(len(trainer.BYCLASS_CHARS), 62)
         self.assertEqual(trainer.BYCLASS_CHARS[0], "0")

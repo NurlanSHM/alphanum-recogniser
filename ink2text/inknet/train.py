@@ -97,10 +97,12 @@ def _valid_idx(path: Path, *, images: bool) -> bool:
                 if len(dims) < 8:
                     return False
                 rows, cols = struct.unpack(">II", dims)
+                if rows == 0 or cols == 0:
+                    return False
                 expected = 16 + count * rows * cols
             else:
                 expected = 8 + count
-        return path.stat().st_size >= expected
+        return path.stat().st_size == expected
     except OSError:
         return False
 
@@ -170,10 +172,14 @@ def load_idx_images(path: Path) -> np.ndarray:
         magic, count, rows, cols = struct.unpack(">IIII", header)
         if magic != 0x00000803:
             raise ValueError(f"not an IDX image file: {path}")
+        if count == 0:
+            raise ValueError(f"IDX image file contains no samples: {path}")
+        if rows == 0 or cols == 0:
+            raise ValueError(f"IDX image dimensions must be positive: {path}")
         raw = handle.read()
     expected = count * rows * cols
     if len(raw) != expected:
-        raise ValueError(f"IDX image file is truncated: {path}")
+        raise ValueError(f"IDX image file has wrong size: {path}")
     images = np.frombuffer(raw, dtype=np.uint8).reshape(count, rows, cols)
     # EMNIST stores each glyph transposed relative to normal reading orientation.
     return np.transpose(images, (0, 2, 1)).copy()
@@ -187,9 +193,11 @@ def load_idx_labels(path: Path) -> np.ndarray:
         magic, count = struct.unpack(">II", header)
         if magic != 0x00000801:
             raise ValueError(f"not an IDX label file: {path}")
+        if count == 0:
+            raise ValueError(f"IDX label file contains no samples: {path}")
         raw = handle.read()
     if len(raw) != count:
-        raise ValueError(f"IDX label file is truncated: {path}")
+        raise ValueError(f"IDX label file has wrong size: {path}")
     return np.frombuffer(raw, dtype=np.uint8).copy()
 
 
