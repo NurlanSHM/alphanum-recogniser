@@ -9,6 +9,7 @@ from ink2text.recognition.engine import (
     Engine,
     RecognitionOptions,
     UnavailableClassifier,
+    _lock_key_parts,
 )
 from ink2text.recognition.segment import (
     DEFAULT_CHAR_GAP_RATIO,
@@ -225,6 +226,34 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(engine.correction_stats(), {"count": 0, "characters": []})
         self.assertEqual(engine.recognize(document).text, "0")
         self.assertEqual(engine.recognize(later).text, "O")
+
+    def test_lock_keys_escape_delimiters_without_collisions(self):
+        self.assertEqual(_lock_key_parts("doc-1", "c:a"), "doc-1:c:a")
+        self.assertEqual(
+            _lock_key_parts("doc-1", "c:h-hump,h-stem"),
+            "doc-1:c:h-hump,h-stem",
+        )
+        self.assertEqual(_lock_key_parts("", "c:a"), "c:a")
+        self.assertNotEqual(
+            _lock_key_parts("a", "c:b:c:d"),
+            _lock_key_parts("a:c:b", "c:d"),
+        )
+        self.assertEqual(
+            _lock_key_parts("a", "c:b:c:d"),
+            "a:c:b%3Ac%3Ad",
+        )
+        self.assertEqual(
+            _lock_key_parts("a:c:b", "c:d"),
+            "a%3Ac%3Ab:c:d",
+        )
+        self.assertNotEqual(
+            _lock_key_parts("", "c:x"),
+            _lock_key_parts("c", "x"),
+        )
+        self.assertNotEqual(
+            _lock_key_parts("a%3Ab", "c:x"),
+            _lock_key_parts("a:b", "c:x"),
+        )
 
     def test_options_validation(self):
         with self.assertRaises(ValueError):

@@ -14,6 +14,19 @@ MIN_JOIN_OVERLAP_RATIO = 0.25
 MAX_LINE_SPAN_FACTOR = 1.6
 
 
+def _escape_identifier(value: str) -> str:
+    """Percent-escape cluster-ID delimiters while keeping ordinary IDs readable."""
+    return value.replace("%", "%25").replace(":", "%3A").replace(",", "%2C")
+
+
+def _cluster_id(stroke_ids: list[str]) -> str:
+    ordered = sorted(
+        stroke_ids,
+        key=lambda value: value.encode("utf-8", "surrogatepass"),
+    )
+    return "c:" + ",".join(_escape_identifier(value) for value in ordered)
+
+
 @dataclass
 class CharCluster:
     id: str
@@ -177,7 +190,7 @@ def _build_line(
     for indices in groups.values():
         cluster_strokes = [strokes[index] for index in indices]
         cluster_box = _union_boxes([line_boxes[index] for index in indices])
-        cluster_id = "c:" + ",".join(sorted(stroke.id for stroke in cluster_strokes))
+        cluster_id = _cluster_id([stroke.id for stroke in cluster_strokes])
         clusters.append(CharCluster(cluster_id, cluster_strokes, cluster_box))
 
     clusters.sort(key=lambda cluster: (cluster.bbox.x1, cluster.bbox.y1))
