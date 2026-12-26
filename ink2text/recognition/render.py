@@ -12,6 +12,8 @@ from .strokes import InkDocument
 
 DEFAULT_CROP_SIZE = 64
 MAX_EXPORT_SIZE = 8192
+MAX_CROP_DIMENSION = 4096
+MAX_CROP_PIXELS = MAX_CROP_DIMENSION * MAX_CROP_DIMENSION
 
 
 def render_cluster(
@@ -21,6 +23,12 @@ def render_cluster(
     padding: int = 2,
 ) -> Image.Image:
     """Render one character cluster as a centred, white-on-black crop."""
+    if isinstance(size, bool) or not isinstance(size, int):
+        raise ValueError("size must be an integer")
+    if isinstance(padding, bool) or not isinstance(padding, int):
+        raise ValueError("padding must be an integer")
+    if padding < 0:
+        raise ValueError("padding must not be negative")
     if size <= 2 * padding:
         raise ValueError("size must be larger than twice the padding")
 
@@ -30,6 +38,14 @@ def render_cluster(
     y0 = math.floor(box.y1 - margin)
     width = max(1, math.ceil(box.x2 + margin) - x0)
     height = max(1, math.ceil(box.y2 + margin) - y0)
+    if (
+        width > MAX_CROP_DIMENSION
+        or height > MAX_CROP_DIMENSION
+        or width * height > MAX_CROP_PIXELS
+    ):
+        raise ValueError(
+            f"cluster crop is limited to {MAX_CROP_DIMENSION}x{MAX_CROP_DIMENSION} pixels"
+        )
 
     canvas = Image.new("L", (width, height), 0)
     draw = ImageDraw.Draw(canvas)
@@ -74,8 +90,14 @@ def render_document(
     color: int = 0,
 ) -> Image.Image:
     """Render the whole document as a normal black-on-white image."""
-    if scale <= 0:
-        raise ValueError("scale must be greater than zero")
+    if (
+        isinstance(scale, bool)
+        or not isinstance(scale, (int, float))
+        or not math.isfinite(scale)
+        or scale <= 0
+    ):
+        raise ValueError("scale must be a finite number greater than zero")
+    scale = float(scale)
 
     width = max(1, int(round(document.width * scale)))
     height = max(1, int(round(document.height * scale)))
