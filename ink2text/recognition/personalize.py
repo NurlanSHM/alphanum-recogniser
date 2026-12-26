@@ -90,6 +90,18 @@ class Prototype:
         }
 
 
+def _finite_timestamp(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("created must be a finite number")
+    try:
+        timestamp = float(value)
+    except OverflowError as error:
+        raise ValueError("created must be a finite number") from error
+    if not math.isfinite(timestamp):
+        raise ValueError("created must be a finite number")
+    return timestamp
+
+
 class CorrectionMemory:
     """Thread-safe local store of corrected character prototypes."""
 
@@ -131,9 +143,7 @@ class CorrectionMemory:
         if not isinstance(char, str) or not is_predictable(char):
             raise ValueError("char must be a single printable, non-space character")
         values = _validate_feature(feature)
-        timestamp = time.time() if created is None else float(created)
-        if not math.isfinite(timestamp):
-            raise ValueError("created must be a finite number")
+        timestamp = time.time() if created is None else _finite_timestamp(created)
 
         with self._mutex:
             if source in self._items:
@@ -232,7 +242,8 @@ class CorrectionMemory:
         except (OSError, ValueError) as error:
             self.load_error = str(error)
             return
-        if not isinstance(raw, dict) or raw.get("version") != MEMORY_VERSION:
+        version = raw.get("version") if isinstance(raw, dict) else None
+        if type(version) is not int or version != MEMORY_VERSION:
             self.load_error = "unsupported correction memory format"
             return
         prototypes = raw.get("prototypes")
@@ -265,9 +276,7 @@ class CorrectionMemory:
                             raise ValueError("prototype feature value is invalid")
                         scaled.append(float(value) / 255.0)
                     values = _validate_feature(scaled)
-                    timestamp = float(created)
-                    if not math.isfinite(timestamp):
-                        raise ValueError("prototype created value is invalid")
+                    timestamp = _finite_timestamp(created)
                 except (TypeError, ValueError):
                     continue
                 if source in self._items:
