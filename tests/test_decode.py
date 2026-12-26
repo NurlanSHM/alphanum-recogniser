@@ -256,6 +256,29 @@ class DecodeTests(unittest.TestCase):
             - context.initial_uppercase_penalty,
         )
 
+    def test_standalone_sentence_punctuation_resets_sentence_start(self):
+        context = ContextModel(
+            frozenset(),
+            trigrams={"zzz": 0.0},
+            class_penalty=0.0,
+            case_penalty=0.0,
+            uppercase_penalty=0.0,
+            initial_uppercase_penalty=0.0,
+            mid_sentence_initial_uppercase_penalty=1.0,
+            mixed_case_penalty=0.0,
+        )
+        spaces = [False] * 5 + [True, True] + [False] * 4
+        standalone = context.score_sequence(list("Hello!World"), spaces)
+        resumed = context.score_sequence(list("HelloxWorld"), spaces)
+        comma = context.score_sequence(list("Hello,World"), spaces)
+
+        self.assertAlmostEqual(standalone, 0.0)
+        self.assertAlmostEqual(
+            resumed,
+            -context.mid_sentence_initial_uppercase_penalty,
+        )
+        self.assertAlmostEqual(comma, resumed)
+
     def test_prefix_bonus_guides_partial_words(self):
         context = ContextModel(frozenset({"hello"}), trigrams={"zzz": 0.0})
 
