@@ -370,16 +370,44 @@ class _LockState:
     manual: bool = False
 
 
+def _validate_character_id(char_id: object) -> str:
+    if not isinstance(char_id, str) or not char_id:
+        raise ValueError("character id must not be empty")
+    return char_id
+
+
+def _validate_threshold(value: object, name: str = "threshold") -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number")
+    threshold = float(value)
+    if not math.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
+        raise ValueError(f"{name} must be between 0 and 1")
+    return threshold
+
+
+def _validate_probability(value: object, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number")
+    probability = float(value)
+    if not math.isfinite(probability) or not 0.0 <= probability <= 1.0:
+        raise ValueError(f"{name} must be between 0 and 1")
+    return probability
+
+
+def _validate_stable_frames(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("stable_frames must be an integer")
+    if value < 1:
+        raise ValueError("stable_frames must be at least 1")
+    return value
+
+
 class LockStore:
     """Freeze characters once they are confident and stable across calls."""
 
     def __init__(self, threshold: float = 0.95, stable_frames: int = 2) -> None:
-        if not 0.0 <= threshold <= 1.0:
-            raise ValueError("threshold must be between 0 and 1")
-        if stable_frames < 1:
-            raise ValueError("stable_frames must be at least 1")
-        self.threshold = threshold
-        self.stable_frames = stable_frames
+        self.threshold = _validate_threshold(threshold)
+        self.stable_frames = _validate_stable_frames(stable_frames)
         self._state: dict[str, _LockState] = {}
         self._mutex = threading.RLock()
 
@@ -400,8 +428,7 @@ class LockStore:
         stale and later observations never rewrite them.  Call ``release`` to
         return the character to automatic locking.
         """
-        if not isinstance(char_id, str) or not char_id:
-            raise ValueError("character id must not be empty")
+        _validate_character_id(char_id)
         if not isinstance(char, str) or not is_predictable(char):
             raise ValueError("char must be a single printable, non-space character")
         with self._mutex:
@@ -425,6 +452,28 @@ class LockStore:
         Returns ``(effective_char, locked, stale)``.  A locked character is
         never replaced, but it is marked stale when the model disagrees.
         """
+        _validate_character_id(char_id)
+        if not isinstance(char, str) or (
+            char and not is_predictable(char)
+        ):
+            raise ValueError(
+                "char must be empty or a single printable, non-space character"
+            )
+        confidence = _validate_probability(confidence, "confidence")
+        if evidence_char is not None and (
+            not isinstance(evidence_char, str) or not is_predictable(evidence_char)
+        ):
+            raise ValueError(
+                "evidence_char must be a single printable, non-space character"
+            )
+        if evidence_confidence is not None:
+            evidence_confidence = _validate_probability(
+                evidence_confidence, "evidence_confidence"
+            )
+        if threshold is not None:
+            threshold = _validate_threshold(threshold)
+        if stable_frames is not None:
+            stable_frames = _validate_stable_frames(stable_frames)
         threshold_value = self.threshold if threshold is None else threshold
         stable_value = self.stable_frames if stable_frames is None else stable_frames
         with self._mutex:

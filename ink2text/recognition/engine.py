@@ -62,16 +62,21 @@ class RecognitionOptions:
     line_gap_ratio: float = DEFAULT_LINE_GAP_RATIO
 
     def __post_init__(self) -> None:
-        if not 1 <= self.top_k <= 20:
+        top_k = _as_int(self.top_k, "top_k")
+        if not 1 <= top_k <= 20:
             raise ValueError("top_k must be between 1 and 20")
-        if self.lock_threshold is not None and not 0.0 <= self.lock_threshold <= 1.0:
-            raise ValueError("lock_threshold must be between 0 and 1")
-        if self.stable_frames is not None and not 1 <= self.stable_frames <= 10:
-            raise ValueError("stable_frames must be between 1 and 10")
+        if self.lock_threshold is not None:
+            threshold = _as_float(self.lock_threshold, "lock_threshold")
+            if not 0.0 <= threshold <= 1.0:
+                raise ValueError("lock_threshold must be between 0 and 1")
+        if self.stable_frames is not None:
+            frames = _as_int(self.stable_frames, "stable_frames")
+            if not 1 <= frames <= 10:
+                raise ValueError("stable_frames must be between 1 and 10")
         if not isinstance(self.context, bool):
             raise ValueError("context must be a boolean")
         for name in ("space_ratio", "char_gap_ratio", "line_gap_ratio"):
-            value = getattr(self, name)
+            value = _as_float(getattr(self, name), name)
             if not 0.0 <= value <= 2.0:
                 raise ValueError(f"{name} must be between 0 and 2")
 
