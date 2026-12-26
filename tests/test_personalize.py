@@ -98,8 +98,10 @@ class CorrectionMemoryTests(unittest.TestCase):
             with self.subTest(source=source, char=char):
                 with self.assertRaises(ValueError):
                     memory.record(source, feature, char)
-        with self.assertRaises(ValueError):
-            memory.record("doc:c", _feature(0), "0", created=float("nan"))
+        for created in (True, "5", 10**400, float("inf"), float("nan")):
+            with self.subTest(created=created):
+                with self.assertRaises(ValueError):
+                    memory.record("doc:c", _feature(0), "0", created=created)
         self.assertEqual(len(memory), 0)
 
     def test_replaces_same_source_and_prunes_oldest(self):
@@ -147,6 +149,62 @@ class CorrectionMemoryTests(unittest.TestCase):
 
             path.write_text(json.dumps({"version": 99, "prototypes": []}), encoding="utf-8")
             self.assertEqual(len(CorrectionMemory(path)), 0)
+
+    def test_load_rejects_non_integer_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "corrections.json"
+            for version in (True, 1.0, "1"):
+                with self.subTest(version=version):
+                    path.write_text(
+                        json.dumps({"version": version, "prototypes": []}),
+                        encoding="utf-8",
+                    )
+                    memory = CorrectionMemory(path)
+                    self.assertEqual(len(memory), 0)
+                    self.assertIsNotNone(memory.load_error)
+
+    def test_load_skips_prototypes_with_invalid_timestamps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "corrections.json"
+            valid_feature = [int(round(value * 255)) for value in _feature(2)]
+            invalid_feature = [int(round(value * 255)) for value in _feature(3)]
+            raw = {
+                "version": 1,
+                "prototypes": [
+                    {
+                        "source": "bad-overflow",
+                        "char": "1",
+                        "feature": invalid_feature,
+                        "created": 10**400,
+                    },
+                    {
+                        "source": "bad-bool",
+                        "char": "2",
+                        "feature": invalid_feature,
+                        "created": True,
+                    },
+                    {
+                        "source": "bad-string",
+                        "char": "3",
+                        "feature": invalid_feature,
+                        "created": "5",
+                    },
+                    {
+                        "source": "ok",
+                        "char": "0",
+                        "feature": valid_feature,
+                        "created": 10.0,
+                    },
+                ],
+            }
+            path.write_text(json.dumps(raw), encoding="utf-8")
+
+            memory = CorrectionMemory(path)
+
+            self.assertEqual(len(memory), 1)
+            self.assertEqual(
+                memory.stats()["characters"], [{"char": "0", "count": 1}]
+            )
 
     def test_rerank_boosts_matching_prototype_and_honours_top_k(self):
         memory = CorrectionMemory()
