@@ -202,6 +202,31 @@ class FixtureLoadingTests(unittest.TestCase):
             with self.assertRaisesRegex(FixtureError, "file not found"):
                 load_fixtures(Path(directory) / "missing.jsonl")
 
+    def test_handles_unicode_line_separators_and_limits_fixture_id_length(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "separator.jsonl"
+            record = json.loads(_fixture_line("sample-1", "H"))
+            record["notes"] = "before\u2028after"
+            path.write_text(
+                json.dumps(record, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            fixtures = load_fixtures(path)
+            self.assertEqual(len(fixtures), 1)
+            self.assertEqual(fixtures[0].notes, "before\u2028after")
+
+            too_long = Path(directory) / "long-id.jsonl"
+            too_long.write_text(_fixture_line("x" * 201, "H") + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(FixtureError, "at most 200 characters"):
+                load_fixtures(too_long)
+
+            boundary = Path(directory) / "boundary-id.jsonl"
+            boundary.write_text(
+                _fixture_line("x" * 200, "H") + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(len(load_fixtures(boundary)), 1)
+
 
 class ScoreTests(unittest.TestCase):
     def test_perfect_multiline_and_spacing_metrics(self):
@@ -429,6 +454,52 @@ class NativeParityTests(unittest.TestCase):
             self.assertEqual(parity["exact"], 1)
             self.assertEqual(parity["mismatches"][0]["id"], "two")
             self.assertEqual(parity["mismatches"][0]["distance"], 1)
+
+    def test_native_output_with_unicode_line_separator_is_parsed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixtures_path = self._fixture_file(directory)
+            fixtures = load_fixtures(fixtures_path)
+            helper = root / "unicode-native"
+            helper.write_text(
+                "\n".join(
+                    [
+                        f"#!{sys.executable}",
+                        "import argparse, json",
+                        "parser = argparse.ArgumentParser()",
+                        "parser.add_argument('--model')",
+                        "parser.add_argument('--input')",
+                        "parser.add_argument('--output')",
+                        "parser.add_argument('--options-json')",
+                        "args = parser.parse_args()",
+                        "rows = [",
+                        "    {'id': 'one', 'text': 'H' + chr(0x2028) + 'i'},",
+                        "    {'id': 'two', 'text': 'Hi'},",
+                        "]",
+                        "with open(args.output, 'w', encoding='utf-8') as handle:",
+                        "    for row in rows:",
+                        "        handle.write(",
+                        "            json.dumps(row, ensure_ascii=False) + '\\n'",
+                        "        )",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            helper.chmod(helper.stat().st_mode | stat.S_IXUSR)
+            model = root / "model.mlpackage"
+            model.mkdir()
+
+            predictions = run_native_evaluator(
+                fixtures_path,
+                fixtures,
+                helper,
+                model,
+                RecognitionOptions(),
+            )
+
+            self.assertEqual(set(predictions), {"one", "two"})
+            self.assertEqual(predictions["one"]["text"], "H\u2028i")
 
     def test_rejects_bad_helpers_models_and_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
