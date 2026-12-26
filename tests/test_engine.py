@@ -306,6 +306,41 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(engine.recognize(document).text, "A")
         self.assertEqual(disabled.calls, 2)
 
+    def test_prediction_cache_accepts_more_crops_than_its_capacity(self):
+        classifier = FakeClassifier(
+            [[("H", 0.99)], [("i", 0.98)]],
+            [[("H", 0.99)]],
+        )
+        classifier.cache_predictions = True
+        engine = Engine(classifier, prediction_cache_size=1)
+        document = make_document(
+            make_stroke("a", 10, 10, 10, 90),
+            make_stroke("b", 100, 10, 120, 90),
+        )
+
+        first = engine.recognize(document, RecognitionOptions(stable_frames=1))
+        self.assertEqual(first.text, "H i")
+        self.assertEqual(classifier.image_counts, [2])
+
+        repeated = engine.recognize(document, RecognitionOptions(stable_frames=1))
+        self.assertEqual(repeated.text, "H i")
+        self.assertEqual(classifier.image_counts, [2, 1])
+
+    def test_prediction_cache_deduplicates_identical_crops_in_one_request(self):
+        from PIL import Image
+
+        classifier = FakeClassifier([[("H", 0.99)]])
+        classifier.cache_predictions = True
+        engine = Engine(classifier, prediction_cache_size=1)
+        crop = Image.new("L", (64, 64), 0)
+
+        first, second = engine._predict([crop, crop])
+
+        self.assertEqual(first, [("H", 0.99)])
+        self.assertEqual(second, [("H", 0.99)])
+        self.assertEqual(classifier.calls, 1)
+        self.assertEqual(classifier.image_counts, [1])
+
     def test_prediction_cache_tracks_a_replaced_classifier(self):
         first = FakeClassifier([[("H", 0.99)]])
         first.cache_predictions = True

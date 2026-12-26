@@ -262,6 +262,7 @@ class Engine:
             seen.add(key)
             missing.append((key, image))
 
+        fresh: dict[tuple[tuple[int, int], bytes], tuple[Candidate, ...]] = {}
         if missing:
             raw = self.classifier.predict([image for _, image in missing])
             if len(raw) != len(missing):
@@ -269,16 +270,24 @@ class Engine:
                     f"classifier returned {len(raw)} results for {len(missing)} crops"
                 )
             for (key, _), row in zip(missing, raw):
-                self._predictions[key] = tuple(row)
-                self._predictions.move_to_end(key)
-                while len(self._predictions) > self._prediction_cache_size:
-                    self._predictions.popitem(last=False)
+                fresh[key] = tuple(row)
 
+        # Materialize every result before trimming the LRU cache. A single
+        # request may contain more distinct crops than the cache can hold, and
+        # evicting while reading would drop keys still needed by this request.
         results: list[list[Candidate]] = []
         for key in keys:
-            row = self._predictions[key]
-            self._predictions.move_to_end(key)
+            row = fresh.get(key)
+            if row is None:
+                row = self._predictions[key]
             results.append(list(row))
+
+        for key in keys:
+            if key in fresh:
+                self._predictions[key] = fresh[key]
+            self._predictions.move_to_end(key)
+        while len(self._predictions) > self._prediction_cache_size:
+            self._predictions.popitem(last=False)
         return results
 
     def recognize(
