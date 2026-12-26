@@ -36,6 +36,12 @@ DEFAULT_PARITY_MISMATCH_LIMIT = 0
 NATIVE_EVAL_PRODUCT = "ink2text-native-eval"
 
 _FIXTURE_KEYS = {"id", "expected", "document", "tags", "source", "notes"}
+MAX_FIXTURE_ID_LENGTH = 200
+
+
+def _jsonl_lines(text: str) -> list[str]:
+    """Split JSONL on LF only so JSON strings may contain U+2028/U+2029."""
+    return text.split("\n")
 
 
 class FixtureError(ValueError):
@@ -82,7 +88,7 @@ def load_fixtures(path: str | Path) -> list[EvaluationFixture]:
     seen_ids: set[str] = set()
     record_index = 0
     try:
-        lines = source_path.read_text(encoding="utf-8-sig").splitlines()
+        lines = _jsonl_lines(source_path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError) as error:
         raise FixtureError(f"could not read fixture file {source_path}: {error}") from error
 
@@ -114,6 +120,10 @@ def load_fixtures(path: str | Path) -> list[EvaluationFixture]:
             if not isinstance(raw_id, str) or not raw_id:
                 raise FixtureError(f"{where}: id must be a non-empty string")
             fixture_id = raw_id
+        if len(fixture_id) > MAX_FIXTURE_ID_LENGTH:
+            raise FixtureError(
+                f"{where}: id must be at most {MAX_FIXTURE_ID_LENGTH} characters"
+            )
         if fixture_id in seen_ids:
             raise FixtureError(f"{where}: duplicate fixture id: {fixture_id}")
         seen_ids.add(fixture_id)
@@ -646,7 +656,7 @@ def run_native_evaluator(
             )
         if not output_path.is_file():
             raise RuntimeError("native evaluator did not write its output file")
-        lines = output_path.read_text(encoding="utf-8").splitlines()
+        lines = _jsonl_lines(output_path.read_text(encoding="utf-8"))
 
     expected_ids = [fixture.id for fixture in fixtures]
     predictions: dict[str, dict[str, object]] = {}
