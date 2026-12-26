@@ -168,6 +168,23 @@ class SegmentationTests(unittest.TestCase):
         )
         self.assertAlmostEqual(characters[1].gap_before, 14.0)
 
+    def test_cluster_ids_escape_delimiters_without_collisions(self):
+        lines = segment(
+            make_document(
+                make_stroke("a", 10, 10, 10, 90),
+                make_stroke("b", 16, 10, 16, 90),
+                make_stroke("a,b", 80, 10, 80, 90),
+                make_stroke("a%2Cb", 150, 10, 150, 90),
+                make_stroke("a:b", 220, 10, 220, 90),
+            )
+        )
+
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(
+            [character.id for character in lines[0].characters],
+            ["c:a,b", "c:a%2Cb", "c:a%252Cb", "c:a%3Ab"],
+        )
+
     def test_default_segmentation_ratios_are_centralised(self):
         lines = segment(
             make_document(

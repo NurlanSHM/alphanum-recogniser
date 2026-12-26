@@ -44,6 +44,20 @@ public enum InkSegmenter {
     private static let minJoinOverlapRatio = 0.25
     private static let maxLineSpanFactor = 1.6
 
+    static func escapeIdentifier(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "%", with: "%25")
+            .replacingOccurrences(of: ":", with: "%3A")
+            .replacingOccurrences(of: ",", with: "%2C")
+    }
+
+    static func clusterID(for strokes: [InkStroke]) -> String {
+        let ordered = strokes.map(\.id).sorted {
+            Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8))
+        }
+        return "c:" + ordered.map(escapeIdentifier).joined(separator: ",")
+    }
+
     public static func segment(
         _ document: InkCanvasDocument,
         spaceRatio: Double = defaultSpaceRatio,
@@ -202,7 +216,7 @@ public enum InkSegmenter {
             guard let indices = groups[root] else { continue }
             let clusterStrokes = indices.map { strokes[$0] }
             let clusterBox = union(indices.map { boxes[$0] })
-            let clusterID = "c:" + clusterStrokes.map(\.id).sorted().joined(separator: ",")
+            let clusterID = Self.clusterID(for: clusterStrokes)
             clusters.append(
                 InkCharCluster(
                     id: clusterID,

@@ -389,8 +389,25 @@ public actor InkNativeEngine: InkRecognitionEngine {
         return results
     }
 
-    private static func lockKey(documentID: String, clusterID: String) -> String {
-        documentID.isEmpty ? clusterID : "\(documentID):\(clusterID)"
+    private static func escapeLockKeyPart(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "%", with: "%25")
+            .replacingOccurrences(of: ":", with: "%3A")
+    }
+
+    private static func lockKeyComponent(_ characterID: String) -> String {
+        if characterID.hasPrefix("c:") {
+            return "c:" + escapeLockKeyPart(String(characterID.dropFirst(2)))
+        }
+        return "x:" + escapeLockKeyPart(characterID)
+    }
+
+    static func lockKey(documentID: String, clusterID: String) -> String {
+        let component = lockKeyComponent(clusterID)
+        if documentID.isEmpty {
+            return component
+        }
+        return "\(escapeLockKeyPart(documentID)):\(component)"
     }
 
     private static func assembleText(

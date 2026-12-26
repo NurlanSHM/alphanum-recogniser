@@ -438,14 +438,25 @@ def _lock_key(document: InkDocument, cluster_id: str) -> str:
     return _lock_key_parts(document.document_id, cluster_id)
 
 
+def _escape_lock_key_part(value: str) -> str:
+    return value.replace("%", "%25").replace(":", "%3A")
+
+
+def _lock_key_component(character_id: str) -> str:
+    if character_id.startswith("c:"):
+        return "c:" + _escape_lock_key_part(character_id[2:])
+    return "x:" + _escape_lock_key_part(character_id)
+
+
 def _lock_key_parts(document_id: str, cluster_id: str) -> str:
     if not isinstance(document_id, str):
         raise ValueError("document_id must be a string")
     if not isinstance(cluster_id, str) or not cluster_id:
         raise ValueError("character id must not be empty")
+    component = _lock_key_component(cluster_id)
     if document_id:
-        return f"{document_id}:{cluster_id}"
-    return cluster_id
+        return f"{_escape_lock_key_part(document_id)}:{component}"
+    return component
 
 
 def _assemble_text(lines: list[LineCluster], results: list[LineResult]) -> str:

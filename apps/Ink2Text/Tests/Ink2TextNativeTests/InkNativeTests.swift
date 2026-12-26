@@ -296,6 +296,22 @@ final class InkSegmenterTests: XCTestCase {
         XCTAssertEqual(characters[1].gapBefore, 14.0, accuracy: 0.001)
     }
 
+    func testClusterIDsStayUniqueWhenStrokeIDsContainDelimiters() {
+        let document = makeDocument(
+            makeStroke("a", 10, 10, 10, 90),
+            makeStroke("b", 16, 10, 16, 90),
+            makeStroke("a,b", 80, 10, 80, 90),
+            makeStroke("a%2Cb", 150, 10, 150, 90),
+            makeStroke("a:b", 220, 10, 220, 90)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(
+            lines[0].characters.map(\.id),
+            ["c:a,b", "c:a%2Cb", "c:a%252Cb", "c:a%3Ab"]
+        )
+    }
+
     func testSegmentationDefaultsStayAligned() {
         XCTAssertEqual(
             InkSegmenter.defaultSpaceRatio,
@@ -1421,6 +1437,36 @@ final class InkNativeEngineTests: XCTestCase {
         XCTAssertEqual(lockedResult.text, "0")
         let laterResult = try await engine.recognize(later)
         XCTAssertEqual(laterResult.text, "O")
+    }
+
+    func testLockKeysEscapeDelimitersWithoutCollisions() {
+        XCTAssertEqual(
+            InkNativeEngine.lockKey(documentID: "doc-1", clusterID: "c:a"),
+            "doc-1:c:a"
+        )
+        XCTAssertEqual(
+            InkNativeEngine.lockKey(
+                documentID: "doc-1",
+                clusterID: "c:h-hump,h-stem"
+            ),
+            "doc-1:c:h-hump,h-stem"
+        )
+        XCTAssertEqual(
+            InkNativeEngine.lockKey(documentID: "", clusterID: "c:a"),
+            "c:a"
+        )
+        XCTAssertNotEqual(
+            InkNativeEngine.lockKey(documentID: "a", clusterID: "c:b:c:d"),
+            InkNativeEngine.lockKey(documentID: "a:c:b", clusterID: "c:d")
+        )
+        XCTAssertNotEqual(
+            InkNativeEngine.lockKey(documentID: "", clusterID: "c:x"),
+            InkNativeEngine.lockKey(documentID: "c", clusterID: "x")
+        )
+        XCTAssertNotEqual(
+            InkNativeEngine.lockKey(documentID: "a%3Ab", clusterID: "c:x"),
+            InkNativeEngine.lockKey(documentID: "a:b", clusterID: "c:x")
+        )
     }
 
     func testOptionsValidationAndHealthVersion() async throws {
