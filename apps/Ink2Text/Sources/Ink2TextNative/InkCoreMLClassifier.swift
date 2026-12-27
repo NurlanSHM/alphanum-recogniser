@@ -378,25 +378,56 @@ public enum InkNativePaths {
         environment: [String: String],
         homeDirectory: URL
     ) -> URL {
+        URL(
+            fileURLWithPath: appDataPath(
+                platform: platform,
+                environment: environment,
+                homeDirectory: homeDirectory
+            ),
+            isDirectory: true
+        )
+    }
+
+    static func appDataPath(
+        platform: Platform,
+        environment: [String: String],
+        homeDirectory: URL
+    ) -> String {
         switch platform {
         case .macOS:
             return homeDirectory
-                .appendingPathComponent("Library/Application Support/Ink2Text", isDirectory: true)
+                .appendingPathComponent("Library/Application Support/Ink2Text", isDirectory: true).path
         case .windows:
-            let base = absoluteEnvironmentPath(
+            if let base = absoluteEnvironmentPath(
                 environment["APPDATA"],
                 platform: platform
-            ).map { URL(fileURLWithPath: $0, isDirectory: true) }
-                ?? homeDirectory.appendingPathComponent("AppData/Roaming", isDirectory: true)
-            return base.appendingPathComponent("Ink2Text", isDirectory: true)
+            ) {
+                return appending("Ink2Text", to: base, platform: platform)
+            }
+            return homeDirectory
+                .appendingPathComponent("AppData/Roaming/Ink2Text", isDirectory: true).path
         case .linux:
-            let base = absoluteEnvironmentPath(
+            if let base = absoluteEnvironmentPath(
                 environment["XDG_DATA_HOME"],
                 platform: platform
-            ).map { URL(fileURLWithPath: $0, isDirectory: true) }
-                ?? homeDirectory.appendingPathComponent(".local/share", isDirectory: true)
-            return base.appendingPathComponent("Ink2Text", isDirectory: true)
+            ) {
+                return appending("Ink2Text", to: base, platform: platform)
+            }
+            return homeDirectory
+                .appendingPathComponent(".local/share/Ink2Text", isDirectory: true).path
         }
+    }
+
+    private static func appending(
+        _ component: String,
+        to path: String,
+        platform: Platform
+    ) -> String {
+        let separator = platform == .windows ? "\\" : "/"
+        if path.hasSuffix("\\") || path.hasSuffix("/") {
+            return path + component
+        }
+        return path + separator + component
     }
 
     public static func defaultCorrectionsURL(

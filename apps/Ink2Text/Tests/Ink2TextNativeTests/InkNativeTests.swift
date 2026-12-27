@@ -1975,17 +1975,30 @@ final class InkNativePathsTests: XCTestCase {
             ),
             #"\\server\share\AppData\Roaming"#
         )
-        let directory = InkNativePaths.appDataDirectory(
-            platform: .windows,
-            environment: ["APPDATA": raw],
-            homeDirectory: home
+        XCTAssertEqual(
+            InkNativePaths.appDataPath(
+                platform: .windows,
+                environment: ["APPDATA": raw],
+                homeDirectory: home
+            ),
+            #"C:\Users\example\AppData\Roaming\Ink2Text"#
         )
-        XCTAssertNotEqual(
-            directory.path,
-            "/Users/example/AppData/Roaming/Ink2Text"
+        XCTAssertEqual(
+            InkNativePaths.appDataPath(
+                platform: .windows,
+                environment: ["APPDATA": #"\\server\share\AppData\Roaming"#],
+                homeDirectory: home
+            ),
+            #"\\server\share\AppData\Roaming\Ink2Text"#
         )
-        XCTAssertEqual(directory.lastPathComponent, "Ink2Text")
-        XCTAssertTrue(directory.path.contains("example"))
+        XCTAssertEqual(
+            InkNativePaths.appDataPath(
+                platform: .windows,
+                environment: ["APPDATA": #"D:\"#],
+                homeDirectory: home
+            ),
+            #"D:\Ink2Text"#
+        )
     }
 
     func testWindowsIgnoresEmptyAndRelativeAppData() {
