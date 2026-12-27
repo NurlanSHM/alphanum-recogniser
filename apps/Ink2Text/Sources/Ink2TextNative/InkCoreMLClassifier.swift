@@ -406,7 +406,7 @@ public enum InkNativePaths {
             .appendingPathComponent("corrections.json")
     }
 
-    private static func absoluteEnvironmentPath(
+    static func absoluteEnvironmentPath(
         _ raw: String?,
         platform: Platform
     ) -> String? {

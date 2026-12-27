@@ -1963,18 +1963,39 @@ final class InkNativePathsTests: XCTestCase {
     }
 
     func testWindowsUsesAbsoluteAppData() {
+        let raw = #"C:\Users\example\AppData\Roaming"#
+        XCTAssertEqual(
+            InkNativePaths.absoluteEnvironmentPath(raw, platform: .windows),
+            raw
+        )
+        XCTAssertEqual(
+            InkNativePaths.absoluteEnvironmentPath(
+                #"\\server\share\AppData\Roaming"#,
+                platform: .windows
+            ),
+            #"\\server\share\AppData\Roaming"#
+        )
         let directory = InkNativePaths.appDataDirectory(
             platform: .windows,
-            environment: ["APPDATA": #"C:\Users\example\AppData\Roaming"#],
+            environment: ["APPDATA": raw],
             homeDirectory: home
         )
-        XCTAssertTrue(
-            directory.path.hasSuffix(#"C:\Users\example\AppData\Roaming/Ink2Text"#)
+        XCTAssertNotEqual(
+            directory.path,
+            "/Users/example/AppData/Roaming/Ink2Text"
         )
+        XCTAssertEqual(directory.lastPathComponent, "Ink2Text")
+        XCTAssertTrue(directory.path.contains("example"))
     }
 
     func testWindowsIgnoresEmptyAndRelativeAppData() {
-        for value in ["", ".", "relative/appdata", #"~\appdata"#, #"C:relative"#] {
+        for value in [
+            "", ".", "relative/appdata", #"~\appdata"#, #"C:relative"#, #"\rooted"#,
+        ] {
+            XCTAssertNil(
+                InkNativePaths.absoluteEnvironmentPath(value, platform: .windows),
+                "APPDATA=\(value)"
+            )
             let directory = InkNativePaths.appDataDirectory(
                 platform: .windows,
                 environment: ["APPDATA": value],
@@ -1999,6 +2020,10 @@ final class InkNativePathsTests: XCTestCase {
 
     func testLinuxIgnoresEmptyAndRelativeXdgDataHome() {
         for value in ["", ".", "relative/data", "~/data"] {
+            XCTAssertNil(
+                InkNativePaths.absoluteEnvironmentPath(value, platform: .linux),
+                "XDG_DATA_HOME=\(value)"
+            )
             let directory = InkNativePaths.appDataDirectory(
                 platform: .linux,
                 environment: ["XDG_DATA_HOME": value],
