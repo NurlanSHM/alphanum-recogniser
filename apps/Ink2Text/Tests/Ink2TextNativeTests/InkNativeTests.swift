@@ -1944,6 +1944,113 @@ final class InkNativeEvaluationTests: XCTestCase {
     }
 }
 
+final class InkNativePathsTests: XCTestCase {
+    private let home = URL(fileURLWithPath: "/Users/example", isDirectory: true)
+
+    func testMacOSUsesApplicationSupportAndIgnoresEnvironment() {
+        let directory = InkNativePaths.appDataDirectory(
+            platform: .macOS,
+            environment: [
+                "APPDATA": "/ignored",
+                "XDG_DATA_HOME": "/ignored",
+            ],
+            homeDirectory: home
+        )
+        XCTAssertEqual(
+            directory.path,
+            "/Users/example/Library/Application Support/Ink2Text"
+        )
+    }
+
+    func testWindowsUsesAbsoluteAppData() {
+        let raw = #"C:\Users\example\AppData\Roaming"#
+        XCTAssertEqual(
+            InkNativePaths.absoluteEnvironmentPath(raw, platform: .windows),
+            raw
+        )
+        XCTAssertEqual(
+            InkNativePaths.absoluteEnvironmentPath(
+                #"\\server\share\AppData\Roaming"#,
+                platform: .windows
+            ),
+            #"\\server\share\AppData\Roaming"#
+        )
+        XCTAssertEqual(
+            InkNativePaths.appDataPath(
+                platform: .windows,
+                environment: ["APPDATA": raw],
+                homeDirectory: home
+            ),
+            #"C:\Users\example\AppData\Roaming\Ink2Text"#
+        )
+        XCTAssertEqual(
+            InkNativePaths.appDataPath(
+                platform: .windows,
+                environment: ["APPDATA": #"\\server\share\AppData\Roaming"#],
+                homeDirectory: home
+            ),
+            #"\\server\share\AppData\Roaming\Ink2Text"#
+        )
+        XCTAssertEqual(
+            InkNativePaths.appDataPath(
+                platform: .windows,
+                environment: ["APPDATA": #"D:\"#],
+                homeDirectory: home
+            ),
+            #"D:\Ink2Text"#
+        )
+    }
+
+    func testWindowsIgnoresEmptyAndRelativeAppData() {
+        for value in [
+            "", ".", "relative/appdata", #"~\appdata"#, #"C:relative"#, #"\rooted"#,
+        ] {
+            XCTAssertNil(
+                InkNativePaths.absoluteEnvironmentPath(value, platform: .windows),
+                "APPDATA=\(value)"
+            )
+            let directory = InkNativePaths.appDataDirectory(
+                platform: .windows,
+                environment: ["APPDATA": value],
+                homeDirectory: home
+            )
+            XCTAssertEqual(
+                directory.path,
+                "/Users/example/AppData/Roaming/Ink2Text",
+                "APPDATA=\(value)"
+            )
+        }
+    }
+
+    func testLinuxUsesAbsoluteXdgDataHome() {
+        let directory = InkNativePaths.appDataDirectory(
+            platform: .linux,
+            environment: ["XDG_DATA_HOME": "/var/xdg"],
+            homeDirectory: home
+        )
+        XCTAssertEqual(directory.path, "/var/xdg/Ink2Text")
+    }
+
+    func testLinuxIgnoresEmptyAndRelativeXdgDataHome() {
+        for value in ["", ".", "relative/data", "~/data"] {
+            XCTAssertNil(
+                InkNativePaths.absoluteEnvironmentPath(value, platform: .linux),
+                "XDG_DATA_HOME=\(value)"
+            )
+            let directory = InkNativePaths.appDataDirectory(
+                platform: .linux,
+                environment: ["XDG_DATA_HOME": value],
+                homeDirectory: home
+            )
+            XCTAssertEqual(
+                directory.path,
+                "/Users/example/.local/share/Ink2Text",
+                "XDG_DATA_HOME=\(value)"
+            )
+        }
+    }
+}
+
 final class InkCoreMLClassifierTests: XCTestCase {
     private func modelURL() -> URL? {
         InkCoreMLModelLocator.defaultModelURL()
