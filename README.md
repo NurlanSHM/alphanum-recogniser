@@ -107,8 +107,9 @@ The iPad app is the eventual product target; Windows follows later.
   `make app-xcode` opens `Package.swift` for breakpoints and the view debugger.
 - **Signed release workflow.** `.github/workflows/release.yml` runs on pushed
   `v*` tags or by manual dispatch: validates tag/version parity, downloads a
-  SHA-256-pinned Core ML model archive (optional bearer token) with
-  `Packaging/fetch-model.sh`, imports a temporary Developer ID keychain,
+  SHA-256-pinned Core ML model archive (HTTPS/file or loopback HTTP URLs only;
+  optional bearer token) with `Packaging/fetch-model.sh`, imports a temporary
+  Developer ID keychain,
   notarizes with App Store Connect API-key auth (Individual or Team key),
   staples, verifies the unpacked zip, publishes the zip plus `.sha256`, and
   always deletes signing material. Model provenance, including EMNIST
@@ -326,7 +327,7 @@ re-zip:
 
 ```bash
 CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
-NOTARY_PROFILE=ink2text make package
+NOTARY_PROFILE=ink2text make -C apps/Ink2Text package
 ```
 
 App Store Connect API-key auth is also supported locally and in CI via
@@ -422,10 +423,11 @@ pull request.
 │   │   ├── segment.py          # Lines, characters, and inferred spaces
 │   │   ├── render.py           # 64x64 crops and PNG export
 │   │   ├── decode.py           # Candidate lattice, context, auto/manual locks
+│   │   ├── geometry.py         # Line-relative glyph-height case prior
 │   │   ├── personalize.py      # Local correction memory and crop reranking
 │   │   ├── engine.py           # Whole-canvas contract and crop prediction cache
 │   │   └── data/words.txt      # Bundled lowercase context list (222,036 words)
-│   ├── inknet/                 # Model and training (torch-importing modules)
+│   ├── inknet/                 # Model and training (only model.py/train.py import torch)
 │   │   ├── model.py            # InkNet definition, checkpoints, ONNX/Core ML export
 │   │   ├── preprocess.py       # Shared crop framing, normalisation, augmentation
 │   │   ├── synthetic.py        # Offline 94-class printable-ASCII glyph dataset
@@ -442,7 +444,7 @@ pull request.
 │   │   └── Bridge/             # Loopback client and bridge process
 │   ├── Sources/Ink2TextNative/ # Swift Core ML recognition engine + pipeline port
 │   ├── Sources/Ink2TextNativeEval/ # Headless native fixture evaluation helper
-│   ├── Sources/Ink2TextStudio/ # Observable drawing and recognition state
+│   ├── Sources/Ink2TextStudio/ # Observable drawing, text-edit mapping, and recognition state
 │   ├── Sources/Ink2Text/       # App, Canvas, and Views subfolders
 │   ├── Packaging/              # Info.plist, package-app.sh, install-dev-app.sh, fetch-model.sh, icon
 │   └── Tests/                  # Contract, native engine, and state tests

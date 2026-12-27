@@ -41,7 +41,7 @@ Store these as repository or `release` environment secrets:
 | `APPSTORE_CONNECT_API_KEY` | yes | Raw contents of the App Store Connect API key `.p8` file (PEM text). |
 | `APPSTORE_CONNECT_API_KEY_ID` | yes | App Store Connect API key ID (for example `ABC123DEFG`). |
 | `APPSTORE_CONNECT_API_ISSUER_ID` | Team keys only | Issuer UUID. Required for Team API keys; leave unset for Individual API keys. |
-| `INK2TEXT_MODEL_URL` | yes | URL of the model archive (`.zip` containing exactly one `.mlpackage` or `.mlmodelc`), normally private artifact storage. |
+| `INK2TEXT_MODEL_URL` | yes | URL of the model archive (`https://`, `file://`, or loopback `http://` only; `.zip` containing exactly one `.mlpackage` or `.mlmodelc`), normally private artifact storage. |
 | `INK2TEXT_MODEL_SHA256` | yes | 64-character hex SHA-256 of the model archive. |
 | `INK2TEXT_MODEL_TOKEN` | no | Bearer token for downloading a private model archive URL. |
 | `KEYCHAIN_PASSWORD` | no | Password for the temporary signing keychain; generated randomly when unset. |
@@ -106,10 +106,13 @@ shasum -a 256 inknet_byclass-model.zip    # set as INK2TEXT_MODEL_SHA256
 
 Set `INK2TEXT_MODEL_URL` (and `INK2TEXT_MODEL_TOKEN` if the URL needs bearer
 auth) and `INK2TEXT_MODEL_SHA256`. At build time,
-`apps/Ink2Text/Packaging/fetch-model.sh` downloads the archive, verifies the
+`apps/Ink2Text/Packaging/fetch-model.sh` accepts only `https://`, `file://`,
+and loopback `http://` (`127.0.0.1`, `localhost`, or `[::1]`) URLs, rejects
+non-loopback HTTP and other schemes, downloads the archive, verifies the
 SHA-256 **before** extracting it, rejects archives unless they contain exactly
 one `.mlpackage` or `.mlmodelc` with its required manifest or `coremldata.bin`,
-and prints the model path for the packaging script. The app itself never
+and prints the model path for the packaging script. Temporary download/stage
+directories are cleaned up on success and failure. The app itself never
 downloads a model; recognition remains local-only.
 
 The workflow can be checked locally without credentials:
@@ -222,8 +225,9 @@ spctl --assess --type execute --verbose=2 Ink2Text.app
 ## Local checks and troubleshooting
 
 - `python -m unittest discover -s tests -p 'test_release.py' -v` covers bash
-  syntax, notary auth argument validation, model download checksum/token
-  handling, workflow wiring, ignore rules, and required release documentation.
+  syntax, notary auth argument validation, URL scheme/cleanup checks, model
+  download checksum/token/extraction handling, rendered bundle metadata/layout
+  checks, workflow wiring, ignore rules, and required release documentation.
 - CI assembles a layout-only bundle (`ALLOW_MISSING_MODEL=1`) and validates
   its signature; it does **not** hold signing/notary secrets and cannot
   exercise a real notarization. The first credentialed release run is the live

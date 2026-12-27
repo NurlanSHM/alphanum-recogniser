@@ -122,6 +122,7 @@ ink2text/
     segment.py       stroke geometry -> lines -> characters -> spaces
     render.py        stroke clusters -> normalised 64x64 crops
     decode.py        candidate lattice, context scoring, lock store
+    geometry.py      line-relative glyph-height prior for soft case disambiguation
     personalize.py   local correction memory and soft candidate reranking
     engine.py        whole-canvas recognition contract and crop prediction cache
     data/words.txt   bundled lowercase context word list (~222k web2 + curated terms)
@@ -136,15 +137,17 @@ ink2text/
   version.py         version and display string
 apps/Ink2Text/
   Sources/Ink2TextCore/    JSON models, options, bridge client, process
-  Sources/Ink2TextNative/  Swift port of segment/render/decode/corrections,
-                           Core ML classifier wrapper, and InkNativeEngine
+  Sources/Ink2TextNative/  Swift port of segment/render/decode/geometry/corrections,
+                           Core ML classifier wrapper, InkNativeEngine, and
+                           native fixture evaluation
   Sources/Ink2TextNativeEval/ headless ink2text-native-eval CLI helper
-  Sources/Ink2TextStudio/  observable drawing, history, scheduling, and
+  Sources/Ink2TextStudio/  observable drawing, history, scheduling,
+                           text-edit-to-lock mapping (CharacterTextEdit.swift),
                            recent-drawing state, backend preference and fallback
   Sources/Ink2Text/        App/ entry point, Canvas/ AppKit drawing, Views/
   Packaging/package-app.sh  build/bundle/sign/notarize/make zip hooks
-  Packaging/fetch-model.sh  download, SHA-256 verify, extract model archive
-  Tests/                   contract, native engine, and state tests
+  Packaging/fetch-model.sh  URL-checked download, SHA-256 verify, extract model archive
+  Tests/                   contract, native engine, state, and app tests
 tests/
   test_<module>.py         one test file per package module (incl. evaluation)
 ```
@@ -304,7 +307,8 @@ Data plan:
   fonts, with affine jitter and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
-- Local corrections stay on the device. No sample upload in 0.28.
+- Local corrections stay on the device; no drawings, samples, fixtures, or
+  reports are ever uploaded.
 - Licences and provenance are recorded in `docs/MODEL_CARD.md`.
 
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
@@ -455,7 +459,9 @@ of git (see `docs/EVALUATION.md`).
 ## 9. Packaging path
 
 - `paths.py` resolves `~/Library/Application Support/Ink2Text` on macOS,
-  `%APPDATA%\Ink2Text` on Windows, and the XDG data directory on Linux.
+  `%APPDATA%\Ink2Text` on Windows, and the XDG data directory on Linux;
+  Windows/Linux use `APPDATA`/`XDG_DATA_HOME` only when absolute and ignore
+  empty or relative values, matching `InkNativePaths` in Swift.
 - The core has no shell scripts, AppleScript, or POSIX-only calls.
 - macOS `.app`: SwiftUI shell (`apps/Ink2Text`) with a bundled Swift native
   Core ML engine and local packaging script; the JSON bridge remains fallback.
@@ -480,8 +486,9 @@ script. It does not change the protocol.
 
 Beta 0.25 adds `docs/RELEASE.md` and `.github/workflows/release.yml`: pushed
 `v*` tags or manual dispatch validate tag/version parity, download a
-checksum-pinned model archive via `Packaging/fetch-model.sh` (SHA-256 verified
-before extraction; optional bearer token), import a temporary Developer ID
+checksum-pinned model archive via `Packaging/fetch-model.sh` (`https://`,
+`file://`, or loopback `http://` URLs only; SHA-256 verified before extraction;
+optional bearer token), import a temporary Developer ID
 keychain, configure App Store Connect API-key notarization, package/sign/
 notarize/staple through `make -C apps/Ink2Text package`, verify the unpacked
 archive, write a `.sha256` checksum, create the GitHub Release, and always

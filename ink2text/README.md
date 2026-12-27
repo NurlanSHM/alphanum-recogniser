@@ -13,6 +13,7 @@ Swift-side mirror.
   - `segment.py` — lines, character clusters, inferred spaces
   - `render.py` — 64x64 crops and document PNGs
   - `decode.py` — candidate lattice, word/trigram/case context, auto/manual locks
+  - `geometry.py` — line-relative glyph-height prior for soft case/digit disambiguation
   - `personalize.py` — local correction memory, crop features, soft reranking
   - `engine.py` — whole-canvas recognition contract, correction learning, crop prediction cache
   - `data/words.txt` — bundled word list (trigrams are derived from it)
@@ -24,7 +25,7 @@ Swift-side mirror.
 - Top level:
   - `bridge.py` — loopback HTTP and stdio JSON bridge (recognize, lock, unlock, corrections)
   - `evaluation.py` — offline local JSONL fixture evaluation, parity, and baselines
-  - `paths.py` — platform data/token directories
+  - `paths.py` — platform data/token directories (absolute `APPDATA`/`XDG_DATA_HOME` overrides only)
   - `support.py` — optional donation link
   - `version.py` — version constants
 

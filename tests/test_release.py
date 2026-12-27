@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import http.server
 import os
+import plistlib
 import shlex
 import shutil
 import subprocess
@@ -13,14 +14,30 @@ import tempfile
 import threading
 import unittest
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
+
+from ink2text import version as ink_version
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / "apps" / "Ink2Text" / "Packaging"
 PACKAGE_SCRIPT = PACKAGING / "package-app.sh"
+INSTALL_DEV_SCRIPT = PACKAGING / "install-dev-app.sh"
 FETCH_SCRIPT = PACKAGING / "fetch-model.sh"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 RELEASE_DOC = ROOT / "docs" / "RELEASE.md"
+
+
+@dataclass(frozen=True)
+class PackagingRun:
+    log: str
+    archive_name: str
+    entries: tuple[str, ...]
+    info: dict[str, object]
+    resource_info: dict[str, object]
+    pkg_info: bytes
+    words: bytes
+    icon: bytes
 
 
 def _clean_env(**overrides: str) -> dict[str, str]:
@@ -28,7 +45,23 @@ def _clean_env(**overrides: str) -> dict[str, str]:
         key: value
         for key, value in os.environ.items()
         if not key.startswith("NOTARY_")
-        and key not in {"INK2TEXT_MODEL_TOKEN", "INK2TEXT_COREML", "MODEL"}
+        and key
+        not in {
+            "ALLOW_MISSING_MODEL",
+            "BUILD_DIR",
+            "BUILD_NUMBER",
+            "BUNDLE_ID",
+            "CODESIGN_IDENTITY",
+            "CONFIGURATION",
+            "DEV_APP_DIR",
+            "DEV_APP_NAME",
+            "DEV_BUNDLE_ID",
+            "INK2TEXT_COREML",
+            "INK2TEXT_MODEL_TOKEN",
+            "MODEL",
+            "OUTPUT_DIR",
+            "SKIP_VERIFY",
+        }
     }
     env.update(overrides)
     return env
@@ -67,7 +100,7 @@ class PackagingScriptAuthTests(unittest.TestCase):
         return key
 
     def test_scripts_parse_with_bash(self):
-        for script in (PACKAGE_SCRIPT, FETCH_SCRIPT):
+        for script in (PACKAGE_SCRIPT, FETCH_SCRIPT, INSTALL_DEV_SCRIPT):
             result = subprocess.run(
                 ["bash", "-n", str(script)],
                 capture_output=True,
@@ -75,6 +108,52 @@ class PackagingScriptAuthTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_fetch_help_documents_url_scheme_contract(self):
+        result = _run(FETCH_SCRIPT, "--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for expected in (
+            "https://",
+            "file://",
+            "loopback http://",
+            "127.0.0.1",
+            "localhost",
+            "[::1]",
+        ):
+            self.assertIn(expected, result.stdout)
+
+    def test_package_rejects_empty_option_values(self):
+        options = (
+            "--configuration",
+            "--output",
+            "--model",
+            "--bundle-id",
+            "--build-number",
+            "--sign",
+            "--notarize",
+            "--notary-key",
+            "--notary-key-id",
+            "--notary-issuer",
+        )
+        for option in options:
+            with self.subTest(option=option):
+                result = _run(PACKAGE_SCRIPT, option, "")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("requires a non-empty value", result.stderr)
+
+    def test_install_dev_rejects_empty_paths_and_invalid_name(self):
+        cases = (
+            ({"DEV_APP_DIR": ""}, "DEV_APP_DIR"),
+            ({"DEV_APP_NAME": ""}, "DEV_APP_NAME"),
+            ({"DEV_APP_NAME": "bad/name"}, "DEV_APP_NAME"),
+            ({"DEV_BUNDLE_ID": ""}, "DEV_BUNDLE_ID"),
+            ({"BUILD_DIR": ""}, "BUILD_DIR"),
+        )
+        for overrides, expected in cases:
+            with self.subTest(overrides=overrides):
+                result = _run(INSTALL_DEV_SCRIPT, env=_clean_env(**overrides))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
 
     def test_package_help_documents_notary_api_key_auth(self):
         result = _run(PACKAGE_SCRIPT, "--help")
@@ -164,6 +243,43 @@ class PackagingScriptAuthTests(unittest.TestCase):
             self.assertNotIn("--notary-issuer", outcome.stderr)
 
 
+class ReleaseAssetTemplateTests(unittest.TestCase):
+    def test_info_plist_template_has_expected_bundle_contract(self):
+        document = plistlib.loads((PACKAGING / "Info.plist").read_bytes())
+        self.assertEqual(document["CFBundleIdentifier"], "__BUNDLE_ID__")
+        self.assertEqual(document["CFBundleShortVersionString"], "__VERSION__")
+        self.assertEqual(document["CFBundleVersion"], "__BUILD_NUMBER__")
+        self.assertEqual(document["CFBundleExecutable"], "Ink2Text")
+        self.assertEqual(document["CFBundleIconFile"], "AppIcon")
+        self.assertEqual(document["LSMinimumSystemVersion"], "14.0")
+        self.assertIn("__DISPLAY_NAME__", document["CFBundleGetInfoString"])
+        self.assertTrue(
+            document["NSAppTransportSecurity"]["NSAllowsLocalNetworking"]
+        )
+
+        exported = {
+            item["UTTypeIdentifier"]: item
+            for item in document["UTExportedTypeDeclarations"]
+        }
+        ink_type = exported["com.ink2text.document"]
+        self.assertIn("public.json", ink_type["UTTypeConformsTo"])
+        self.assertIn(
+            "ink2text",
+            ink_type["UTTypeTagSpecification"]["public.filename-extension"],
+        )
+        self.assertTrue(
+            any(
+                "com.ink2text.document" in item.get("LSItemContentTypes", [])
+                for item in document["CFBundleDocumentTypes"]
+            )
+        )
+
+    def test_app_icon_is_a_nonempty_icns_archive(self):
+        icon = (PACKAGING / "AppIcon.icns").read_bytes()
+        self.assertGreater(len(icon), 16)
+        self.assertEqual(icon[:4], b"icns")
+
+
 @unittest.skipUnless(
     sys.platform == "darwin"
     and all(shutil.which(tool) for tool in ("ditto", "plutil")),
@@ -174,7 +290,8 @@ class PackagingNotaryInvocationTests(unittest.TestCase):
         self,
         *extra_args: str,
         env_overrides: dict[str, str] | None = None,
-    ) -> tuple[str, list[Path]]:
+        model_source: Path | None = None,
+    ) -> PackagingRun:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             stub_dir = root / "bin"
@@ -225,9 +342,7 @@ class PackagingNotaryInvocationTests(unittest.TestCase):
                 PATH=f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}",
                 **(env_overrides or {}),
             )
-            result = _run(
-                PACKAGE_SCRIPT,
-                "--allow-missing-model",
+            arguments = [
                 "--skip-verify",
                 "--output",
                 str(output),
@@ -236,15 +351,49 @@ class PackagingNotaryInvocationTests(unittest.TestCase):
                 "--sign",
                 "Developer ID Application: Ink2Text Test (TEAMID)",
                 "--zip",
-                *extra_args,
-                env=env,
-            )
+            ]
+            if model_source is None:
+                arguments.insert(0, "--allow-missing-model")
+            else:
+                arguments.extend(["--model", str(model_source)])
+            arguments.extend(extra_args)
+            result = _run(PACKAGE_SCRIPT, *arguments, env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
             archives = sorted(output.glob("Ink2Text-*.zip"))
             self.assertEqual(len(archives), 1)
             with zipfile.ZipFile(archives[0]) as archive:
-                self.assertIn("Ink2Text.app/Contents/Info.plist", archive.namelist())
-            return log.read_text(encoding="utf-8"), archives
+                entries = tuple(archive.namelist())
+                self.assertIn(
+                    "Ink2Text.app/Contents/Info.plist",
+                    entries,
+                )
+                info = plistlib.loads(
+                    archive.read("Ink2Text.app/Contents/Info.plist")
+                )
+                resource_info = plistlib.loads(
+                    archive.read(
+                        "Ink2Text.app/Contents/Resources/"
+                        "Ink2Text_Ink2TextNative.bundle/Contents/Info.plist"
+                    )
+                )
+                pkg_info = archive.read("Ink2Text.app/Contents/PkgInfo")
+                words = archive.read(
+                    "Ink2Text.app/Contents/Resources/"
+                    "Ink2Text_Ink2TextNative.bundle/Contents/Resources/words.txt"
+                )
+                icon = archive.read(
+                    "Ink2Text.app/Contents/Resources/AppIcon.icns"
+                )
+            return PackagingRun(
+                log=log.read_text(encoding="utf-8"),
+                archive_name=archives[0].name,
+                entries=entries,
+                info=info,
+                resource_info=resource_info,
+                pkg_info=pkg_info,
+                words=words,
+                icon=icon,
+            )
 
     @staticmethod
     def _notary_submit_line(log_text: str) -> str:
@@ -261,13 +410,13 @@ class PackagingNotaryInvocationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             key = Path(directory) / "AuthKey_TESTKEY123.p8"
             key.write_text("-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----\n")
-            individual_log, _ = self._run_packaging(
+            individual_run = self._run_packaging(
                 "--notary-key",
                 str(key),
                 "--notary-key-id",
                 "TESTKEY123",
             )
-            team_log, _ = self._run_packaging(
+            team_run = self._run_packaging(
                 "--notary-key",
                 str(key),
                 "--notary-key-id",
@@ -276,26 +425,101 @@ class PackagingNotaryInvocationTests(unittest.TestCase):
                 "TEAM-ISSUER-UUID",
             )
 
-        individual = self._notary_submit_line(individual_log)
+        individual = self._notary_submit_line(individual_run.log)
         self.assertIn(f"--key {key}", individual)
         self.assertIn("--key-id TESTKEY123", individual)
         self.assertIn("--wait", individual)
         self.assertNotIn("--issuer", individual)
 
-        team = self._notary_submit_line(team_log)
+        team = self._notary_submit_line(team_run.log)
         self.assertIn("--key-id TESTKEY123", team)
         self.assertIn("--issuer TEAM-ISSUER-UUID", team)
         self.assertIn("--wait", team)
 
     def test_profile_notarization_uses_keychain_profile_without_api_key(self):
-        log_text, _ = self._run_packaging(
+        result = self._run_packaging(
             env_overrides={"NOTARY_PROFILE": "ink2text"},
         )
-        line = self._notary_submit_line(log_text)
+        line = self._notary_submit_line(result.log)
         self.assertIn("--keychain-profile ink2text", line)
         self.assertIn("--wait", line)
         self.assertNotIn("--key ", line)
         self.assertNotIn("--issuer", line)
+
+    def test_package_script_renders_bundle_metadata_and_resources(self):
+        result = self._run_packaging()
+        self.assertEqual(
+            result.archive_name,
+            f"Ink2Text-{ink_version.__version__}.zip",
+        )
+        self.assertEqual(
+            result.info["CFBundleShortVersionString"],
+            ink_version.__version__,
+        )
+        self.assertEqual(result.info["CFBundleVersion"], ink_version.__version__)
+        self.assertEqual(
+            result.info["CFBundleIdentifier"],
+            "com.ink2text.ReleaseTest",
+        )
+        self.assertEqual(
+            result.info["CFBundleGetInfoString"],
+            f"{ink_version.DISPLAY_NAME}, MIT License",
+        )
+        self.assertEqual(result.info["CFBundleIconFile"], "AppIcon")
+        self.assertEqual(result.info["LSMinimumSystemVersion"], "14.0")
+        self.assertEqual(result.pkg_info, b"APPL????")
+        self.assertEqual(result.resource_info["CFBundlePackageType"], "BNDL")
+        self.assertEqual(
+            result.resource_info["CFBundleIdentifier"],
+            "ink2text.Ink2TextNative.resources",
+        )
+        self.assertEqual(
+            result.words,
+            (
+                ROOT / "ink2text" / "recognition" / "data" / "words.txt"
+            ).read_bytes(),
+        )
+        self.assertEqual(
+            result.icon,
+            (PACKAGING / "AppIcon.icns").read_bytes(),
+        )
+        sign_lines = [
+            line
+            for line in result.log.splitlines()
+            if line.startswith("codesign --force --sign ")
+        ]
+        self.assertEqual(len(sign_lines), 2)
+        self.assertTrue(
+            all("--options runtime --timestamp" in line for line in sign_lines)
+        )
+        self.assertIn("codesign --verify --deep --strict", result.log)
+
+    def test_package_script_compiles_mlpackage_and_copies_mlmodelc(self):
+        destination = (
+            "Ink2Text.app/Contents/Resources/inknet_byclass.mlmodelc/"
+            "coremldata.bin"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package_source = root / "model source" / "Ink2Text.mlpackage"
+            package_source.mkdir(parents=True)
+            (package_source / "Manifest.json").write_text("{}", encoding="utf-8")
+            compiled = self._run_packaging(model_source=package_source)
+            self.assertIn(destination, compiled.entries)
+            self.assertIn(
+                f"xcrun coremlcompiler compile {package_source}",
+                compiled.log,
+            )
+
+            model_source = root / "compiled source" / "InkNet.mlmodelc"
+            model_source.mkdir(parents=True)
+            (model_source / "coremldata.bin").write_text(
+                "compiled",
+                encoding="utf-8",
+            )
+            copied = self._run_packaging(model_source=model_source)
+            self.assertIn(destination, copied.entries)
+            self.assertNotIn("xcrun coremlcompiler compile", copied.log)
 
 
 @unittest.skipUnless(
@@ -303,6 +527,192 @@ class PackagingNotaryInvocationTests(unittest.TestCase):
     "requires macOS curl, ditto, and shasum",
 )
 class FetchModelScriptTests(unittest.TestCase):
+    @staticmethod
+    def _write_stub(directory: Path, name: str, body: str) -> Path:
+        path = directory / name
+        path.write_text(
+            "#!/usr/bin/env bash\nset -euo pipefail\n" + body,
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+        return path
+
+    def test_rejects_unsupported_schemes_non_loopback_http_and_unsafe_urls(self):
+        cases = (
+            (
+                "ftp://example.com/model.zip",
+                "must use https://, file://, or loopback http://",
+            ),
+            ("http://example.com/model.zip", "loopback http:// must use"),
+            ("http://10.0.0.1/model.zip", "loopback http:// must use"),
+            (
+                "http://127.0.0.1.evil.test/model.zip",
+                "loopback http:// must use",
+            ),
+            (
+                "http://localhost.evil.test/model.zip",
+                "loopback http:// must use",
+            ),
+            ("http://user@127.0.0.1/model.zip", "loopback http:// must use"),
+            ("http://127.0.0.1:0/model.zip", "loopback http:// must use"),
+            ("http://127.0.0.1:/model.zip", "loopback http:// must use"),
+            (
+                "http://127.0.0.1:70000/model.zip",
+                "port must be between 1 and 65535",
+            ),
+            ("-https://example.com/model.zip", "must not start with '-'"),
+            ("https://example.com/model.zip\n", "must not contain whitespace"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for url, expected in cases:
+                with self.subTest(url=url):
+                    output = root / "rejected"
+                    result = _run(
+                        FETCH_SCRIPT,
+                        "--url",
+                        url,
+                        "--sha256",
+                        "0" * 64,
+                        "--output",
+                        str(output),
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(expected, result.stderr)
+                    self.assertFalse(output.exists())
+
+    def test_accepts_https_file_and_loopback_http_with_curl_separator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tmp = root / "tmp"
+            tmp.mkdir()
+            stub_dir = root / "bin"
+            stub_dir.mkdir()
+            log = root / "curl.log"
+            self._write_stub(
+                stub_dir,
+                "curl",
+                'for arg in "$@"; do\n'
+                '  if [[ "$arg" == "--config" ]]; then\n'
+                "    cat >/dev/null\n"
+                "  fi\n"
+                "done\n"
+                f"printf '%s\\n' \"$@\" > {shlex.quote(str(log))}\n"
+                "exit 42\n",
+            )
+            base_env = _clean_env(
+                PATH=f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                TMPDIR=str(tmp),
+            )
+            urls = (
+                "https://example.com/model.zip",
+                "file:///tmp/model.zip",
+                "http://127.0.0.1/model.zip",
+                "http://127.0.0.1:8080/model.zip",
+                "http://localhost/model.zip",
+                "http://localhost:8080/model.zip",
+                "http://[::1]/model.zip",
+                "http://[::1]:8080/model.zip",
+            )
+            for url in urls:
+                with self.subTest(url=url):
+                    result = _run(
+                        FETCH_SCRIPT,
+                        "--url",
+                        url,
+                        "--sha256",
+                        "0" * 64,
+                        "--output",
+                        str(root / "out"),
+                        env=base_env,
+                    )
+                    self.assertEqual(result.returncode, 42, result.stderr)
+                    arguments = log.read_text(encoding="utf-8").splitlines()
+                    self.assertEqual(arguments[-2:], ["--", url])
+            token_result = _run(
+                FETCH_SCRIPT,
+                "--url",
+                "http://127.0.0.1:8080/model.zip",
+                "--sha256",
+                "0" * 64,
+                "--output",
+                str(root / "out-token"),
+                env={
+                    **base_env,
+                    "INK2TEXT_MODEL_TOKEN": "test-token",
+                },
+            )
+            self.assertEqual(token_result.returncode, 42, token_result.stderr)
+            arguments = log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                arguments[-2:],
+                ["--", "http://127.0.0.1:8080/model.zip"],
+            )
+            self.assertIn("--config", arguments)
+            self.assertEqual(list(tmp.iterdir()), [])
+
+    def test_cleanup_runs_when_download_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tmp = root / "tmp"
+            tmp.mkdir()
+            stub_dir = root / "bin"
+            stub_dir.mkdir()
+            self._write_stub(stub_dir, "curl", "exit 42\n")
+            output = root / "out"
+            result = _run(
+                FETCH_SCRIPT,
+                "--url",
+                "https://example.com/model.zip",
+                "--sha256",
+                "0" * 64,
+                "--output",
+                str(output),
+                env=_clean_env(
+                    PATH=f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                    TMPDIR=str(tmp),
+                ),
+            )
+            self.assertEqual(result.returncode, 42, result.stderr)
+            self.assertEqual(list(tmp.iterdir()), [])
+            self.assertEqual(list(output.glob(".model-stage.*")), [])
+
+    def test_failed_stage_temp_creation_still_cleans_download_temp_dir(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tmp = root / "tmp"
+            tmp.mkdir()
+            stub_dir = root / "bin"
+            stub_dir.mkdir()
+            marker = root / "mktemp-called"
+            fake_temp = tmp / "ink2text-model-download.first"
+            self._write_stub(
+                stub_dir,
+                "mktemp",
+                f"if [[ -f {shlex.quote(str(marker))} ]]; then\n"
+                "  exit 1\n"
+                "fi\n"
+                f"touch {shlex.quote(str(marker))}\n"
+                f"mkdir -p {shlex.quote(str(fake_temp))}\n"
+                f"printf '%s\\n' {shlex.quote(str(fake_temp))}\n",
+            )
+            result = _run(
+                FETCH_SCRIPT,
+                "--url",
+                "https://example.com/model.zip",
+                "--sha256",
+                "0" * 64,
+                "--output",
+                str(root / "out"),
+                env=_clean_env(
+                    PATH=f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                    TMPDIR=str(tmp),
+                ),
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(marker.is_file())
+            self.assertFalse(fake_temp.exists())
+
     def test_downloads_verifies_and_extracts_mlpackage(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -440,6 +850,25 @@ class FetchModelScriptTests(unittest.TestCase):
             )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing Manifest.json", result.stderr)
+
+    def test_rejects_incomplete_compiled_model_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive, digest = _make_model_archive(
+                root,
+                {"inknet_byclass.mlmodelc/weights.bin": "incomplete"},
+            )
+            result = _run(
+                FETCH_SCRIPT,
+                "--url",
+                archive.as_uri(),
+                "--sha256",
+                digest,
+                "--output",
+                str(root / "model"),
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing coremldata.bin", result.stderr)
 
     def test_rejects_unsafe_token_characters(self):
         result = _run(
@@ -602,8 +1031,52 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "provenance",
             "never committed to git",
             "weights",
+            "`https://`",
+            "`file://`",
+            "loopback `http://`",
         ):
             self.assertIn(expected, document)
+
+
+class DocumentationDriftTests(unittest.TestCase):
+    def test_docs_match_current_model_and_file_maps(self):
+        root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("geometry.py", root_readme)
+        self.assertNotIn("(torch-importing modules)", root_readme)
+        self.assertIn("make -C apps/Ink2Text package", root_readme)
+
+        architecture = (ROOT / "docs" / "ARCHITECTURE.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("tests/test_paths.py", architecture)
+        self.assertIn("Ink2TextAppTests", architecture)
+        self.assertIn("CanvasGestureTests", architecture)
+        self.assertIn("loopback HTTP", architecture)
+
+        spec = (ROOT / "docs" / "SPEC.md").read_text(encoding="utf-8")
+        self.assertNotIn("No sample upload in 0.28", spec)
+        self.assertIn("geometry.py", spec)
+        self.assertIn("CharacterTextEdit.swift", spec)
+        self.assertIn("`https://`", spec)
+        self.assertIn("`file://`", spec)
+        self.assertIn("loopback `http://`", spec)
+
+        app_readme = (ROOT / "apps" / "Ink2Text" / "README.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("before Beta 0.20", app_readme)
+        self.assertIn("CharacterTextEdit.swift", app_readme)
+        self.assertIn("CanvasGestureTests", app_readme)
+
+        package_readme = (ROOT / "ink2text" / "README.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("geometry.py", package_readme)
+
+        tests_readme = (ROOT / "tests" / "README.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("test_paths.py", tests_readme)
 
 
 if __name__ == "__main__":

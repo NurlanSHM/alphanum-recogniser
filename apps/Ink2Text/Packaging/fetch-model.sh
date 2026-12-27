@@ -20,7 +20,8 @@ Downloads a release Core ML model archive (a ZIP containing exactly one
 DIR. Prints the extracted model path on stdout; progress goes to stderr.
 
 Options:
-  --url URL         HTTPS or file URL to the model archive
+  --url URL         Model archive URL: https://, file://, or loopback http://
+                    (127.0.0.1, localhost, or [::1] with optional port)
   --sha256 HEX      Expected 64-character hex SHA-256 of the archive
   --output DIR      Directory for the extracted model (created if missing)
   -h, --help        Show this help
@@ -58,6 +59,38 @@ done
 [[ "${SHA256}" =~ ^[0-9A-Fa-f]{64}$ ]] \
     || die "--sha256 must be a 64-character hex SHA-256"
 SHA256="$(printf '%s' "${SHA256}" | tr '[:upper:]' '[:lower:]')"
+
+case "${URL}" in
+    -*)
+        die "--url must not start with '-'"
+        ;;
+esac
+if [[ "${URL}" =~ [[:space:]] ]]; then
+    die "--url must not contain whitespace"
+fi
+[[ "${URL}" == *"://"* ]] \
+    || die "--url must use https://, file://, or loopback http://"
+URL_SCHEME="$(printf '%s' "${URL%%://*}" | tr '[:upper:]' '[:lower:]')"
+case "${URL_SCHEME}" in
+    https|file)
+        ;;
+    http)
+        URL_AUTHORITY="${URL#*://}"
+        URL_AUTHORITY="${URL_AUTHORITY%%[/?#]*}"
+        LOOPBACK_HTTP_AUTHORITY='^(127\.0\.0\.1|localhost|\[::1\])(:([1-9][0-9]{0,4}))?$'
+        if [[ ! "${URL_AUTHORITY}" =~ ${LOOPBACK_HTTP_AUTHORITY} ]]; then
+            die "--url loopback http:// must use 127.0.0.1, localhost, or [::1] (with an optional port)"
+        fi
+        URL_PORT="${BASH_REMATCH[3]:-}"
+        if [[ -n "${URL_PORT}" ]] && (( 10#${URL_PORT} > 65535 )); then
+            die "--url loopback http:// port must be between 1 and 65535"
+        fi
+        ;;
+    *)
+        die "--url must use https://, file://, or loopback http://"
+        ;;
+esac
+
 case "${TOKEN}" in
     *\"*|*\\*|*[[:space:]]*)
         die "INK2TEXT_MODEL_TOKEN must not contain quotes, backslashes, or whitespace"
@@ -67,24 +100,32 @@ for tool in awk curl ditto find head mktemp shasum tr wc; do
     command -v "${tool}" >/dev/null 2>&1 || die "required tool not found: ${tool}"
 done
 
-mkdir -p "${OUTPUT_DIR}"
-OUTPUT_DIR="$(cd "${OUTPUT_DIR}" && pwd)"
+TEMP_DIR=""
+STAGE_DIR=""
+cleanup() {
+    if [[ -n "${TEMP_DIR}" ]]; then
+        rm -rf -- "${TEMP_DIR}"
+    fi
+    if [[ -n "${STAGE_DIR}" ]]; then
+        rm -rf -- "${STAGE_DIR}"
+    fi
+}
+trap cleanup EXIT
+
+mkdir -p -- "${OUTPUT_DIR}"
+OUTPUT_DIR="$(cd -- "${OUTPUT_DIR}" && pwd)"
 TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ink2text-model-download.XXXXXX")"
 TEMP_FILE="${TEMP_DIR}/model-archive"
 STAGE_DIR="$(mktemp -d "${OUTPUT_DIR}/.model-stage.XXXXXX")"
-cleanup() {
-    rm -rf "${TEMP_DIR}" "${STAGE_DIR}"
-}
-trap cleanup EXIT
 
 echo "==> Downloading model archive" >&2
 if [[ -n "${TOKEN}" ]]; then
     printf 'header = "Authorization: Bearer %s"\n' "${TOKEN}" \
         | curl --config - --fail --location --silent --show-error --retry 3 \
-            --output "${TEMP_FILE}" "${URL}"
+            --output "${TEMP_FILE}" -- "${URL}"
 else
     curl --fail --location --silent --show-error --retry 3 \
-        --output "${TEMP_FILE}" "${URL}"
+        --output "${TEMP_FILE}" -- "${URL}"
 fi
 
 ACTUAL_SHA256="$(shasum -a 256 "${TEMP_FILE}" | awk '{print $1}')"
@@ -117,6 +158,6 @@ case "${MODEL_PATH}" in
 esac
 
 DESTINATION="${OUTPUT_DIR}/$(basename "${MODEL_PATH}")"
-rm -rf "${DESTINATION}"
-mv "${MODEL_PATH}" "${DESTINATION}"
+rm -rf -- "${DESTINATION}"
+mv -- "${MODEL_PATH}" "${DESTINATION}"
 echo "${DESTINATION}"

@@ -148,8 +148,10 @@ no credentials, weights, or signed public release are committed to git.
 - A published 95-class InkNet checkpoint or prebuilt Core ML model. Train the
   default mixed baseline locally with `python -m ink2text.inknet.train` from
   the repository root and the app will pick up `inknet_byclass.pth`. Retrain
-  checkpoints created before Beta 0.20 (the pooled classifier head is now 4x4
-  instead of 8x8). The default recipe supervises all 94 non-space classes with
+  checkpoints created before Beta 0.39: the current residual attention
+  architecture has 841,972 parameters and a 4x4 pooled head, replacing the
+  Beta 0.28–0.38 attention model (694,132) and earlier heads. The default
+  recipe supervises all 94 non-space classes with
   EMNIST plus synthetic glyphs; punctuation is not validated on real
   handwriting yet. Fresh mixed baseline metrics are in
   [`MODEL_CARD.md`](../../docs/MODEL_CARD.md). Export a local
@@ -315,7 +317,8 @@ make -C apps/Ink2Text package
 ```
 
 `Packaging/fetch-model.sh` downloads and SHA-256-verifies a model ZIP for CI
-(`INK2TEXT_MODEL_TOKEN` optional) before packaging. The tag/manual
+(`https://`, `file://`, or loopback `http://` URLs only; `INK2TEXT_MODEL_TOKEN`
+optional) before packaging. The tag/manual
 `.github/workflows/release.yml` workflow uses it together with temporary
 keychain/API-key secrets, publishes the notarized zip with its `.sha256`, and
 cleans up; see [`docs/RELEASE.md`](../../docs/RELEASE.md) for secret setup,
@@ -346,11 +349,13 @@ Ink2TextCore      Foundation only: Models/ (JSON models, options, response
                   shapes, version) and Bridge/ (client, process, locator).
 Ink2TextNative    Core ML + CoreGraphics: InkCoreMLClassifier and model
                   locator, InkNativeEngine (port of segmentation, rendering,
-                  decoding, locks, correction memory), bundled words.txt.
+                  geometry prior, decoding, locks, correction memory), and
+                  InkNativeEvaluation fixture helper; bundled words.txt.
 Ink2TextStudio    StudioModel.swift: @Observable drawing, undo/redo, debounce,
                   generation-guarded recognition, selection, model-view state,
                   backend preference/fallback, connection lifecycle;
-                  RecentDrawingStore.swift: local recent-drawing paths.
+                  CharacterTextEdit.swift: in-place edit-to-lock mapping and
+                  lock overlays; RecentDrawingStore.swift: local recent paths.
 Ink2Text          App/ entry point, support link, --self-check; Canvas/ AppKit
                   drawing + VoiceOver canvas + PNG export; Views/ window,
                   inspector, settings, exact model-input glyph view.
@@ -391,17 +396,22 @@ drawing-file URL eligibility, handshake and correction decoding, and (opt-in)
 a real bridge round trip including lock/unlock overrides and correction
 memory.
 `Tests/Ink2TextNativeTests` covers the Swift segmentation/decoding/lock/correction
-port, Core ML model validation/locator (including `.app/Contents/Resources`
-discovery), bundled context, local evaluation fixture decoding and JSONL
-encoding/validation, and a local Core ML smoke test when a model exists. CI
-also assembles a layout-only app bundle and validates its
-`Info.plist`, resources, executable, and ad-hoc signature. `--self-check`
-covers full packaged-bundle model discovery and inference locally.
-`Tests/Ink2TextAppTests` covers the AppKit window-close delegate guard and
-forwarding to SwiftUI's original window delegate plus Revert to Saved disk
-reload and untitled no-op behavior, Save a Copy snapshot/extension behavior,
-and Export Text exact UTF-8/extension behavior.
-`Tests/Ink2TextStudioTests` covers undo/redo, local document save/load
+port, two-stage line-relative geometry prior and parity with Python, app-data
+path validation, Core ML model validation/locator (including
+`.app/Contents/Resources` discovery), bundled context, local evaluation fixture
+decoding and JSONL encoding/validation, and a local Core ML smoke test when a
+model exists. CI also assembles a layout-only app bundle and validates its
+version metadata, `Info.plist`, resources, executable, and ad-hoc signature.
+`--self-check` covers full packaged-bundle model discovery and inference
+locally.
+`Tests/Ink2TextAppTests` covers `CanvasGestureTests` (single-click stroke,
+double-click fit without adding a stroke, drag points), the AppKit
+window-close delegate guard and forwarding to SwiftUI's original window
+delegate plus Revert to Saved disk reload and untitled no-op behavior, Save a
+Copy snapshot/extension behavior, and Export Text exact UTF-8/extension
+behavior.
+`Tests/Ink2TextStudioTests` covers `CharacterTextEdit` slot
+alignment/classification/overlay, undo/redo, local document save/load
 snapshots and unsaved-change markers, recent-drawing deduplication, capping,
 persistence, filtering, removal and clearing, manual-lock saving/releasing
 and dirty tracking, restoring saved locks into a fresh document with one engine

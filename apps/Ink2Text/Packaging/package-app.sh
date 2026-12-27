@@ -68,6 +68,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --configuration|--output|--model|--bundle-id|--build-number|--sign|--notarize|--notary-key|--notary-key-id|--notary-issuer)
             [[ $# -ge 2 ]] || die "option $1 requires a value"
+            [[ -n "$2" ]] || die "option $1 requires a non-empty value"
             case "$1" in
                 --configuration) CONFIGURATION="$2" ;;
                 --output) OUTPUT_DIR="$2" ;;

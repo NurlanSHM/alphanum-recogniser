@@ -19,10 +19,11 @@ checkpoint. Test files are grouped by the module they cover:
 - `test_engine.py` — whole-canvas recognition, locking, and correction learning
 - `test_evaluation.py` — local JSONL fixtures, CER/per-class/confusion/spacing/line-break metrics, Python and native parity, baseline gates, CLI reports
 - `test_bridge.py` — loopback HTTP auth/routes, lock/unlock, corrections, stdio, one-shot CLI
+- `test_paths.py` — platform data directory resolution and absolute env overrides
 - `test_support.py` — optional donation link
 - `test_training.py` — EMNIST layout, synthetic mix, rich metrics, worker seeding, model/ONNX contract, safe checkpoints, CLI validation
-- `test_package.py` — lazy top-level exports and torch-import isolation boundaries
-- `test_release.py` — packaging notary auth validation, model archive download/checksum/token checks, release workflow wiring, and release docs/licensing checks
+- `test_package.py` — lazy top-level exports, torch-import isolation boundaries, and Swift/Python version parity
+- `test_release.py` — packaging auth/asset/bundle metadata checks, model archive URL/checksum/temp-cleanup checks, release workflow wiring, documentation drift, and release docs/licensing checks
 - `_helpers.py` — shared fixtures (not collected as a test)
 
 See [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) for what each source file
