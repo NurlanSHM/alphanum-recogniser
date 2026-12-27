@@ -190,6 +190,12 @@ class CorrectionMemoryTests(unittest.TestCase):
                         "created": "5",
                     },
                     {
+                        "source": "bad-null",
+                        "char": "4",
+                        "feature": invalid_feature,
+                        "created": None,
+                    },
+                    {
                         "source": "ok",
                         "char": "0",
                         "feature": valid_feature,

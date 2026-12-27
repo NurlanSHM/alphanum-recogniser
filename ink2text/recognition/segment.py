@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import statistics
 from dataclasses import dataclass
 
@@ -69,8 +70,9 @@ def segment(
     line_gap_ratio: float = DEFAULT_LINE_GAP_RATIO,
 ) -> list[LineCluster]:
     """Segment a document into lines and character clusters, left to right."""
-    if space_ratio < 0 or char_gap_ratio < 0 or line_gap_ratio < 0:
-        raise ValueError("segmentation ratios must not be negative")
+    ratios = (space_ratio, char_gap_ratio, line_gap_ratio)
+    if any(not math.isfinite(ratio) or ratio < 0 for ratio in ratios):
+        raise ValueError("segmentation ratios must be finite and non-negative")
 
     strokes = [stroke for stroke in document.strokes if stroke.bounds is not None]
     if not strokes:

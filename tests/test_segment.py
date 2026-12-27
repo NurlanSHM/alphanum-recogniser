@@ -224,6 +224,16 @@ class SegmentationTests(unittest.TestCase):
         self.assertEqual(len(lines[0].characters), 1)
         self.assertEqual(len(lines[1].characters), 1)
 
+    def test_rejects_negative_and_non_finite_ratios(self):
+        document = make_document(make_stroke("a", 10, 10, 10, 90))
+        for name in ("space_ratio", "char_gap_ratio", "line_gap_ratio"):
+            for value in (-0.01, float("nan"), float("inf"), float("-inf")):
+                with self.subTest(name=name, value=value):
+                    with self.assertRaises(ValueError):
+                        segment(document, **{name: value})
+
+        self.assertEqual(len(segment(document, space_ratio=0, char_gap_ratio=0, line_gap_ratio=0)), 1)
+
     def test_empty_document(self):
         self.assertEqual(segment(make_document()), [])
 

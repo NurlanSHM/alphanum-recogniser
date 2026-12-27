@@ -55,7 +55,13 @@ final class InkCanvasView: NSView {
     }
     var onStrokeFinished: ((InkStroke) -> Void)?
 
+    /// How long a one-point click waits for a possible double-click-to-fit.
+    /// Tests shorten this to avoid sleeping for the system double-click delay.
+    var singleClickDelay: TimeInterval = NSEvent.doubleClickInterval
+
     private var livePoints: [InkPoint] = []
+    private var pendingSinglePointStroke: InkStroke?
+    private var pendingSinglePointTimer: Timer?
     private var zoom: CGFloat = 1
     private var pan: CGPoint = .zero
     private var isDrawing = false
@@ -130,12 +136,49 @@ final class InkCanvasView: NSView {
         isPanning = false
         isDrawing = false
         livePoints = []
+        commitPendingSinglePointStroke()
         if hadCursorOverride {
             NSCursor.crosshair.set()
         }
         if hadLivePoints {
             needsDisplay = true
         }
+    }
+
+    private func scheduleSinglePointStroke(_ stroke: InkStroke) {
+        pendingSinglePointTimer?.invalidate()
+        pendingSinglePointStroke = stroke
+        let timer = Timer(
+            timeInterval: max(0, singleClickDelay),
+            target: self,
+            selector: #selector(pendingSinglePointTimerFired(_:)),
+            userInfo: nil,
+            repeats: false
+        )
+        RunLoop.main.add(timer, forMode: .common)
+        pendingSinglePointTimer = timer
+        needsDisplay = true
+    }
+
+    private func commitPendingSinglePointStroke() {
+        pendingSinglePointTimer?.invalidate()
+        pendingSinglePointTimer = nil
+        guard let stroke = pendingSinglePointStroke else { return }
+        pendingSinglePointStroke = nil
+        needsDisplay = true
+        onStrokeFinished?(stroke)
+    }
+
+    private func cancelPendingSinglePointStroke() {
+        pendingSinglePointTimer?.invalidate()
+        pendingSinglePointTimer = nil
+        guard pendingSinglePointStroke != nil else { return }
+        pendingSinglePointStroke = nil
+        needsDisplay = true
+    }
+
+    @objc private func pendingSinglePointTimerFired(_ timer: Timer) {
+        commitPendingSinglePointStroke()
     }
 
     override func layout() {
@@ -154,6 +197,9 @@ final class InkCanvasView: NSView {
         drawDotGrid()
         for stroke in strokes {
             draw(stroke)
+        }
+        if let pendingSinglePointStroke {
+            draw(pendingSinglePointStroke)
         }
         if !livePoints.isEmpty {
             draw(points: livePoints, width: brushWidth)
@@ -218,13 +264,18 @@ final class InkCanvasView: NSView {
         let location = convert(event.locationInWindow, from: nil)
 
         if spaceDown || event.modifierFlags.contains(.option) {
+            commitPendingSinglePointStroke()
             beginPan()
             return
         }
-        if event.clickCount == 2 {
+        if event.clickCount >= 2 {
+            // The first click's dot may still be waiting for double-click
+            // confirmation; discard it instead of adding a stray stroke.
+            cancelPendingSinglePointStroke()
             zoomToFit()
             return
         }
+        commitPendingSinglePointStroke()
         isDrawing = true
         livePoints = [worldPoint(location)]
         needsDisplay = true
@@ -265,7 +316,11 @@ final class InkCanvasView: NSView {
         }
         guard !livePoints.isEmpty else { return }
         let stroke = InkStroke(width: max(1, min(brushWidth, 40)), points: livePoints)
-        onStrokeFinished?(stroke)
+        if livePoints.count == 1 {
+            scheduleSinglePointStroke(stroke)
+        } else {
+            onStrokeFinished?(stroke)
+        }
     }
 
     override func otherMouseDown(with event: NSEvent) {
