@@ -331,6 +331,25 @@ final class InkSegmenterTests: XCTestCase {
     func testEmptyDocument() {
         XCTAssertTrue(InkSegmenter.segment(makeDocument()).isEmpty)
     }
+
+    func testInvalidRatiosReturnNoLines() {
+        let document = makeDocument(makeStroke("a", 10, 10, 10, 90))
+        let invalidValues: [Double] = [-0.01, .nan, .infinity, -.infinity]
+        for value in invalidValues {
+            XCTAssertTrue(InkSegmenter.segment(document, spaceRatio: value).isEmpty)
+            XCTAssertTrue(InkSegmenter.segment(document, charGapRatio: value).isEmpty)
+            XCTAssertTrue(InkSegmenter.segment(document, lineGapRatio: value).isEmpty)
+        }
+        XCTAssertEqual(
+            InkSegmenter.segment(
+                document,
+                spaceRatio: 0,
+                charGapRatio: 0,
+                lineGapRatio: 0
+            ).count,
+            1
+        )
+    }
 }
 
 final class InkASCIIHelpersTests: XCTestCase {
@@ -392,6 +411,62 @@ final class InkGlyphRendererTests: XCTestCase {
         XCTAssertEqual(InkGlyphRenderer.pythonRounded(-0.5), 0)
         XCTAssertEqual(InkGlyphRenderer.pythonRounded(-1.5), -2)
         XCTAssertEqual(InkGlyphRenderer.pythonRounded(-2.5), -2)
+        XCTAssertEqual(InkGlyphRenderer.pythonRounded(.nan), 0)
+    }
+
+    func testRendererRejectsNonFiniteAndOversizedGeometry() {
+        let blank = InkGlyph(pixels: [UInt8](repeating: 0, count: InkGlyph.pixelCount))
+        let validBox = InkBBox(x: 0, y: 0, width: 20, height: 20)
+        func cluster(
+            _ strokes: [InkStroke],
+            bbox: InkBBox = validBox
+        ) -> InkCharCluster {
+            InkCharCluster(id: "c:test", strokes: strokes, bbox: bbox)
+        }
+
+        let nanPoint = InkStroke(
+            id: "nan",
+            width: 6,
+            points: [InkPoint(x: .nan, y: 10), InkPoint(x: 10, y: 20)]
+        )
+        XCTAssertEqual(InkGlyphRenderer.render(cluster([nanPoint])), blank)
+
+        let nanWidth = InkStroke(
+            id: "width",
+            width: .nan,
+            points: [InkPoint(x: 10, y: 10), InkPoint(x: 10, y: 20)]
+        )
+        XCTAssertEqual(InkGlyphRenderer.render(cluster([nanWidth])), blank)
+
+        let validStroke = makeStroke("valid", 0, 0, 10, 10)
+        let infiniteBox = InkBBox(x: 0, y: 0, width: .infinity, height: 20)
+        XCTAssertEqual(
+            InkGlyphRenderer.render(cluster([validStroke], bbox: infiniteBox)),
+            blank
+        )
+
+        let hugeStroke = makeStroke("huge", 0, 0, 1_000_000, 1_000_000)
+        let hugeBox = InkBBox(x: 0, y: 0, width: 1_000_000, height: 1_000_000)
+        XCTAssertEqual(
+            InkGlyphRenderer.render(cluster([hugeStroke], bbox: hugeBox)),
+            blank
+        )
+
+        let hugePoint = makeStroke("huge-point", 0, 0, 1e300, 1e300)
+        XCTAssertEqual(
+            InkGlyphRenderer.render(cluster([hugePoint], bbox: validBox)),
+            blank
+        )
+
+        let tooManyPoints = InkStroke(
+            id: "points",
+            width: 6,
+            points: [InkPoint](
+                repeating: InkPoint(x: 0, y: 0),
+                count: InkLimits.maxPointsPerStroke + 1
+            )
+        )
+        XCTAssertEqual(InkGlyphRenderer.render(cluster([tooManyPoints])), blank)
     }
 }
 
@@ -888,6 +963,24 @@ final class InkCorrectionMemoryTests: XCTestCase {
         }
     }
 
+    func testGlyphFeatureRejectsInvalidGridDimensions() {
+        let glyph = InkGlyph(
+            pixels: [UInt8](repeating: 255, count: InkGlyph.pixelCount)
+        )
+        XCTAssertTrue(glyph.feature(grid: 0).isEmpty)
+        XCTAssertTrue(glyph.feature(grid: -1).isEmpty)
+        XCTAssertTrue(glyph.feature(grid: InkGlyph.maxFeatureGrid + 1).isEmpty)
+        XCTAssertEqual(glyph.feature(grid: 8).count, 64)
+    }
+
+    func testInitializerNormalizesNonFiniteMinSimilarity() {
+        let nanMemory = InkCorrectionMemory(minSimilarity: .nan)
+        XCTAssertEqual(nanMemory.minSimilarity, InkCorrectionMemory.defaultMinSimilarity)
+        XCTAssertTrue(nanMemory.minSimilarity.isFinite)
+        XCTAssertEqual(InkCorrectionMemory(minSimilarity: .infinity).minSimilarity, 1)
+        XCTAssertEqual(InkCorrectionMemory(minSimilarity: -.infinity).minSimilarity, 0)
+    }
+
     func testRendererProducesNonEmpty64x64Crop() {
         let cluster = InkSegmenter.segment(
             makeDocument(makeStroke("a", 10, 10, 10, 90))
@@ -1026,6 +1119,55 @@ final class InkCorrectionMemoryTests: XCTestCase {
 
         try Data(#"{"version":99,"prototypes":[]}"#.utf8).write(to: path)
         XCTAssertEqual(InkCorrectionMemory(path: path).count, 0)
+
+        for version in ["1.0", "true", "\"1\""] {
+            try Data("{\"version\":\(version),\"prototypes\":[]}".utf8).write(to: path)
+            let loaded = InkCorrectionMemory(path: path)
+            XCTAssertEqual(loaded.count, 0)
+            XCTAssertNotNil(loaded.loadError, "version \(version)")
+        }
+    }
+
+    func testLoadSkipsNullCreatedButDefaultsMissingCreated() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ink2text-native-memory-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("corrections.json")
+
+        var feature = [Int](repeating: 0, count: InkCorrectionMemory.featureSize)
+        feature[2] = 255
+        let missingCreated: [String: Any] = [
+            "source": "missing-created",
+            "char": "0",
+            "feature": feature,
+        ]
+        var nullCreated = missingCreated
+        nullCreated["source"] = "null-created"
+        nullCreated["char"] = "1"
+        nullCreated["created"] = NSNull()
+        var boolCreated = missingCreated
+        boolCreated["source"] = "bool-created"
+        boolCreated["char"] = "2"
+        boolCreated["created"] = true
+        var stringCreated = missingCreated
+        stringCreated["source"] = "string-created"
+        stringCreated["char"] = "3"
+        stringCreated["created"] = "5"
+        let payload: [String: Any] = [
+            "version": 1,
+            "prototypes": [nullCreated, boolCreated, stringCreated, missingCreated],
+        ]
+        try JSONSerialization.data(withJSONObject: payload).write(to: path)
+
+        let loaded = InkCorrectionMemory(path: path)
+
+        XCTAssertNil(loaded.loadError)
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(
+            loaded.stats().characters,
+            [CorrectionCount(char: "0", count: 1)]
+        )
     }
 
     func testLoadSkipsIndividualMalformedPrototypes() throws {

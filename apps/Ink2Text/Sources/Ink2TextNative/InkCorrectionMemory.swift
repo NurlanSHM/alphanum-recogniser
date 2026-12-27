@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import Ink2TextCore
 
@@ -33,7 +34,11 @@ public struct InkCorrectionMemory: Sendable {
         maxPrototypes: Int = defaultMaxPrototypes
     ) {
         self.path = path
-        self.minSimilarity = min(max(minSimilarity, 0), 1)
+        // Keep the non-throwing convenience initializer finite: preserve the
+        // existing clamping for out-of-range values, but never retain NaN.
+        self.minSimilarity = minSimilarity.isNaN
+            ? Self.defaultMinSimilarity
+            : min(max(minSimilarity, 0), 1)
         self.maxPrototypes = max(1, maxPrototypes)
         if let path {
             load(from: path)
@@ -240,7 +245,50 @@ public struct InkCorrectionMemory: Sendable {
         var source: String
         var char: String
         var feature: [Double]
-        var created: Double?
+        var created: Double
+
+        private enum CodingKeys: String, CodingKey {
+            case source
+            case char
+            case feature
+            case created
+        }
+
+        init(
+            source: String,
+            char: String,
+            feature: [Double],
+            created: Double
+        ) {
+            self.source = source
+            self.char = char
+            self.feature = feature
+            self.created = created
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            source = try container.decode(String.self, forKey: .source)
+            char = try container.decode(String.self, forKey: .char)
+            feature = try container.decode([Double].self, forKey: .feature)
+            // Python uses `item.get("created", 0.0)`: a missing key defaults
+            // to zero, while an explicit `null` is invalid and skips the
+            // whole prototype.
+            if container.contains(.created) {
+                guard try !container.decodeNil(forKey: .created) else {
+                    throw DecodingError.valueNotFound(
+                        Double.self,
+                        DecodingError.Context(
+                            codingPath: container.codingPath + [CodingKeys.created],
+                            debugDescription: "created must be a finite number"
+                        )
+                    )
+                }
+                created = try container.decode(Double.self, forKey: .created)
+            } else {
+                created = 0.0
+            }
+        }
     }
 
     /// Decode array elements independently so one malformed prototype does not
@@ -265,7 +313,25 @@ public struct InkCorrectionMemory: Sendable {
     }
 
     private mutating func load(from path: URL) {
+        if !FileManager.default.fileExists(atPath: path.path) {
+            return
+        }
         guard let data = try? Data(contentsOf: path) else {
+            loadError = "could not read correction memory"
+            return
+        }
+        guard let rawObject = try? JSONSerialization.jsonObject(with: data),
+              let raw = rawObject as? [String: Any] else {
+            loadError = "could not read correction memory"
+            return
+        }
+        // JSONDecoder's Int decoding accepts JSON floats such as `1.0`;
+        // Python rejects anything that is not an integer token.
+        guard let rawVersion = raw["version"],
+              CFGetTypeID(rawVersion as CFTypeRef) == CFNumberGetTypeID(),
+              let versionNumber = rawVersion as? NSNumber,
+              !CFNumberIsFloatType(versionNumber) else {
+            loadError = "unsupported correction memory format"
             return
         }
         guard let payload = try? JSONDecoder().decode(LoadedFilePayload.self, from: data) else {
@@ -279,7 +345,7 @@ public struct InkCorrectionMemory: Sendable {
 
         for entry in payload.prototypes {
             guard let prototype = entry.value else { continue }
-            let created = prototype.created ?? 0.0
+            let created = prototype.created
             guard !prototype.source.isEmpty,
                   InkASCII.isPredictable(prototype.char),
                   prototype.feature.count == Self.featureSize,
@@ -318,6 +384,13 @@ public struct InkCorrectionMemory: Sendable {
         loadError = nil
     }
 
+    private static func roundMillis(_ value: Double) -> Double {
+        guard abs(value) <= Double.greatestFiniteMagnitude / 1000.0 else {
+            return value
+        }
+        return (value * 1000.0).rounded() / 1000.0
+    }
+
     private mutating func save() {
         guard let path else { return }
         let payload = FilePayload(
@@ -330,7 +403,7 @@ public struct InkCorrectionMemory: Sendable {
                     feature: prototype.feature.map {
                         (min(1.0, max(0.0, $0)) * 255.0).rounded()
                     },
-                    created: (prototype.created * 1000.0).rounded() / 1000.0
+                    created: Self.roundMillis(prototype.created)
                 )
             }
         )

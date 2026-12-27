@@ -1,11 +1,13 @@
 import CoreGraphics
 import Foundation
+import Ink2TextCore
 
 /// A centred, white-on-black 64x64 glyph crop.
 public struct InkGlyph: Equatable, Hashable, Sendable {
     public static let size = 64
     public static let pixelCount = size * size
     public static let featureGrid = 12
+    public static let maxFeatureGrid = size
 
     public let pixels: [UInt8]
 
@@ -23,7 +25,9 @@ public struct InkGlyph: Equatable, Hashable, Sendable {
     /// This matches the area-average ("box") resize used by the Python
     /// correction memory closely enough to share its JSON format.
     public func feature(grid: Int = featureGrid) -> [Double] {
-        guard grid > 0 else { return [] }
+        // A downsampled feature never needs more cells than source pixels;
+        // reject oversized grids before allocating `grid * grid` values.
+        guard grid > 0, grid <= Self.maxFeatureGrid else { return [] }
         var values = [Double](repeating: 0, count: grid * grid)
         let cell = Double(Self.size) / Double(grid)
         let sourceWidth = Self.size
@@ -66,29 +70,56 @@ public struct InkGlyph: Equatable, Hashable, Sendable {
 
 /// Renders stroke clusters using the same framing as the Python renderer.
 public enum InkGlyphRenderer {
+    /// Mirrors Python's crop bounds so malformed geometry cannot trigger a
+    /// huge intermediate allocation.
+    public static let maxCropDimension = 4096
+    public static let maxCropPixels = maxCropDimension * maxCropDimension
+
     /// Render a cluster into the fixed 64x64 `InkGlyph` input format.
     ///
-    /// `InkGlyph` always stores a 64x64 buffer, so non-64 sizes and negative
-    /// padding are rejected with a blank glyph instead of indexing past it.
+    /// `InkGlyph` always stores a 64x64 buffer, so non-64 sizes, invalid
+    /// padding, non-finite geometry, and oversized crops are rejected with a
+    /// blank glyph instead of indexing past the buffer or allocating it.
     public static func render(
         _ cluster: InkCharCluster,
         size: Int = InkGlyph.size,
         padding: Int = 2
     ) -> InkGlyph {
+        let blank = InkGlyph(
+            pixels: [UInt8](repeating: 0, count: InkGlyph.pixelCount)
+        )
         guard size == InkGlyph.size,
               padding >= 0,
-              size > 2 * padding else {
-            return InkGlyph(pixels: [UInt8](repeating: 0, count: InkGlyph.pixelCount))
+              size > 2 * padding,
+              isRenderable(cluster) else {
+            return blank
         }
 
         let margin = max(
             2.0,
             cluster.strokes.map(\.width).max() ?? 1.0
         )
-        let x0 = floor(cluster.bbox.minX - margin)
-        let y0 = floor(cluster.bbox.minY - margin)
-        let width = max(1, Int(ceil(cluster.bbox.maxX + margin) - x0))
-        let height = max(1, Int(ceil(cluster.bbox.maxY + margin) - y0))
+        let x0 = (cluster.bbox.minX - margin).rounded(.down)
+        let y0 = (cluster.bbox.minY - margin).rounded(.down)
+        let right = (cluster.bbox.maxX + margin).rounded(.up)
+        let bottom = (cluster.bbox.maxY + margin).rounded(.up)
+        guard isSafeCoordinate(x0),
+              isSafeCoordinate(y0),
+              isSafeCoordinate(right),
+              isSafeCoordinate(bottom) else {
+            return blank
+        }
+        let widthValue = right - x0
+        let heightValue = bottom - y0
+        guard widthValue.isFinite, heightValue.isFinite,
+              widthValue >= 0, heightValue >= 0,
+              widthValue <= Double(maxCropDimension),
+              heightValue <= Double(maxCropDimension) else {
+            return blank
+        }
+        let width = max(1, Int(widthValue))
+        let height = max(1, Int(heightValue))
+        guard width * height <= maxCropPixels else { return blank }
 
         var canvas = [UInt8](repeating: 0, count: width * height)
         canvas.withUnsafeMutableBytes { raw in
@@ -137,7 +168,7 @@ public enum InkGlyphRenderer {
         }
 
         guard let content = contentBounds(canvas, width: width, height: height) else {
-            return InkGlyph(pixels: [UInt8](repeating: 0, count: InkGlyph.pixelCount))
+            return blank
         }
 
         let sourceImage = makeImage(canvas, width: width, height: height)
@@ -148,7 +179,7 @@ public enum InkGlyphRenderer {
             height: content.maxY - content.minY + 1
         )
         guard let cropped = sourceImage?.cropping(to: cropRect) else {
-            return InkGlyph(pixels: [UInt8](repeating: 0, count: InkGlyph.pixelCount))
+            return blank
         }
 
         let target = size - 2 * padding
@@ -191,11 +222,48 @@ public enum InkGlyphRenderer {
     /// from zero. Use this for scaled dimensions, crop offsets, and stroke
     /// widths so the native renderer stays aligned with Python at exact halves.
     static func pythonRounded(_ value: Double) -> Int {
+        guard value.isFinite else { return 0 }
+        let limit = 9_007_199_254_740_992.0
+        if value >= limit { return Int(limit) }
+        if value <= -limit { return -Int(limit) }
         let lower = Int(value.rounded(.down))
         let fraction = value - Double(lower)
         if fraction > 0.5 { return lower + 1 }
         if fraction < 0.5 { return lower }
         return lower.isMultiple(of: 2) ? lower : lower + 1
+    }
+
+    private static func isRenderable(_ cluster: InkCharCluster) -> Bool {
+        let box = cluster.bbox
+        guard box.x.isFinite, box.y.isFinite,
+              box.width.isFinite, box.height.isFinite,
+              box.width >= 0, box.height >= 0,
+              cluster.strokes.count <= InkLimits.maxStrokes else {
+            return false
+        }
+        var totalPoints = 0
+        for stroke in cluster.strokes {
+            guard stroke.width.isFinite,
+                  stroke.width > 0,
+                  stroke.width <= InkLimits.maxBrush,
+                  stroke.points.count <= InkLimits.maxPointsPerStroke else {
+                return false
+            }
+            totalPoints += stroke.points.count
+            guard totalPoints <= InkLimits.maxTotalPoints else { return false }
+            for point in stroke.points {
+                guard isSafeCoordinate(point.x),
+                      isSafeCoordinate(point.y),
+                      point.t.map({ $0.isFinite }) ?? true else {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private static func isSafeCoordinate(_ value: Double) -> Bool {
+        value.isFinite && abs(value) <= 9_007_199_254_740_992.0
     }
 
     private static func makeContext(

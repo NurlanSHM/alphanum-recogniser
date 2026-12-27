@@ -58,13 +58,19 @@ public enum InkSegmenter {
         return "c:" + ordered.map(escapeIdentifier).joined(separator: ",")
     }
 
+    /// Segment a document into lines and character clusters.
+    ///
+    /// Ratios must be finite and non-negative. Invalid ratios return no
+    /// clusters, matching the non-throwing Swift API used by all call sites.
     public static func segment(
         _ document: InkCanvasDocument,
         spaceRatio: Double = defaultSpaceRatio,
         charGapRatio: Double = defaultCharGapRatio,
         lineGapRatio: Double = defaultLineGapRatio
     ) -> [InkLineCluster] {
-        guard spaceRatio >= 0, charGapRatio >= 0, lineGapRatio >= 0 else {
+        guard spaceRatio.isFinite, spaceRatio >= 0,
+              charGapRatio.isFinite, charGapRatio >= 0,
+              lineGapRatio.isFinite, lineGapRatio >= 0 else {
             return []
         }
 
