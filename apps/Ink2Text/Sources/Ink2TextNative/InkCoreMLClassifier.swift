@@ -347,26 +347,56 @@ public enum InkCoreMLModelLocator {
 
 /// Local data locations shared with the Python bridge (`ink2text/paths.py`).
 public enum InkNativePaths {
+    enum Platform {
+        case macOS
+        case windows
+        case linux
+
+        static var current: Platform {
+            #if os(macOS)
+            return .macOS
+            #elseif os(Windows)
+            return .windows
+            #else
+            return .linux
+            #endif
+        }
+    }
+
     public static func appDataDirectory(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
-        #if os(macOS)
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Ink2Text", isDirectory: true)
-        #elseif os(Windows)
-        let base = environment["APPDATA"]
-            ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("AppData/Roaming").path
-        return URL(fileURLWithPath: base, isDirectory: true)
-            .appendingPathComponent("Ink2Text", isDirectory: true)
-        #else
-        if let xdg = environment["XDG_DATA_HOME"], !xdg.isEmpty {
-            return URL(fileURLWithPath: xdg, isDirectory: true)
-                .appendingPathComponent("Ink2Text", isDirectory: true)
+        appDataDirectory(
+            platform: .current,
+            environment: environment,
+            homeDirectory: FileManager.default.homeDirectoryForCurrentUser
+        )
+    }
+
+    static func appDataDirectory(
+        platform: Platform,
+        environment: [String: String],
+        homeDirectory: URL
+    ) -> URL {
+        switch platform {
+        case .macOS:
+            return homeDirectory
+                .appendingPathComponent("Library/Application Support/Ink2Text", isDirectory: true)
+        case .windows:
+            let base = absoluteEnvironmentPath(
+                environment["APPDATA"],
+                platform: platform
+            ).map { URL(fileURLWithPath: $0, isDirectory: true) }
+                ?? homeDirectory.appendingPathComponent("AppData/Roaming", isDirectory: true)
+            return base.appendingPathComponent("Ink2Text", isDirectory: true)
+        case .linux:
+            let base = absoluteEnvironmentPath(
+                environment["XDG_DATA_HOME"],
+                platform: platform
+            ).map { URL(fileURLWithPath: $0, isDirectory: true) }
+                ?? homeDirectory.appendingPathComponent(".local/share", isDirectory: true)
+            return base.appendingPathComponent("Ink2Text", isDirectory: true)
         }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local/share/Ink2Text", isDirectory: true)
-        #endif
     }
 
     public static func defaultCorrectionsURL(
@@ -374,5 +404,35 @@ public enum InkNativePaths {
     ) -> URL {
         appDataDirectory(environment: environment)
             .appendingPathComponent("corrections.json")
+    }
+
+    private static func absoluteEnvironmentPath(
+        _ raw: String?,
+        platform: Platform
+    ) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        switch platform {
+        case .windows:
+            return isAbsoluteWindowsPath(raw) ? raw : nil
+        case .macOS, .linux:
+            return raw.hasPrefix("/") ? raw : nil
+        }
+    }
+
+    private static func isAbsoluteWindowsPath(_ path: String) -> Bool {
+        let characters = Array(path)
+        if characters.count >= 3 {
+            let separator = characters[2]
+            if characters[0].isLetter, characters[1] == ":",
+                separator == "\\" || separator == "/"
+            {
+                return true
+            }
+        }
+        if path.hasPrefix("\\\\") || path.hasPrefix("//") {
+            let components = path.dropFirst(2).split { $0 == "\\" || $0 == "/" }
+            return components.count >= 2
+        }
+        return false
     }
 }
