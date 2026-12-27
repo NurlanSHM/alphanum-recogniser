@@ -8,6 +8,7 @@ for the complete printable ASCII set without collecting new data.
 
 from __future__ import annotations
 
+import numbers
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -46,11 +47,28 @@ DEFAULT_FONT_CANDIDATES: tuple[str, ...] = (
 )
 
 
+def _integer_argument(value: object, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral):
+        raise ValueError(f"{field} must be an integer")
+    return int(value)
+
+
+def _font_sequence(extra: object) -> tuple[str | Path, ...]:
+    if isinstance(extra, (str, bytes, bytearray)) or not isinstance(extra, Sequence):
+        raise ValueError("fonts must be a sequence of font paths")
+    selected = tuple(extra)
+    for item in selected:
+        if not isinstance(item, (str, Path)):
+            raise ValueError("fonts must contain only string or Path entries")
+    return selected
+
+
 def available_fonts(extra: Sequence[str | Path] = ()) -> tuple[str, ...]:
     """Return existing local font files, preferring the platform defaults."""
+    checked = _font_sequence(extra)
     seen: set[str] = set()
     fonts: list[str] = []
-    for candidate in (*DEFAULT_FONT_CANDIDATES, *(str(item) for item in extra)):
+    for candidate in (*DEFAULT_FONT_CANDIDATES, *(str(item) for item in checked)):
         path = Path(candidate).expanduser()
         key = str(path)
         if key in seen or not path.is_file():
@@ -114,8 +132,15 @@ def render_raw_glyph(
     The result is a raw black-on-black canvas (ink is white) analogous to an
     EMNIST sample before ``fit_glyph`` and normalisation.
     """
-    if not is_predictable(char):
+    if not isinstance(char, str) or not is_predictable(char):
         raise ValueError("char must be one printable, non-space ASCII character")
+    font_size = _integer_argument(font_size, "font_size")
+    stroke_width = _integer_argument(stroke_width, "stroke_width")
+    canvas_size = _integer_argument(canvas_size, "canvas_size")
+    if font_path is not None:
+        if not isinstance(font_path, (str, Path)):
+            raise ValueError("font_path must be a string, Path, or None")
+        font_path = str(font_path)
     if font_size < 8:
         raise ValueError("font_size must be at least 8")
     if stroke_width < 0:
@@ -176,24 +201,34 @@ class SyntheticAscii:
         fonts: Sequence[str | Path] = (),
         classes: Sequence[str] | None = None,
     ) -> None:
-        if int(length) < 1:
+        length = _integer_argument(length, "length")
+        seed = _integer_argument(seed, "seed")
+        if length < 1:
             raise ValueError("length must be positive")
-        selected = tuple(SYNTHETIC_CLASSES if classes is None else classes)
+        if classes is None:
+            selected = SYNTHETIC_CLASSES
+        elif isinstance(classes, (str, bytes, bytearray)) or not isinstance(
+            classes, Sequence
+        ):
+            raise ValueError("classes must be a sequence of characters")
+        else:
+            selected = tuple(classes)
         if not selected:
             raise ValueError("classes must not be empty")
+        for char in selected:
+            if not isinstance(char, str) or not is_predictable(char):
+                raise ValueError("classes must be printable, non-space ASCII")
         if len(set(selected)) != len(selected):
             raise ValueError("classes must not contain duplicates")
-        for char in selected:
-            if not is_predictable(char):
-                raise ValueError("classes must be printable, non-space ASCII")
+        font_paths = _font_sequence(fonts)
 
-        self.length = int(length)
+        self.length = length
         self.train = bool(train)
         self.augment = bool(augment) and self.train
-        self.seed = int(seed)
+        self.seed = seed
         self.classes = selected
         self._order = np.random.default_rng(self.seed).permutation(len(selected))
-        self.fonts: tuple[str | None, ...] = tuple(available_fonts(fonts)) or (None,)
+        self.fonts: tuple[str | None, ...] = tuple(available_fonts(font_paths)) or (None,)
 
     def __len__(self) -> int:
         return self.length

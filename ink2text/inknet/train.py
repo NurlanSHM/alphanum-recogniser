@@ -11,6 +11,8 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import math
+import numbers
 import os
 import random
 import ssl
@@ -323,6 +325,11 @@ def evaluate(
     classes present in the evaluation split, per-class detail, unseen class
     characters, and the most frequent non-diagonal confusion pairs.
     """
+    if isinstance(confusion_limit, bool) or not isinstance(
+        confusion_limit, numbers.Integral
+    ):
+        raise ValueError("confusion_limit must be an integer")
+    confusion_limit = int(confusion_limit)
     if confusion_limit < 0:
         raise ValueError("confusion_limit must not be negative")
 
@@ -334,9 +341,42 @@ def evaluate(
 
     with torch.inference_mode():
         for images, targets in loader:
+            if not isinstance(images, torch.Tensor) or not isinstance(
+                targets, torch.Tensor
+            ):
+                raise ValueError("evaluation batches must contain image and target tensors")
             images = images.to(device)
             targets = targets.to(device)
+            if targets.ndim != 1:
+                raise ValueError("evaluation targets must be a 1D tensor")
+            if (
+                targets.dtype == torch.bool
+                or targets.is_floating_point()
+                or targets.is_complex()
+            ):
+                raise ValueError("evaluation targets must be an integer tensor")
+            if targets.numel() and (
+                int(targets.min().item()) < 0
+                or int(targets.max().item()) >= NUM_CLASSES
+            ):
+                raise ValueError(
+                    f"evaluation targets must be in range 0...{NUM_CLASSES - 1}"
+                )
             logits = model(images)
+            if not isinstance(logits, torch.Tensor):
+                raise ValueError("model must return a logits tensor")
+            if logits.ndim != 2 or logits.shape[1] != NUM_CLASSES:
+                raise ValueError(
+                    f"model logits must have shape (batch, {NUM_CLASSES})"
+                )
+            if logits.shape[0] != targets.shape[0]:
+                raise ValueError("model logits batch size must match targets")
+            if logits.dtype == torch.bool or not logits.is_floating_point():
+                raise ValueError("model logits must be floating point")
+            if logits.device != targets.device:
+                raise ValueError("model logits must be on the same device as targets")
+            if not bool(torch.isfinite(logits).all().item()):
+                raise ValueError("model logits must be finite")
             k = min(5, int(logits.shape[1]))
             top = torch.topk(logits, k=k, dim=1).indices
             hits = top == targets.unsqueeze(1)
@@ -459,7 +499,11 @@ def _validate_metadata(value: object, field: str = "metadata") -> None:
     ``torch.load(..., weights_only=True)``, which accepts only tensors and
     primitive Python containers/values.
     """
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if value is None or isinstance(value, (bool, int, str)):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{field} must contain only finite floats")
         return
     if isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
@@ -820,9 +864,9 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error("--epochs must be at least 1")
     if args.batch_size < 1:
         parser.error("--batch-size must be at least 1")
-    if args.lr <= 0:
+    if not math.isfinite(args.lr) or args.lr <= 0:
         parser.error("--lr must be greater than zero")
-    if args.weight_decay < 0:
+    if not math.isfinite(args.weight_decay) or args.weight_decay < 0:
         parser.error("--weight-decay must not be negative")
     if not 0.0 <= args.label_smoothing < 1.0:
         parser.error("--label-smoothing must be between 0 and 1")

@@ -262,20 +262,44 @@ def _load_checkpoint(
 def _extract_state_dict(payload: object) -> dict[str, torch.Tensor]:
     state: object = payload
     if isinstance(payload, dict):
-        for key in ("model_state_dict", "state_dict", "model"):
-            candidate = payload.get(key)
-            if isinstance(candidate, dict):
-                state = candidate
-                break
+        wrapper_keys = [
+            key
+            for key in ("model_state_dict", "state_dict", "model")
+            if key in payload
+        ]
+        dict_keys = [
+            key for key in wrapper_keys if isinstance(payload[key], dict)
+        ]
+        if len(dict_keys) > 1 or (dict_keys and len(wrapper_keys) > 1):
+            raise ValueError(
+                "checkpoint contains multiple or ambiguous state dictionary keys: "
+                + ", ".join(wrapper_keys)
+            )
+        if dict_keys:
+            state = payload[dict_keys[0]]
+        elif wrapper_keys and not all(
+            isinstance(value, torch.Tensor) for value in payload.values()
+        ):
+            raise ValueError(
+                f"checkpoint {wrapper_keys[0]!r} must be a state dictionary"
+            )
     if not isinstance(state, dict) or not state:
         raise ValueError("checkpoint does not contain a state dictionary")
     extracted: dict[str, torch.Tensor] = {}
     for key, value in state.items():
         if not isinstance(key, str):
             raise ValueError("checkpoint state keys must be strings")
+        if not key:
+            raise ValueError("checkpoint state keys must not be empty")
         if not isinstance(value, torch.Tensor):
             raise ValueError("checkpoint state values must be tensors")
         name = key[7:] if key.startswith("module.") else key
+        if not name:
+            raise ValueError("checkpoint state keys must not be empty")
+        if name in extracted:
+            raise ValueError(
+                f"checkpoint state contains duplicate key {name!r} after prefix normalization"
+            )
         extracted[name] = value
     return extracted
 

@@ -37,6 +37,12 @@ class SyntheticCharsetTests(unittest.TestCase):
         self.assertEqual(fonts.count(str(fake)), 1)
         self.assertNotIn(str(Path(directory) / "missing.ttf"), fonts)
 
+    def test_available_fonts_rejects_invalid_collections(self) -> None:
+        for invalid in ("font.ttf", b"font.ttf", 3, [123], ["ok.ttf", None]):
+            with self.subTest(extra=invalid):
+                with self.assertRaises(ValueError):
+                    synth.available_fonts(invalid)
+
 
 class SyntheticRenderTests(unittest.TestCase):
     def test_every_printable_class_renders_ink(self) -> None:
@@ -73,7 +79,7 @@ class SyntheticRenderTests(unittest.TestCase):
         )
 
     def test_render_validates_inputs(self) -> None:
-        for char in ("", " ", "AB", "é", "\n"):
+        for char in ("", " ", "AB", "é", "\n", 1, None):
             with self.subTest(char=char):
                 with self.assertRaises(ValueError):
                     synth.render_raw_glyph(char)
@@ -83,6 +89,17 @@ class SyntheticRenderTests(unittest.TestCase):
             synth.render_raw_glyph("A", stroke_width=-1)
         with self.assertRaises(ValueError):
             synth.render_raw_glyph("A", font_size=32, canvas_size=24)
+        for kwargs in (
+            {"font_size": 64.0},
+            {"font_size": True},
+            {"stroke_width": 1.5},
+            {"stroke_width": True},
+            {"canvas_size": 112.5},
+            {"font_path": 123},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    synth.render_raw_glyph("A", **kwargs)
 
     def test_unreadable_font_falls_back_to_default(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -152,10 +169,27 @@ class SyntheticDatasetTests(unittest.TestCase):
             synth.SyntheticAscii(2, classes=())
         with self.assertRaises(ValueError):
             synth.SyntheticAscii(2, classes=("A", "A"))
-        for invalid in (" ", "é", "AB", ""):
+        for invalid in (" ", "é", "AB", "", 1, None):
             with self.subTest(char=invalid):
                 with self.assertRaises(ValueError):
                     synth.SyntheticAscii(2, classes=(invalid,))
+
+        for bad_length in (1.5, 2.0, True, False, "2", None):
+            with self.subTest(length=bad_length):
+                with self.assertRaises(ValueError):
+                    synth.SyntheticAscii(bad_length)
+        for bad_seed in (1.5, 0.0, True, "0", None):
+            with self.subTest(seed=bad_seed):
+                with self.assertRaises(ValueError):
+                    synth.SyntheticAscii(2, seed=bad_seed)
+        for bad_classes in ("AB", "A", b"A", (["A"],), {"A"}, 7):
+            with self.subTest(classes=bad_classes):
+                with self.assertRaises(ValueError):
+                    synth.SyntheticAscii(2, classes=bad_classes)
+        for bad_fonts in ("font.ttf", b"font.ttf", ["ok.ttf", 4], 7):
+            with self.subTest(fonts=bad_fonts):
+                with self.assertRaises(ValueError):
+                    synth.SyntheticAscii(2, fonts=bad_fonts)
 
         dataset = synth.SyntheticAscii(3, train=False, augment=False)
         with self.assertRaises(IndexError):
