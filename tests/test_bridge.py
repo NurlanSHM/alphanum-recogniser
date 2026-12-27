@@ -345,6 +345,99 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "")
         self.assertIn("error", json.loads(stderr.getvalue()))
 
+    def test_cli_rejects_conflicting_modes_and_invalid_arguments_before_setup(self):
+        invalid = [
+            ["--serve", "--stdio"],
+            ["--serve", "--recognize", "request.json"],
+            ["--stdio", "--recognize", "request.json"],
+            ["--serve", "--port", "-1"],
+            ["--serve", "--port", "65536"],
+            ["--serve", "--host", "0.0.0.0"],
+            ["--stdio", "--host", "0.0.0.0"],
+            ["--recognize", ""],
+        ]
+        for argv in invalid:
+            with self.subTest(argv=argv):
+                stderr = io.StringIO()
+                with (
+                    mock.patch.object(bridge, "build_engine") as build,
+                    redirect_stderr(stderr),
+                    self.assertRaises(SystemExit) as caught,
+                ):
+                    bridge.main(argv)
+                self.assertEqual(caught.exception.code, 2)
+                build.assert_not_called()
+                self.assertNotEqual(stderr.getvalue().strip(), "")
+
+    def test_cli_reports_engine_setup_failure_with_exit_two(self):
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(
+                bridge, "build_engine", side_effect=ValueError("bad checkpoint")
+            ),
+            redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as caught,
+        ):
+            bridge.main(["--recognize", "request.json"])
+
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("bad checkpoint", stderr.getvalue())
+
+    def test_recognize_command_line_reports_invalid_requests(self):
+        document = make_document(
+            make_stroke("a", 10, 10, 10, 90)
+        ).to_json()
+        cases = [
+            ("{not json", "Expecting"),
+            ("[]", "JSON object"),
+            (
+                json.dumps({"canvas": {"width": 0, "height": 10}}),
+                "canvas.width",
+            ),
+            (
+                json.dumps({**document, "options": {"top_k": 0}}),
+                "top_k",
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            for index, (raw, message) in enumerate(cases):
+                with self.subTest(message=message):
+                    path = Path(directory) / f"request-{index}.json"
+                    path.write_text(raw, encoding="utf-8")
+                    stdout = io.StringIO()
+                    stderr = io.StringIO()
+                    with mock.patch.object(
+                        bridge, "build_engine", return_value=self.engine
+                    ):
+                        with redirect_stdout(stdout), redirect_stderr(stderr):
+                            code = bridge.main(["--recognize", str(path)])
+
+                    self.assertEqual(code, 2)
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertIn(message, json.loads(stderr.getvalue())["error"])
+
+    def test_recognize_command_line_reports_recognition_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "request.json"
+            path.write_text(
+                json.dumps(make_document(make_stroke("a", 10, 10, 10, 90)).to_json()),
+                encoding="utf-8",
+            )
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with (
+                mock.patch.object(bridge, "build_engine", return_value=self.engine),
+                mock.patch.object(
+                    self.engine, "recognize", side_effect=RuntimeError("boom")
+                ),
+            ):
+                with redirect_stdout(stdout), redirect_stderr(stderr):
+                    code = bridge.main(["--recognize", str(path)])
+
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual(json.loads(stderr.getvalue()), {"error": "recognition failed"})
+
 
 class TokenFileTests(unittest.TestCase):
     def test_token_file_is_owner_only_and_tightens_existing_permissions(self):
