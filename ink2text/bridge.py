@@ -370,9 +370,10 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m ink2text.bridge",
         description="Run the Ink2Text JSON bridge.",
     )
-    parser.add_argument("--serve", action="store_true", help="run the loopback HTTP bridge")
-    parser.add_argument("--stdio", action="store_true", help="serve JSON lines on stdin/stdout")
-    parser.add_argument("--recognize", metavar="PATH", help="recognise one JSON document and exit")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--serve", action="store_true", help="run the loopback HTTP bridge")
+    actions.add_argument("--stdio", action="store_true", help="serve JSON lines on stdin/stdout")
+    actions.add_argument("--recognize", metavar="PATH", help="recognise one JSON document and exit")
     parser.add_argument("--checkpoint", help="InkNet checkpoint to load")
     parser.add_argument(
         "--corrections",
@@ -384,9 +385,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quiet", action="store_true", help="suppress per-request logs")
     args = parser.parse_args(argv)
 
-    engine = build_engine(args.checkpoint, corrections_path=args.corrections)
+    if args.recognize == "":
+        parser.error("--recognize requires a non-empty path")
+    if not 0 <= args.port <= 65535:
+        parser.error("--port must be between 0 and 65535")
+    if args.host not in LOOPBACK_HOSTS:
+        parser.error("the bridge only binds to a loopback address")
 
-    if args.recognize:
+    try:
+        engine = build_engine(args.checkpoint, corrections_path=args.corrections)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+    if args.recognize is not None:
         return _recognize_once(engine, args.recognize)
 
     if args.stdio:
@@ -417,10 +428,14 @@ def _recognize_once(engine: Engine, source: str) -> int:
         options = RecognitionOptions.from_dict(
             payload.get("options") if isinstance(payload, dict) else None
         )
-        result = engine.recognize(document, options)
-    except (OSError, ValueError, json.JSONDecodeError) as error:
+    except (OSError, ValueError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 2
+    try:
+        result = engine.recognize(document, options)
+    except Exception:  # noqa: BLE001 - boundary: report CLI failure without a traceback
+        print(json.dumps({"error": "recognition failed"}), file=sys.stderr)
+        return 1
     print(json.dumps(result.to_json(), ensure_ascii=False, indent=2))
     return 0
 
