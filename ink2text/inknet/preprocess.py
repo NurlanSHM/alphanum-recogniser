@@ -9,6 +9,7 @@ only; torch stays in ``model.py`` and ``train.py``.
 from __future__ import annotations
 
 import math
+import numbers
 
 import numpy as np
 from PIL import Image, ImageFilter
@@ -18,12 +19,22 @@ NORM_MEAN = 0.1307
 NORM_STD = 0.3081
 
 
+def _integer_argument(value: object, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral):
+        raise ValueError(f"{field} must be an integer")
+    return int(value)
+
+
 def fit_glyph(image: Image.Image, size: int = INPUT_SIZE, padding: int = 2) -> Image.Image:
     """Crop to ink, scale to fit, and centre by mass in a white-on-black square.
 
     Mirrors the final steps of ``ink2text.recognition.render.render_cluster`` so training
     crops and live crops have the same framing.
     """
+    size = _integer_argument(size, "size")
+    padding = _integer_argument(padding, "padding")
+    if padding < 0:
+        raise ValueError("padding must not be negative")
     if size <= 2 * padding:
         raise ValueError("size must be larger than twice the padding")
 

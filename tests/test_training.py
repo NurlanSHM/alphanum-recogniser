@@ -16,6 +16,7 @@ import torch
 from PIL import Image, ImageDraw
 from torch.utils.data import DataLoader, Dataset
 
+from ink2text.inknet import model as inknet_model
 from ink2text.inknet import synthetic as synth
 from ink2text.inknet import train as trainer
 from ink2text.inknet.model import (
@@ -180,6 +181,54 @@ class FitGlyphTests(unittest.TestCase):
     def test_blank_stays_blank(self) -> None:
         glyph = trainer.fit_glyph(Image.new("L", (28, 28), 0))
         self.assertEqual(np.asarray(glyph).sum(), 0)
+        custom = trainer.fit_glyph(
+            Image.new("L", (10, 30), 0), size=32, padding=4
+        )
+        self.assertEqual(custom.size, (32, 32))
+        self.assertEqual(np.asarray(custom).sum(), 0)
+
+    def test_tiny_and_non_square_crops_are_framed_and_centred(self) -> None:
+        tiny = trainer.fit_glyph(Image.new("L", (1, 1), 255))
+        self.assertEqual(tiny.size, (64, 64))
+        ys, xs = np.nonzero(np.asarray(tiny))
+        self.assertGreaterEqual(int(xs.min()), 2)
+        self.assertLessEqual(int(xs.max()), 61)
+        self.assertGreaterEqual(int(ys.min()), 2)
+        self.assertLessEqual(int(ys.max()), 61)
+        centre_x, centre_y = _mass_centre(tiny)
+        self.assertAlmostEqual(centre_x, 31.5, delta=1.0)
+        self.assertAlmostEqual(centre_y, 31.5, delta=1.0)
+
+        non_square = Image.new("L", (8, 24), 0)
+        ImageDraw.Draw(non_square).rectangle((0, 0, 7, 23), fill=255)
+        framed = trainer.fit_glyph(non_square)
+        ys, xs = np.nonzero(np.asarray(framed))
+        width = int(xs.max()) - int(xs.min()) + 1
+        height = int(ys.max()) - int(ys.min()) + 1
+        self.assertEqual(height, 60)
+        self.assertLess(width, height)
+        self.assertGreaterEqual(int(xs.min()), 2)
+        self.assertLessEqual(int(xs.max()), 61)
+        self.assertGreaterEqual(int(ys.min()), 2)
+        self.assertLessEqual(int(ys.max()), 61)
+
+    def test_fit_glyph_validates_integer_size_and_padding(self) -> None:
+        image = Image.new("L", (8, 8), 0)
+        invalid = [
+            {"size": 64.0},
+            {"size": 64.5},
+            {"size": True},
+            {"size": "64"},
+            {"size": 0},
+            {"size": 4, "padding": 2},
+            {"padding": -1},
+            {"padding": 1.5},
+            {"padding": True},
+        ]
+        for kwargs in invalid:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    trainer.fit_glyph(image, **kwargs)
 
     def test_input_tensor_shape_and_normalisation(self) -> None:
         image = Image.new("L", (28, 28), 0)
@@ -531,7 +580,62 @@ class CheckpointTests(unittest.TestCase):
                 trainer.save_checkpoint(path, model, {"bad": _OpaqueMetadata()})
             with self.assertRaises(ValueError):
                 trainer.save_checkpoint(path, model, {1: "bad-key"})
+            for bad in (float("nan"), float("inf"), float("-inf")):
+                for metadata in ({"value": bad}, {"nested": [bad]}, {"a": {"b": bad}}):
+                    with self.subTest(metadata=metadata):
+                        with self.assertRaises(ValueError):
+                            trainer.save_checkpoint(path, model, metadata)
             self.assertFalse(path.exists())
+
+    def test_save_round_trips_finite_primitive_metadata(self) -> None:
+        model = InkNet(NUM_CLASSES)
+        metadata = {
+            "dataset": "unit-test",
+            "count": 2,
+            "top1": 0.75,
+            "enabled": True,
+            "missing": None,
+            "values": [1, 2.5],
+            "nested": {"label": "ok"},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "finite.pth"
+            trainer.save_checkpoint(path, model, metadata)
+            payload = torch.load(path, map_location="cpu", weights_only=True)
+            self.assertEqual(payload["metadata"], metadata)
+            TorchClassifier(path, device="cpu")
+
+    def test_extract_state_dict_rejects_ambiguous_and_duplicate_keys(self) -> None:
+        state = {"weight": torch.ones(1)}
+        with self.assertRaisesRegex(ValueError, "multiple|ambiguous"):
+            inknet_model._extract_state_dict(
+                {"model_state_dict": state, "state_dict": state}
+            )
+        with self.assertRaisesRegex(ValueError, "state dictionary"):
+            inknet_model._extract_state_dict(
+                {"model_state_dict": None, "metadata": {}}
+            )
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            inknet_model._extract_state_dict(
+                {"weight": torch.ones(1), "module.weight": torch.zeros(1)}
+            )
+        for payload in (
+            {},
+            {"weight": "not-a-tensor"},
+            {1: torch.ones(1)},
+            {"": torch.ones(1)},
+            {"module.": torch.ones(1)},
+        ):
+            with self.subTest(payload=payload):
+                with self.assertRaises(ValueError):
+                    inknet_model._extract_state_dict(payload)
+
+        normalized = inknet_model._extract_state_dict(
+            {"module.weight": torch.ones(1), "bias": torch.zeros(1)}
+        )
+        self.assertEqual(set(normalized), {"weight", "bias"})
+        plain = inknet_model._extract_state_dict({"model": torch.ones(1)})
+        self.assertEqual(set(plain), {"model"})
 
     def test_previous_head_checkpoint_reports_architecture_change(self) -> None:
         model = InkNet(NUM_CLASSES)
@@ -564,9 +668,14 @@ class CheckpointTests(unittest.TestCase):
             ["--epochs", "0"],
             ["--batch-size", "0"],
             ["--lr", "0"],
+            ["--lr", "nan"],
+            ["--lr", "inf"],
             ["--weight-decay", "-1"],
+            ["--weight-decay", "nan"],
+            ["--weight-decay", "inf"],
             ["--label-smoothing", "-0.1"],
             ["--label-smoothing", "1.0"],
+            ["--label-smoothing", "nan"],
             ["--workers", "-1"],
             ["--limit-train", "0"],
             ["--log-every", "-1"],
@@ -688,6 +797,76 @@ class MetricsTests(unittest.TestCase):
                 torch.device("cpu"),
                 confusion_limit=-1,
             )
+        for bad_limit in (True, 1.5, "5", None):
+            with self.subTest(confusion_limit=bad_limit):
+                with self.assertRaises(ValueError):
+                    trainer.evaluate(
+                        model,
+                        DataLoader(_ListDataset(targets), batch_size=4),
+                        torch.device("cpu"),
+                        confusion_limit=bad_limit,
+                    )
+
+    def test_evaluate_rejects_invalid_targets(self) -> None:
+        model = _FixedLogitModel([_logit_row(INDEX["A"], INDEX["A"])])
+        for bad_target in (-1, NUM_CLASSES, 1.5, True):
+            with self.subTest(target=bad_target):
+                loader = DataLoader(_ListDataset([bad_target]), batch_size=1)
+                with self.assertRaises(ValueError):
+                    trainer.evaluate(model, loader, torch.device("cpu"))
+
+        class _TwoDimensionalTargets(Dataset):
+            def __len__(self) -> int:
+                return 1
+
+            def __getitem__(self, index: int):
+                return torch.zeros(1, 1), torch.tensor([INDEX["A"]])
+
+        with self.assertRaises(ValueError):
+            trainer.evaluate(
+                model,
+                DataLoader(_TwoDimensionalTargets(), batch_size=1),
+                torch.device("cpu"),
+            )
+
+    def test_evaluate_rejects_malformed_model_logits(self) -> None:
+        loader = DataLoader(_ListDataset([INDEX["A"]]), batch_size=1)
+
+        class _NonTensorModel(torch.nn.Module):
+            def forward(self, images: torch.Tensor):
+                return [[0.0] * NUM_CLASSES]
+
+        class _ListModel(torch.nn.Module):
+            def __init__(self, rows):
+                super().__init__()
+                self.rows = rows
+
+            def forward(self, images: torch.Tensor):
+                return self.rows(images)
+
+        malformed = [
+            _NonTensorModel(),
+            _ListModel(lambda images: torch.zeros(1, NUM_CLASSES - 1)),
+            _ListModel(lambda images: torch.zeros(NUM_CLASSES)),
+            _ListModel(lambda images: torch.zeros(2, NUM_CLASSES)),
+            _ListModel(
+                lambda images: torch.zeros(1, NUM_CLASSES, dtype=torch.long)
+            ),
+        ]
+        nan_row = _logit_row(INDEX["A"], INDEX["A"])
+        nan_row[0] = float("nan")
+        inf_row = _logit_row(INDEX["A"], INDEX["A"])
+        inf_row[0] = float("inf")
+        malformed.extend(
+            [
+                _FixedLogitModel([nan_row]),
+                _FixedLogitModel([inf_row]),
+            ]
+        )
+        for candidate in malformed:
+            with self.subTest(model=type(candidate).__name__):
+                with self.assertRaises(ValueError):
+                    trainer.evaluate(candidate, loader, torch.device("cpu"))
 
     def test_evaluate_handles_empty_loader(self) -> None:
         model = _FixedLogitModel([_logit_row(0, 0)])
