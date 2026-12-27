@@ -4,10 +4,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-DEV_APP_DIR="${DEV_APP_DIR:-${HOME}/Applications}"
-DEV_APP_NAME="${DEV_APP_NAME:-Ink2Text Dev}"
-DEV_BUNDLE_ID="${DEV_BUNDLE_ID:-com.ink2text.Ink2Text.Dev}"
-BUILD_DIR="${BUILD_DIR:-${APP_ROOT}/dist/dev}"
+DEV_APP_DIR="${DEV_APP_DIR-${HOME}/Applications}"
+DEV_APP_NAME="${DEV_APP_NAME-Ink2Text Dev}"
+DEV_BUNDLE_ID="${DEV_BUNDLE_ID-com.ink2text.Ink2Text.Dev}"
+BUILD_DIR="${BUILD_DIR-${APP_ROOT}/dist/dev}"
 OPEN_AFTER_INSTALL=1
 
 die() {
@@ -57,7 +57,10 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+[[ -n "${DEV_APP_DIR}" ]] || die "DEV_APP_DIR must not be empty"
 [[ -n "${DEV_APP_NAME}" ]] || die "DEV_APP_NAME must not be empty"
+[[ -n "${DEV_BUNDLE_ID}" ]] || die "DEV_BUNDLE_ID must not be empty"
+[[ -n "${BUILD_DIR}" ]] || die "BUILD_DIR must not be empty"
 case "${DEV_APP_NAME}" in
     */*) die "DEV_APP_NAME must not contain '/'" ;;
 esac
@@ -69,10 +72,11 @@ echo "==> Building debug app in ${BUILD_DIR}"
     --output "${BUILD_DIR}"
 
 BUILT_APP="${BUILD_DIR}/Ink2Text.app"
-DESTINATION="${DEV_APP_DIR}/${DEV_APP_NAME}.app"
 
 [[ -d "${BUILT_APP}" ]] || die "debug build did not produce ${BUILT_APP}"
-mkdir -p "${DEV_APP_DIR}"
+mkdir -p -- "${DEV_APP_DIR}"
+DEV_APP_DIR="$(cd -- "${DEV_APP_DIR}" && pwd)"
+DESTINATION="${DEV_APP_DIR}/${DEV_APP_NAME}.app"
 
 # Quit the previous installed copy before replacing it, so the new build is
 # what opens next.

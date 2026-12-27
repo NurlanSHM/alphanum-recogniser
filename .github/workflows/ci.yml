@@ -85,7 +85,15 @@ jobs:
         run: |
           plutil -lint dist/Ink2Text.app/Contents/Info.plist
           plutil -lint dist/Ink2Text.app/Contents/Resources/Ink2Text_Ink2TextNative.bundle/Contents/Info.plist
+          version="$(sed -n 's/.*semantic = "\([0-9][0-9.]*\)".*/\1/p' Sources/Ink2TextCore/Models/Version.swift | head -n 1)"
+          test -n "$version"
+          test "$(plutil -extract CFBundleShortVersionString raw -o - dist/Ink2Text.app/Contents/Info.plist)" = "$version"
+          test "$(plutil -extract CFBundleVersion raw -o - dist/Ink2Text.app/Contents/Info.plist)" = "$version"
+          test "$(plutil -extract CFBundleIdentifier raw -o - dist/Ink2Text.app/Contents/Info.plist)" = "com.ink2text.Ink2Text"
+          test "$(plutil -extract CFBundlePackageType raw -o - dist/Ink2Text.app/Contents/Resources/Ink2Text_Ink2TextNative.bundle/Contents/Info.plist)" = "BNDL"
           test -x dist/Ink2Text.app/Contents/MacOS/Ink2Text
-          test -f dist/Ink2Text.app/Contents/Resources/Ink2Text_Ink2TextNative.bundle/Contents/Resources/words.txt
-          test -f dist/Ink2Text.app/Contents/Resources/AppIcon.icns
+          test -f dist/Ink2Text.app/Contents/PkgInfo
+          test "$(cat dist/Ink2Text.app/Contents/PkgInfo)" = "APPL????"
+          test -s dist/Ink2Text.app/Contents/Resources/Ink2Text_Ink2TextNative.bundle/Contents/Resources/words.txt
+          test -s dist/Ink2Text.app/Contents/Resources/AppIcon.icns
           codesign --verify --deep --strict dist/Ink2Text.app

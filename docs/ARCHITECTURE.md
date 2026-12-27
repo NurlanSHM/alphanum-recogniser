@@ -112,7 +112,7 @@ README).
     │   │   └── Bridge/           Loopback client + bridge process
     │   ├── Ink2TextNative/       Swift pipeline port + Core ML engine
     │   ├── Ink2TextNativeEval/   Headless `ink2text-native-eval` fixture helper
-    │   ├── Ink2TextStudio/       Observable app state + recognition schedule
+    │   ├── Ink2TextStudio/       Observable app state, text-edit mapping, recent paths
     │   └── Ink2Text/
     │       ├── App/              Entry point, --self-check, support link, local document actions
     │       ├── Canvas/           AppKit drawing canvas + PNG export
@@ -122,7 +122,8 @@ README).
         │   ├── Models/           Document, option, and recognition tests
         │   └── Bridge/           Locator + integration tests
         ├── Ink2TextNativeTests/  Native pipeline, locks, corrections, Core ML, bundle lookup
-        └── Ink2TextStudioTests/  Studio state + backend selection/fallback
+        ├── Ink2TextStudioTests/  Studio state + backend selection/fallback
+        └── Ink2TextAppTests/     Canvas gestures, close guard, document actions
 ```
 
 ## Python package: `ink2text/`
@@ -155,7 +156,7 @@ README).
 | File | Responsibility |
 | --- | --- |
 | `bridge.py` | Loopback HTTP server (`--serve`) and stdio loop (`--stdio`), bearer-token handshake, `/v1/health`, `/v1/version`, `/v1/recognize`, `/v1/lock`, `/v1/unlock`, `/v1/corrections` (GET/DELETE), stdio `corrections`/`clear_corrections`, one-shot `--recognize`, correction-memory path configuration. |
-| `paths.py` | OS-appropriate data/settings directories and bridge token files. |
+| `paths.py` | OS-appropriate data/settings directories and bridge token files; Windows/Linux use `APPDATA`/`XDG_DATA_HOME` only when absolute and fall back to home-relative defaults, while macOS uses Application Support. |
 | `support.py` | Optional `DONATE_URL` lookup and browser opener; no payment code. |
 | `version.py` | `__version__`, `DISPLAY_NAME`, `PROTOCOL_VERSION`. Mirrored by `Ink2TextCore/Models/Version.swift`. |
 | `evaluation.py` | Offline local JSONL fixture loader/validator, Python engine evaluation, metrics (CER, 95-class per-class/macro/weighted, confusions, spacing, line breaks), native-helper invocation and parity, baseline gates, CLI summary/JSON reports. Torch is imported lazily only for `--checkpoint`. |
@@ -248,7 +249,7 @@ actions all stay local; corrections are cleared through the active engine
 | File | Responsibility |
 | --- | --- |
 | `Packaging/package-app.sh` | Builds `Ink2Text` with SwiftPM, assembles `dist/Ink2Text.app`, renders `Info.plist`, copies the resource bundle/icon, compiles or copies the local Core ML model into `Resources/inknet_byclass.mlmodelc`, checks version parity, signs (ad-hoc or Developer ID hardened runtime), runs `--self-check`, optionally creates the zip and performs `notarytool` submit/staple/re-zip via `NOTARY_PROFILE` or App Store Connect API-key auth (`NOTARY_KEY`/`NOTARY_KEY_ID`/optional `NOTARY_ISSUER`). |
-| `Packaging/fetch-model.sh` | Downloads a release model ZIP (HTTPS/file URL, optional `INK2TEXT_MODEL_TOKEN` bearer auth), verifies SHA-256 before extraction, requires exactly one `.mlpackage`/`.mlmodelc`, validates `Manifest.json`/`coremldata.bin`, and prints the extracted path for packaging. |
+| `Packaging/fetch-model.sh` | Validates the archive URL (HTTPS/file URLs or loopback HTTP for local tests; optional `INK2TEXT_MODEL_TOKEN` bearer auth), downloads a release model ZIP, verifies SHA-256 before extraction, cleans up temporary download/stage directories on success or failure, requires exactly one `.mlpackage`/`.mlmodelc`, validates `Manifest.json`/`coremldata.bin`, and prints the extracted path for packaging. |
 | `Packaging/install-dev-app.sh` | Builds a debug app through `package-app.sh --configuration debug` with bundle ID `com.ink2text.Ink2Text.Dev`, installs it as `~/Applications/Ink2Text Dev.app`, rewrites the display/name metadata, re-signs ad hoc, and opens it unless `--no-open`; supports `DEV_APP_DIR`, `DEV_APP_NAME`, `DEV_BUNDLE_ID`, `BUILD_DIR`, `MODEL`, and `INK2TEXT_COREML`. |
 | `Packaging/Info.plist` | Bundle metadata template: identifier, executable/name, version placeholders, macOS 14 minimum, icon, exported `.ink2text` document type/editor association, local-networking ATS allowance, copyright. |
 | `Packaging/AppIcon.icns` | Checked-in app icon used for the bundle (not model/data). |
@@ -281,6 +282,7 @@ actions all stay local; corrections are cleared through the active engine
 | App layout or model card UI | `apps/Ink2Text/Sources/Ink2Text/Views/` |
 | Debounce, history, connection state | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` |
 | Version display | `ink2text/version.py` **and** `Ink2TextCore/Models/Version.swift` (packaging verifies parity) |
+| Local app data directory resolution | `ink2text/paths.py`, `tests/test_paths.py`, `Ink2TextNative/InkCoreMLClassifier.swift` (`InkNativePaths`), `InkNativeTests.swift` |
 | App bundle layout, Info.plist, icon, signing/notarization | `apps/Ink2Text/Packaging/package-app.sh`, `Info.plist`, `AppIcon.icns`, `make_icon.py` |
 | Release workflow, secret/credential wiring, notary auth modes | `.github/workflows/release.yml`, `apps/Ink2Text/Packaging/package-app.sh`, `docs/RELEASE.md` |
 | Model artifact download/checksum/extraction | `apps/Ink2Text/Packaging/fetch-model.sh`, `.github/workflows/release.yml`, `tests/test_release.py` |
@@ -301,17 +303,18 @@ actions all stay local; corrections are cleared through the active engine
 | `tests/test_engine.py` | Whole-canvas engine, settled auto-lock gating, lock isolation, manual overrides, correction learning, warnings, crop prediction cache, case rescue after correction rerank, line geometry case disambiguation, JSON shape |
 | `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, corrections, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_evaluation.py` | Local JSONL fixture validation, CER/per-class/confusion/spacing/line-break metrics, Python engine evaluation, baseline gating, native helper invocation/parity, CLI reports and exit codes |
+| `tests/test_paths.py` | macOS/Windows/Linux app-data directory resolution and absolute env override fallback |
 | `tests/test_support.py` | Optional donation link behaviour |
 | `tests/test_training.py` | IDX parsing, label mapping, glyph framing, rich metrics, synthetic mix/only training, worker seeding, compact model/ONNX contract, optional Core ML contract, safe checkpoint loading, CLI validation |
 | `tests/test_package.py` | Lazy package exports, torch/torchvision import isolation, torch-free preprocessing/synthetic imports, Swift/Python version parity |
-| `tests/test_release.py` | Bash syntax, notary profile/API-key auth validation, model fetch checksum/token/extraction, workflow wiring, ignore rules, release documentation |
+| `tests/test_release.py` | Bash syntax, notary profile/API-key auth validation, model fetch URL scheme/curl separator/temp cleanup/checksum/token/extraction checks, plist/icon templates and rendered-bundle metadata, workflow wiring, ignore rules, release documentation, documentation drift |
 | `tests/test_synthetic.py` | Synthetic charset coverage, font discovery, glyph rendering, deterministic balanced dataset |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, local `.ink2text` document-file round trip/validation/limits including manual-lock validation and drawing-file URL eligibility, options and segmentation ratios, response and health decoding |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |
-| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/case-pair rescue/raw-95 predictions/settled locks/correction memory, native fixture evaluation (`InkNativeEvaluation`), Core ML contract/model locator (including `.app/Contents/Resources`), bundled context, live local Core ML smoke |
+| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/case-pair rescue/raw-95 predictions/settled locks/correction memory, app-data path validation, native fixture evaluation (`InkNativeEvaluation`), Core ML contract/model locator (including `.app/Contents/Resources`), bundled context, live local Core ML smoke |
 | `apps/Ink2Text/Tests/Ink2TextNativeTests/InkGeometryPriorTests.swift` | Swift two-stage geometry-prior rules and parity with Python, neutral single/uniform lines, beam scoring without rewriting raw candidates |
 | `apps/Ink2Text/Tests/Ink2TextStudioTests/` | `CharacterTextEdit` slot alignment/classification/overlay, Studio undo/redo, debounce, old-document and superseded in-flight stale results, exact model-view glyph and all-candidate state, override actions, saved manual-lock dirty tracking and release, restored-lock reapplication on load/reconnect, in-place character/range text edits to locks and correction learning, free-form override/restore coexistence with locks, local document save/load snapshots and unsaved-change markers, recent-drawing persistence/deduplication/cap/filtering/clear, correction summary, segmentation options, backend preference/fallback, live engine integration |
-| `apps/Ink2Text/Tests/Ink2TextAppTests/` | AppKit window-close delegate guard prompting/cancellation, original-delegate veto forwarding, callback forwarding for SwiftUI, coordinator install/idempotence, Revert to Saved disk reload/no-op behavior, Save a Copy snapshot/extension/current-document preservation behavior, Export Text exact UTF-8/extension/overwrite behavior |
+| `apps/Ink2Text/Tests/Ink2TextAppTests/` | `CanvasGestureTests` single-click stroke/drag points and double-click fit without a stroke, AppKit window-close delegate guard prompting/cancellation, original-delegate veto forwarding, callback forwarding for SwiftUI, coordinator install/idempotence, Revert to Saved disk reload/no-op behavior, Save a Copy snapshot/extension/current-document preservation behavior, Export Text exact UTF-8/extension/overwrite behavior |
 
 `tests/_helpers.py` holds shared stroke/document fixtures and the fake
 classifier; it is not a test file itself.
