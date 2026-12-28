@@ -5,18 +5,23 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.39.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.40.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.39 upgrades
-InkNet with residual convolution blocks, an extra 128-channel residual
-convolution, and label-smoothed training while keeping the 64×64-to-95 Core ML
-and ONNX contract unchanged; earlier checkpoints must be retrained. It builds
-on Beta 0.38's character-level text edits: replacing recognised characters in
-place locks their character IDs and teaches local correction memory, while
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.40 extends
+raw-supported candidate rescue beyond ASCII case twins to the decoder's
+look-alike groups (`O/0`, `1/l/I/|`, `Z/2`, `S/5`, `G/6/b`, `B/8`, `q/9`,
+`T/7`, and punctuation pairs), so context, class priors, and geometry can
+choose real raw-predicted partners that top-k truncation used to drop without
+changing confidences, locks, or the model contract. It builds on Beta 0.39's
+residual convolution InkNet and label-smoothed training, which kept the
+64×64-to-95 Core ML and ONNX contract unchanged; earlier checkpoints must be
+retrained. It builds on Beta 0.38's character-level text edits: replacing
+recognised characters in place locks their character IDs and teaches local
+correction memory, while
 insertions, deletions, or line/space changes remain a distinct free-form text
 override with Restore. It also builds on Beta 0.37's **File > Export Text…**
 to save the displayed text (live recognition or a local edit) to a local
@@ -65,16 +70,18 @@ The iPad app is the eventual product target; Windows follows later.
   a spatial stroke gate) run across 32/64/128-channel stages before the fixed
   4x4 pool and 2048 -> 256 -> 95 head (841,972 parameters). The 64x64-to-95
   contract stays unchanged for ONNX, Core ML, and the local app.
-- **Line-aware casing.** In Python and Swift, when context is enabled, lines
-  that mix short x-height clusters with full-height clusters softly prefer
-  lowercase forms on short glyphs and penalise x-height lowercase on
-  full-height glyphs. Clearly short glyphs (≤60% of the tallest cluster) get
-  the stronger gate while moderate short glyphs stay mild. It is a
-  beam-scoring prior only: raw candidate probabilities, the 95% auto-lock
-  rule, and manual overrides are unchanged. Model-supported ASCII swapcase
-  twins of top-k candidates are appended with their real raw confidence after
-  correction reranking so context and geometry can choose lowercase forms
-  that top-k truncation used to drop.
+- **Line-aware casing and look-alike rescue.** In Python and Swift, when
+  context is enabled, lines that mix short x-height clusters with full-height
+  clusters softly prefer lowercase forms on short glyphs and penalise
+  x-height lowercase on full-height glyphs. Clearly short glyphs (≤60% of the
+  tallest cluster) get the stronger gate while moderate short glyphs stay
+  mild. It is a beam-scoring prior only: raw candidate probabilities, the 95%
+  auto-lock rule, and manual overrides are unchanged. Model-supported ASCII
+  swapcase twins and look-alike partners (`O/0`, `1/l/I/|`, `Z/2`, `S/5`,
+  `G/6/b`, `B/8`, `q/9`, `T/7`, and punctuation pairs) of top-k candidates are
+  appended with their real raw confidence after correction reranking so
+  context and geometry can choose forms that top-k truncation used to drop;
+  absent partners are never fabricated.
 - **Incremental recognition.** `Engine` caches predictions by rendered crop
   pixels and batches only changed 64x64 crops, so earlier characters are not
   re-classified while later ones are being drawn. The Swift shell also drops
@@ -146,8 +153,9 @@ The iPad app is the eventual product target; Windows follows later.
   prefix guidance, sentence-aware casing penalties that favor lowercase
   against the model's uppercase bias, a standalone-`I` bonus, and
   letter/digit priors for look-alikes such as `O/0`, `l/1/I`, `S/5`, `Z/2`,
-  and `B/8`. Context stays soft, so titlecase, all-caps, codes, and confident
-  model choices still win.
+  and `B/8`. Raw-supported look-alike partners of top-k candidates are added
+  to the lattice with their actual model confidence, and context stays soft,
+  so titlecase, all-caps, codes, and confident model choices still win.
 - **Segmentation controls.** Settings exposes space, character-gap, and
   line-gap thresholds with a reset; changing an option triggers a fresh
   recognition pass.
@@ -178,8 +186,9 @@ The iPad app is the eventual product target; Windows follows later.
 - **Model view.** A card shows the exact centred 64×64 white-on-black glyph
   raster the active engine sends to the classifier (re-rendered with current
   segmentation/render options), all of the selected character's candidates
-  with clickable lock actions—including model-supported case alternatives
-  beyond top-k—confidence bars, lock/stale state, and whether the signal is
+  with clickable lock actions—including model-supported case and look-alike
+  alternatives beyond top-k—confidence bars, lock/stale state, and whether
+  the signal is
   confident, unsure, or empty.
 - **Local bridge.** The Swift shell falls back to the Python core over loopback
   HTTP with a one-time bearer token (or stdio for other local clients) when the
@@ -296,7 +305,7 @@ make dev            # debug build in dist/dev + open it
 make dev-install    # install and open ~/Applications/Ink2Text Dev.app
 make xcode          # open Package.swift in Xcode
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.39.0.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.40.0.zip
 ```
 
 For a double-clickable debug app without opening a terminal, run
@@ -453,7 +462,7 @@ pull request.
 │   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
 │   ├── RELEASE.md              # Release secrets, model pipeline, licensing
-│   └── SPEC.md                 # Beta 0.39 product and wire specification
+│   └── SPEC.md                 # Beta 0.40 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI

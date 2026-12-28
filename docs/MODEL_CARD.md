@@ -1,4 +1,4 @@
-# Model Card: InkNet (Beta 0.39)
+# Model Card: InkNet (Beta 0.40)
 
 ## Model details
 
@@ -72,7 +72,10 @@ Beta 0.27 added that context model without changing model parameters; Beta
 0.28 changed the InkNet feature extractor with attention, and Beta 0.39 adds
 residual convolution blocks, an extra third-stage 128-channel residual
 convolution, and label-smoothed training without changing the 64x64-to-95
-contract.
+contract. Beta 0.40 extends raw-supported candidate rescue from ASCII case
+twins to the decoder's look-alike groups (`O/0`, `1/l/I/|`, `Z/2`, `S/5`,
+`G/6/b`, `B/8`, `q/9`, `T/7`, punctuation pairs) without changing model
+parameters, architecture, training, confidences, or lock behavior.
 
 Beta 0.28 also adds a soft line-relative geometry prior
 (`ink2text/recognition/geometry.py`, mirrored by `InkGeometryPrior.swift`) to
@@ -310,8 +313,8 @@ This model is not intended for:
   uniform-height lines, descender-only contrasts, unusual casing, names,
   codes, and non-dictionary words can still be mis-cased or misread as digits.
   Geometry adjustments do not rewrite raw candidate confidences or automatic
-  locks. Model-supported swapcase rescue requires the raw 95-class prediction
-  to contain the other-case letter; it never invents candidates.
+  locks. Model-supported case and look-alike rescue requires the raw 95-class
+  prediction to contain the partner; it never invents candidates.
 - **Geometry thresholds:** spaces, line breaks, and character merging depend on
   gap ratios tuned to the renderer's coordinate system and need validation on
   real drawings.
@@ -320,7 +323,7 @@ This model is not intended for:
   with the fresh mixed reference metrics above.
 - **Beta status:** interfaces, segmentation, and accuracy can change between
   0.21, 0.22, 0.23, 0.24, 0.25, 0.26, 0.27, 0.28, 0.28.1, 0.29, 0.30, 0.31,
-  0.32, 0.33, 0.34, 0.35, 0.36, 0.37, 0.38, 0.39, and later versions.
+  0.32, 0.33, 0.34, 0.35, 0.36, 0.37, 0.38, 0.39, 0.40, and later versions.
 
 ## Data licensing and privacy
 
@@ -359,13 +362,14 @@ This model is not intended for:
 
 ## Maintenance
 
-This card describes the InkNet baseline shipped with Beta 0.39 (the Beta
+This card describes the InkNet baseline shipped with Beta 0.40 (the Beta
 0.39 residual attention architecture with 841,972 parameters and
 label-smoothed training, building on the Beta 0.28 three-stage attention
 model added to the Beta 0.22 4x4-pooled head, with Beta 0.28.1 decoder,
-geometry, settled-lock, and Model-view fixes; the 64x64-to-95 contract and
-wire schema remain unchanged, but checkpoints from Beta 0.38 and earlier must
-be retrained). Beta 0.29 added local `.ink2text` drawing files, Beta 0.30
+geometry, settled-lock, and Model-view fixes and Beta 0.40 decoder-only
+look-alike candidate rescue; the 64x64-to-95 contract and wire schema remain
+unchanged, but checkpoints from Beta 0.38 and earlier must be retrained).
+Beta 0.29 added local `.ink2text` drawing files, Beta 0.30
 added local evaluation-fixture export, Beta 0.31 saved explicit manual
 character locks in `.ink2text` files, Beta 0.32 added a local File > Open
 Recent list of those drawings, Beta 0.33 accepts dropped `.ink2text` files on
@@ -375,7 +379,8 @@ Copy, Beta 0.37 adds File > Export Text, and Beta 0.38 maps in-place
 character/range text edits to saved manual locks and local correction memory
 while keeping free-form whole-text overrides distinct. Those app features do
 not change the wire contract; Beta 0.39 updates the classifier architecture
-and training recipe. Update the evaluation section with concrete mixed-class
+and training recipe, and Beta 0.40 extends raw-supported candidate rescue to
+look-alike groups. Update the evaluation section with concrete mixed-class
 metrics whenever a checkpoint distribution process exists, and record font
 and dataset licence/provenance details in `docs/RELEASE.md` before shipping
 trained weights.

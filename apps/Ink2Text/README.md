@@ -4,10 +4,14 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.39 upgrades the InkNet classifier with residual convolution blocks and
-label-smoothed training (the 64x64-to-95 model contract is unchanged; retrain
-earlier checkpoints). It builds on Beta 0.38's **character-level text edits**:
-replacing recognised characters in place updates explicit manual locks and
+Beta 0.40 extends raw-supported candidate rescue beyond ASCII case twins to
+the decoder's look-alike groups (`O/0`, `1/l/I/|`, `Z/2`, `S/5`, `G/6/b`,
+`B/8`, `q/9`, `T/7`, and punctuation pairs) in both engines, keeping real raw
+confidences, locks, and the model contract unchanged. It builds on Beta
+0.39's residual convolution InkNet and label-smoothed training (the
+64x64-to-95 model contract is unchanged; retrain earlier checkpoints). It
+builds on Beta 0.38's **character-level text edits**: replacing recognised
+characters in place updates explicit manual locks and
 teaches local correction memory, while insertions, deletions, or line/space
 changes remain a separate free-form whole-text edit with Restore. It also
 builds on Beta 0.37's **File > Export Text…**
@@ -26,7 +30,8 @@ also builds on Beta 0.30's **File > Export Evaluation Fixture…** and Beta
 0.29's `.ink2text` drawing files, which save and open strokes, text edits,
 recognition options, and manual locks on this Mac, prompt before discarding
 unsaved changes on New/Open/Quit and on window close, and show the file name
-plus an Edited marker in the window title. It keeps Beta 0.28.1's case-pair preservation,
+plus an Edited marker in the window title. It keeps Beta 0.28.1's case-pair
+preservation (now extended with raw-supported look-alike partners),
 settled-character automatic locks, and exact Model view, which sit on Beta
 0.39's residual attention InkNet and Beta 0.28's line-relative glyph-height
 prior. It keeps the 222,036-word bundled context vocabulary with prefix
@@ -94,7 +99,7 @@ no credentials, weights, or signed public release are committed to git.
   shows the active engine, model path, and any fallback notice.
 - `Ink2TextNative` ports segmentation, 64x64 crop rendering and features,
   sentence-aware word/prefix/case context decoding, line-relative geometry,
-  case-pair candidate preservation, settled automatic/manual locks, and local
+  case and look-alike candidate preservation, settled automatic/manual locks, and local
   correction memory to Swift, and loads the exported Core ML classifier
   directly with all 95 raw class predictions. The bundled 222,036-word
   context list is cached and searched by prefix in Swift and matches the
@@ -114,8 +119,9 @@ no credentials, weights, or signed public release are committed to git.
 - A model view card showing the exact centred 64×64 white-on-black glyph
   raster sent to the classifier (re-rendered with active segmentation/render
   options), all of the selected character's candidates with confidence bars—
-  including model-supported case alternatives beyond top-k—a free-form
-  single-character lock field, and a confident/unsure/no-signal status.
+  including model-supported case and look-alike alternatives beyond top-k—a
+  free-form single-character lock field, and a confident/unsure/no-signal
+  status.
 - Clicking a guess or entering any printable non-space ASCII glyph locks the
   selected character as a manual override through the bridge. Manual overrides
   persist for the drawing and can be released from the model card to return to
@@ -190,7 +196,7 @@ make dev          # debug build in dist/dev + open it
 make dev-install  # install and open ~/Applications/Ink2Text Dev.app
 make xcode        # open Package.swift in Xcode for breakpoints
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.39.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.40.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -298,7 +304,7 @@ Useful packaging variables:
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.39.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.40.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |

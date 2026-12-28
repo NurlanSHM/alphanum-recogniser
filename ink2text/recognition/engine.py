@@ -17,7 +17,7 @@ from .decode import (
     LockStore,
     decode,
     normalize_candidates,
-    preserve_case_alternatives,
+    preserve_lookalike_alternatives,
 )
 from .geometry import geometry_adjustments
 from .personalize import CorrectionMemory, extract_feature
@@ -358,7 +358,7 @@ class Engine:
                             candidates, features[position], top_k=options.top_k
                         )
                         candidates = normalize_candidates(candidates, options.top_k)
-                    candidates = preserve_case_alternatives(
+                    candidates = preserve_lookalike_alternatives(
                         candidates, raw_candidates, options.top_k
                     )
                     line_candidates.append(candidates)

@@ -16,8 +16,9 @@ assert NUM_CLASSES == 95, NUM_CLASSES
 
 INDEX: dict[str, int] = {char: index for index, char in enumerate(CLASSES)}
 
-# Characters that are routinely confused in isolation.  The decoder uses these
-# groups only as soft priors; none of them is a hard rule.
+# Characters that are routinely confused in isolation.  The decoder rescues
+# raw-supported partners of these groups as soft candidate alternatives and
+# lets context/geometry rank them; none of them is a hard rule.
 CONFUSION_SETS: tuple[tuple[str, ...], ...] = (
     ("0", "O", "o"),
     ("1", "l", "I", "|"),

@@ -526,6 +526,98 @@ final class InkDecoderTests: XCTestCase {
         )
     }
 
+    func testPreserveLookalikeAlternativesAppendsRawConfusionPartners() {
+        let raw = candidates([
+            ("1", 0.70), ("X", 0.10), ("Y", 0.09), ("Z", 0.08),
+            ("Q", 0.07), ("l", 0.06), ("I", 0.05), ("|", 0.04),
+            ("x", 0.03),
+        ])
+        let base = InkCandidateDecoder.normalize(raw, topK: 5)
+        XCTAssertEqual(base.map(\.char), ["1", "X", "Y", "Z", "Q"])
+
+        let preserved = InkCandidateDecoder.preserveLookalikeAlternatives(
+            base,
+            raw: raw,
+            topK: 5
+        )
+        XCTAssertEqual(
+            preserved.map(\.char),
+            ["1", "X", "Y", "Z", "Q", "l", "I", "|", "x"]
+        )
+        XCTAssertEqual(Array(preserved.prefix(5)), base)
+        XCTAssertEqual(preserved[5].confidence, 0.06, accuracy: 1e-12)
+        XCTAssertEqual(preserved[6].confidence, 0.05, accuracy: 1e-12)
+        XCTAssertEqual(preserved[7].confidence, 0.04, accuracy: 1e-12)
+        XCTAssertEqual(preserved[8].confidence, 0.03, accuracy: 1e-12)
+
+        let digitRaw = candidates([("0", 0.60), ("O", 0.50), ("o", 0.11)])
+        let digitBase = InkCandidateDecoder.normalize(digitRaw, topK: 1)
+        XCTAssertEqual(
+            InkCandidateDecoder.preserveCaseAlternatives(
+                digitBase,
+                raw: digitRaw,
+                topK: 1
+            ),
+            digitBase
+        )
+        XCTAssertEqual(
+            InkCandidateDecoder.preserveLookalikeAlternatives(
+                digitBase,
+                raw: digitRaw,
+                topK: 1
+            ),
+            candidates([("0", 0.60), ("O", 0.50), ("o", 0.11)])
+        )
+
+        let already = candidates([
+            ("0", 0.60), ("O", 0.50), ("A", 0.40), ("B", 0.30),
+            ("C", 0.20), ("o", 0.11),
+        ])
+        let baseAlready = InkCandidateDecoder.normalize(already, topK: 5)
+        XCTAssertEqual(
+            InkCandidateDecoder.preserveLookalikeAlternatives(
+                baseAlready,
+                raw: already,
+                topK: 5
+            ),
+            baseAlready + candidates([("o", 0.11)])
+        )
+        let missing = candidates([("0", 0.60), ("X", 0.10), ("x", 0.09)])
+        let baseMissing = InkCandidateDecoder.normalize(missing, topK: 1)
+        XCTAssertEqual(
+            InkCandidateDecoder.preserveLookalikeAlternatives(
+                baseMissing,
+                raw: missing,
+                topK: 1
+            ),
+            baseMissing
+        )
+    }
+
+    func testLookalikeRescueLetsWordContextCorrectZeroForO() {
+        let rawRows = [
+            candidates([("h", 0.99)]),
+            candidates([("e", 0.99)]),
+            candidates([("l", 0.99)]),
+            candidates([("l", 0.99)]),
+            candidates([("0", 0.60), ("O", 0.12), ("o", 0.07)]),
+        ]
+        let lattice = rawRows.map { raw in
+            InkCandidateDecoder.preserveLookalikeAlternatives(
+                InkCandidateDecoder.normalize(raw, topK: 1),
+                raw: raw,
+                topK: 1
+            )
+        }
+        XCTAssertNotEqual(lattice.last?.first?.char, "o")
+
+        let result = InkCandidateDecoder.decode(
+            lattice,
+            context: InkContextModel(words: ["hello"])
+        )
+        XCTAssertEqual(result, ["h", "e", "l", "l", "o"])
+    }
+
     func testDigitContextPrefersZero() {
         let result = InkCandidateDecoder.decode(
             [
@@ -1440,6 +1532,36 @@ final class InkNativeEngineTests: XCTestCase {
             }
         )
         XCTAssertEqual(first.confidence, 0.50, accuracy: 1e-9)
+    }
+
+    func testLookalikeDigitOutsideTopKIsPreservedForGeometry() async throws {
+        let document = makeDocument(
+            makeStroke("z", 10, 52, 10, 90),
+            makeStroke("l", 50, 10, 50, 90)
+        )
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [
+                recognition([("Z", 0.55), ("2", 0.05)]),
+                recognition([("l", 0.99)]),
+            ]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+
+        let result = try await engine.recognize(
+            document,
+            options: InkRecognitionOptions(topK: 1, stableFrames: 1)
+        )
+        XCTAssertEqual(result.text, "2l")
+        let first = result.lines[0].characters[0]
+        XCTAssertEqual(first.char, "2")
+        XCTAssertEqual(first.candidates[0].char, "Z")
+        XCTAssertTrue(
+            first.candidates.contains {
+                $0.char == "2" && abs($0.confidence - 0.05) < 1e-9
+            }
+        )
+        XCTAssertEqual(first.confidence, 0.05, accuracy: 1e-9)
     }
 
     func testUnavailableClassifierWarns() async throws {
