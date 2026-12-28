@@ -45,6 +45,8 @@ jobs:
   release-scripts:
     name: macOS release script tests
     # Keep macOS-only packaging and notarization script tests covered.
+    # Run after Swift so the two macOS jobs do not compete for one runner.
+    needs: swift
     runs-on: macos-26
 
     steps:
