@@ -134,12 +134,12 @@ README).
 | --- | --- |
 | `charset.py` | The 95 printable ASCII classes, index maps, and look-alike groups used to rescue raw-supported candidate partners. Space is not predictable. |
 | `strokes.py` | `Point`, `Stroke`, `BBox`, `InkDocument`, and strict JSON validation/limits. |
-| `segment.py` | Groups strokes into line bands, merges strokes into characters, infers spaces and line breaks. |
-| `render.py` | Draws one cluster or a whole document to a PIL image; creates centred 64x64 crops for the model. |
-| `decode.py` | Candidate normalisation, model-supported swapcase and look-alike candidate preservation after top-k truncation, beam-search decoding, soft word/prefix/trigram/sentence-aware case/class/standalone-`I` context model, optional per-position geometry adjustments, automatic and manual locks (`LockStore`). |
-| `geometry.py` | Line-relative glyph height cues for soft case/digit disambiguation (`geometry_adjustments`): a two-stage prior (strong ≤60% short band, weak 60%–82% band, tall ≥90%) only when a line mixes short x-height and full-height clusters; raw probabilities, confidences, and locks are untouched. Mirrored by Swift `InkGeometryPrior.swift`. |
+| `segment.py` | Groups strokes into line bands, merges strokes into characters, keeps tiny baseline marks separate from adjacent taller glyphs while preserving stem dots, groups matching short upright quote strokes into quote-pair clusters, infers spaces and line breaks. |
+| `render.py` | Draws one cluster or a whole document to a PIL image with round line caps; creates centred 64x64 crops for the model. |
+| `decode.py` | Candidate normalisation, model-supported swapcase and look-alike candidate preservation plus raw-supported punctuation rescue after top-k truncation, beam-search decoding, soft word/prefix/trigram/sentence-aware case/class/standalone-`I` context model, optional per-position geometry adjustments, automatic and manual locks (`LockStore`). |
+| `geometry.py` | Line-relative glyph height cues for soft case/digit disambiguation (`geometry_adjustments`): a two-stage prior (strong ≤60% short band, weak 60%–82% band, tall ≥90%) only when a line mixes short x-height and full-height clusters; `punctuation_hints` adds soft cues and rescue targets for quote pairs, upper ticks, and tiny baseline marks; raw probabilities, confidences, and locks are untouched. Mirrored by Swift `InkGeometryPrior.swift`. |
 | `personalize.py` | Local correction memory: compact crop features, atomic JSON persistence, cosine matching, soft candidate reranking, clearable stats. |
-| `engine.py` | Whole-canvas contract: runs segmentation, renders crops, batches uncached crops through the classifier while reusing a bounded pixel-keyed prediction cache, preserves raw-supported case and look-alike alternatives after correction reranking, applies settled-character automatic and immediate manual locks, learns from manual overrides, returns positioned `RecognitionResult`. |
+| `engine.py` | Whole-canvas contract: runs segmentation, renders crops, batches uncached crops through the classifier while reusing a bounded pixel-keyed prediction cache, preserves raw-supported case and look-alike alternatives and punctuation rescue after correction reranking, applies settled-character automatic and immediate manual locks, learns from manual overrides, returns positioned `RecognitionResult`. |
 | `data/words.txt` | Bundled context list (222,036 lowercase ASCII words ≤14 chars: filtered 1934 `web2` plus curated modern/technical terms and contractions). `decode.load_context()` derives character trigram scores from it and uses sorted binary search for prefix guidance. |
 
 ### `ink2text/inknet/` — model and training
@@ -192,14 +192,14 @@ fixture schema, metrics, parity, and baseline rules.
 | File | Responsibility |
 | --- | --- |
 | `InkASCII.swift` | 95 printable ASCII classes, predictable-character helpers, and confusion groups mirroring `charset.py`. |
-| `InkSegmenter.swift` | Swift port of `segment.py`: line bands, character clusters, spaces, and geometry ordering. |
-| `InkGlyph.swift` | 64x64 glyph storage, quantised area-average features, and CoreGraphics crop rendering mirroring `render.py`/`personalize.py`. |
+| `InkSegmenter.swift` | Swift port of `segment.py`: line bands, character clusters, quote-pair grouping, tiny-mark separation, spaces, and geometry ordering. |
+| `InkGlyph.swift` | 64x64 glyph storage, quantised area-average features, and round-capped CoreGraphics crop rendering mirroring `render.py`/`personalize.py`. |
 | `InkContextModel.swift` | Bundled `Resources/words.txt` loading (cached, lowercased, sorted for binary-search prefix checks) and sentence-aware word/prefix/case/standalone-`I`/trigram priors mirroring Python `ContextModel`. |
-| `InkDecoder.swift` | Candidate normalisation, raw-supported swapcase and look-alike alternative preservation, beam decoding, context and geometry-prior scoring, and `InkLockStore` auto/manual locks. |
-| `InkGeometryPrior.swift` | Swift mirror of `geometry.py`: two-stage line-relative short/tall glyph height adjustments for soft case/digit disambiguation without changing candidate confidences or locks. |
+| `InkDecoder.swift` | Candidate normalisation, raw-supported swapcase, look-alike, and punctuation rescue preservation, beam decoding, context and geometry-prior scoring, and `InkLockStore` auto/manual locks. |
+| `InkGeometryPrior.swift` | Swift mirror of `geometry.py`: two-stage line-relative short/tall glyph height adjustments plus punctuation shape cues for soft case/digit/punctuation disambiguation without changing candidate confidences or locks. |
 | `InkCorrectionMemory.swift` | Local correction prototypes, atomic JSON persistence, cosine matching, soft reranking, and validation matching `personalize.py`. |
 | `InkCoreMLClassifier.swift` | `InkGlyphClassifier` protocol, Core ML wrapper validating the fixed input/output contract, `InkCoreMLModelLocator`, and `INK2TEXT_COREML`/bundle/repository discovery. |
-| `InkNativeEngine.swift` | Actor conforming to `InkRecognitionEngine`: full-canvas pipeline, all-95-class raw predictions, case-pair preservation, settled auto-lock gating, opt-in pixel-keyed prediction cache, warnings, health/version, overrides, and correction learning/clearing. |
+| `InkNativeEngine.swift` | Actor conforming to `InkRecognitionEngine`: full-canvas pipeline, all-95-class raw predictions, case/look-alike/punctuation rescue, punctuation cues, settled auto-lock gating, opt-in pixel-keyed prediction cache, warnings, health/version, overrides, and correction learning/clearing. |
 | `InkNativeEvaluation.swift` | `InkEvaluationFixture`/`InkNativePrediction` JSONL models, schema-only single-line fixture encoding with expected-text validation, and `InkNativeEvaluation.run` used by the native evaluation helper and tests. |
 | `InkNativeError.swift` | Localised native engine errors. |
 
@@ -263,9 +263,10 @@ actions all stay local; corrections are cleared through the active engine
 | --- | --- |
 | Supported characters or look-alike priors | `ink2text/recognition/charset.py` |
 | Stroke JSON shape, validation, or limits | `ink2text/recognition/strokes.py` and `apps/Ink2Text/Sources/Ink2TextCore/Models/Document.swift` |
-| Line/character merging or space threshold | `ink2text/recognition/segment.py` (and `RecognitionOptions` if exposed); Swift `InkSegmenter.swift` |
-| Crop framing for the classifier | `ink2text/recognition/render.py`; keep `fit_glyph` in `inknet/preprocess.py` and `InkGlyph.swift` in sync |
-| Candidate ranking, context, locking, and manual overrides | `ink2text/recognition/decode.py` and `engine.py`; Swift `InkDecoder.swift` and `InkNativeEngine.swift` |
+| Line/character merging, quote grouping, tiny-mark separation, or space threshold | `ink2text/recognition/segment.py` (and `RecognitionOptions` if exposed); Swift `InkSegmenter.swift` |
+| Crop framing or line-cap style for the classifier | `ink2text/recognition/render.py`; keep `fit_glyph` in `inknet/preprocess.py` and `InkGlyph.swift` in sync |
+| Candidate ranking, raw-supported rescue, context, locking, and manual overrides | `ink2text/recognition/decode.py` and `engine.py`; Swift `InkDecoder.swift` and `InkNativeEngine.swift` |
+| Case/digit height or punctuation shape cues | `ink2text/recognition/geometry.py`; Swift `InkGeometryPrior.swift` |
 | Correction memory features, persistence, and reranking | `ink2text/recognition/personalize.py` and `Engine` wiring; Swift `InkCorrectionMemory.swift` |
 | Native Core ML model loading, contract validation, or locator | `apps/Ink2Text/Sources/Ink2TextNative/InkCoreMLClassifier.swift` |
 | Engine backend preference, native selection, or bridge fallback | `apps/Ink2Text/Sources/Ink2TextStudio/StudioModel.swift` and `Views/SettingsView.swift` |
@@ -296,11 +297,11 @@ actions all stay local; corrections are cleared through the active engine
 | --- | --- |
 | `tests/test_charset.py` | 95-class contract and predictable-character filter |
 | `tests/test_strokes.py` | Document JSON round trip and validation errors |
-| `tests/test_segment.py` | Characters, spaces, dots/crossbars, line bands |
-| `tests/test_render.py` | 64x64 cluster crops and full-document export |
-| `tests/test_decode.py` | Candidate normalisation, raw-supported swapcase and look-alike preservation, word/prefix/trigram/sentence-aware case/standalone-`I` context decoding, two-stage line-relative geometry prior, word-list parity/content, automatic and manual locks |
+| `tests/test_segment.py` | Characters, spaces, dots/crossbars, tiny-mark separation, quote-pair grouping, line bands |
+| `tests/test_render.py` | Round-capped 64x64 cluster crops and full-document export |
+| `tests/test_decode.py` | Candidate normalisation, raw-supported swapcase/look-alike/punctuation rescue, word/prefix/trigram/sentence-aware case/standalone-`I` context decoding, two-stage line-relative geometry and punctuation cues, word-list parity/content, automatic and manual locks |
 | `tests/test_personalize.py` | Correction features, persistence, validation, and candidate reranking |
-| `tests/test_engine.py` | Whole-canvas engine, settled auto-lock gating, lock isolation, manual overrides, correction learning, warnings, crop prediction cache, case and look-alike rescue after correction rerank, line geometry case disambiguation, JSON shape |
+| `tests/test_engine.py` | Whole-canvas engine, settled auto-lock gating, lock isolation, manual overrides, correction learning, warnings, crop prediction cache, case/look-alike/punctuation rescue after correction rerank, line geometry case disambiguation, JSON shape |
 | `tests/test_bridge.py` | Token auth, health/version, recognize, lock/unlock, corrections, error responses, non-loopback bind, stdio mode, one-shot CLI |
 | `tests/test_evaluation.py` | Local JSONL fixture validation, CER/per-class/confusion/spacing/line-break metrics, Python engine evaluation, baseline gating, native helper invocation/parity, CLI reports and exit codes |
 | `tests/test_paths.py` | macOS/Windows/Linux app-data directory resolution and absolute env override fallback |
@@ -311,8 +312,8 @@ actions all stay local; corrections are cleared through the active engine
 | `tests/test_synthetic.py` | Synthetic charset coverage, font discovery, glyph rendering, deterministic balanced dataset |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Models/` | Document JSON and validation, local `.ink2text` document-file round trip/validation/limits including manual-lock validation and drawing-file URL eligibility, options and segmentation ratios, response and health decoding |
 | `apps/Ink2Text/Tests/Ink2TextCoreTests/Bridge/` | Checkpoint locator, IPv6 handshake, live bridge including lock/unlock and corrections |
-| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/decoding/case-pair and look-alike rescue/raw-95 predictions/settled locks/correction memory, app-data path validation, native fixture evaluation (`InkNativeEvaluation`), Core ML contract/model locator (including `.app/Contents/Resources`), bundled context, live local Core ML smoke |
-| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkGeometryPriorTests.swift` | Swift two-stage geometry-prior rules and parity with Python, neutral single/uniform lines, beam scoring without rewriting raw candidates |
+| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkNativeTests.swift` | Swift segmentation/quote grouping/tiny-mark separation, decoding/case-pair, look-alike and punctuation rescue, round-cap rendering, raw-95 predictions, settled locks, correction memory, app-data path validation, native fixture evaluation (`InkNativeEvaluation`), Core ML contract/model locator (including `.app/Contents/Resources`), bundled context, live local Core ML smoke |
+| `apps/Ink2Text/Tests/Ink2TextNativeTests/InkGeometryPriorTests.swift` | Swift two-stage geometry-prior and punctuation shape-cue rules and parity with Python, neutral single/uniform lines, beam scoring without rewriting raw candidates |
 | `apps/Ink2Text/Tests/Ink2TextStudioTests/` | `CharacterTextEdit` slot alignment/classification/overlay, Studio undo/redo, debounce, old-document and superseded in-flight stale results, exact model-view glyph and all-candidate state, override actions, saved manual-lock dirty tracking and release, restored-lock reapplication on load/reconnect, in-place character/range text edits to locks and correction learning, free-form override/restore coexistence with locks, local document save/load snapshots and unsaved-change markers, recent-drawing persistence/deduplication/cap/filtering/clear, correction summary, segmentation options, backend preference/fallback, live engine integration |
 | `apps/Ink2Text/Tests/Ink2TextAppTests/` | `CanvasGestureTests` single-click stroke/drag points and double-click fit without a stroke, AppKit window-close delegate guard prompting/cancellation, original-delegate veto forwarding, callback forwarding for SwiftUI, coordinator install/idempotence, Revert to Saved disk reload/no-op behavior, Save a Copy snapshot/extension/current-document preservation behavior, Export Text exact UTF-8/extension/overwrite behavior |
 
