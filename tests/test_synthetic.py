@@ -37,6 +37,17 @@ class SyntheticCharsetTests(unittest.TestCase):
         self.assertEqual(fonts.count(str(fake)), 1)
         self.assertNotIn(str(Path(directory) / "missing.ttf"), fonts)
 
+    def test_default_candidates_cover_multiple_styles(self) -> None:
+        candidates = synth.DEFAULT_FONT_CANDIDATES
+        self.assertEqual(len(candidates), len(set(candidates)))
+        self.assertGreaterEqual(len(candidates), 30)
+        self.assertTrue(any("Noteworthy" in path for path in candidates))
+        self.assertTrue(any("Bradley Hand" in path for path in candidates))
+        self.assertTrue(any("DejaVuSans.ttf" in path for path in candidates))
+
+    def test_default_synthetic_sample_budget_is_scaled(self) -> None:
+        self.assertEqual(synth.DEFAULT_SYNTHETIC_SAMPLES, 120_000)
+
     def test_available_fonts_rejects_invalid_collections(self) -> None:
         for invalid in ("font.ttf", b"font.ttf", 3, [123], ["ok.ttf", None]):
             with self.subTest(extra=invalid):

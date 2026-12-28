@@ -28,7 +28,7 @@ from ink2text.inknet.model import (
     export_main,
     export_onnx,
 )
-from ink2text.inknet.preprocess import NORM_MEAN, NORM_STD
+from ink2text.inknet.preprocess import NORM_MEAN, NORM_STD, _affine_glyph
 from ink2text.recognition.charset import CLASSES, INDEX, NUM_CLASSES
 
 
@@ -212,6 +212,28 @@ class FitGlyphTests(unittest.TestCase):
         self.assertGreaterEqual(int(ys.min()), 2)
         self.assertLessEqual(int(ys.max()), 61)
 
+    def test_affine_glyph_supports_anisotropic_aspect_scaling(self) -> None:
+        source = Image.new("L", (64, 64), 0)
+        ImageDraw.Draw(source).rectangle((24, 8, 40, 55), fill=255)
+        original = source.getbbox()
+        assert original is not None
+        original_ratio = (original[3] - original[1]) / (original[2] - original[0])
+
+        wide = _affine_glyph(
+            source,
+            angle=0.0,
+            translate_x=0.0,
+            translate_y=0.0,
+            scale_x=1.5,
+            scale_y=0.75,
+            shear_x=0.0,
+        )
+
+        box = wide.getbbox()
+        assert box is not None
+        ratio = (box[3] - box[1]) / (box[2] - box[0])
+        self.assertLess(ratio, original_ratio * 0.8)
+
     def test_fit_glyph_validates_integer_size_and_padding(self) -> None:
         image = Image.new("L", (8, 8), 0)
         invalid = [
@@ -327,6 +349,49 @@ class DatasetTests(unittest.TestCase):
 
         self.assertNotEqual(first, second)
         self.assertEqual(first, repeat)
+
+
+class BalanceWeightsTests(unittest.TestCase):
+    def test_natural_power_keeps_unit_weights(self) -> None:
+        targets = np.array([0, 0, 0, 0, 7, 7], dtype=np.int64)
+        weights = trainer.balance_weights(targets, 0.0)
+        self.assertEqual(weights.dtype, torch.float64)
+        self.assertEqual(weights.tolist(), [1.0] * len(targets))
+
+    def test_uniform_power_equalises_total_class_weight(self) -> None:
+        targets = np.array([0] * 4 + [1] * 1 + [2] * 2, dtype=np.int64)
+        weights = trainer.balance_weights(targets, 1.0)
+        totals = [float(weights[targets == index].sum()) for index in range(3)]
+        for total in totals:
+            self.assertAlmostEqual(total, 7.0 / 3.0, places=6)
+        self.assertAlmostEqual(float(weights.sum()), 7.0, places=6)
+
+    def test_fractional_power_softens_imbalance(self) -> None:
+        targets = np.array([0] * 4 + [1] * 1, dtype=np.int64)
+        natural_ratio = 4.0 / 1.0
+        softened = trainer.balance_weights(targets, 0.5)
+        class_totals = [
+            float(softened[targets == index].sum()) for index in range(2)
+        ]
+        ratio = class_totals[0] / class_totals[1]
+        self.assertGreater(ratio, 1.0)
+        self.assertLess(ratio, natural_ratio)
+
+    def test_balance_weights_validates_inputs(self) -> None:
+        with self.assertRaises(ValueError):
+            trainer.balance_weights(np.array([0, 1]), -0.1)
+        with self.assertRaises(ValueError):
+            trainer.balance_weights(np.array([0, 1]), float("nan"))
+        with self.assertRaises(ValueError):
+            trainer.balance_weights(np.array([0, 1]), True)
+        with self.assertRaises(ValueError):
+            trainer.balance_weights(np.array([], dtype=np.int64), 0.5)
+        with self.assertRaises(ValueError):
+            trainer.balance_weights(np.array([[0, 1]], dtype=np.int64), 0.5)
+        with self.assertRaises(ValueError):
+            trainer.balance_weights(np.array([0.0, 1.0]), 0.5)
+        with self.assertRaises(ValueError):
+            trainer.balance_weights(np.array([0, NUM_CLASSES]), 0.5)
 
 
 class ModelArchitectureTests(unittest.TestCase):
@@ -676,6 +741,9 @@ class CheckpointTests(unittest.TestCase):
             ["--label-smoothing", "-0.1"],
             ["--label-smoothing", "1.0"],
             ["--label-smoothing", "nan"],
+            ["--balance-power", "-0.1"],
+            ["--balance-power", "nan"],
+            ["--balance-power", "inf"],
             ["--workers", "-1"],
             ["--limit-train", "0"],
             ["--log-every", "-1"],
@@ -690,6 +758,11 @@ class CheckpointTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 trainer.validate_args(parser, args)
 
+    def test_cli_rejects_unknown_selection_metric(self) -> None:
+        parser = trainer.build_parser()
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["--select-metric", "weighted_f1"])
+
     def test_cli_defaults_enable_synthetic_mix(self) -> None:
         parser = trainer.build_parser()
         args = parser.parse_args([])
@@ -697,6 +770,8 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(args.synthetic, trainer.DEFAULT_SYNTHETIC_SAMPLES)
         self.assertFalse(args.synthetic_only)
         self.assertEqual(args.label_smoothing, trainer.DEFAULT_LABEL_SMOOTHING)
+        self.assertEqual(args.balance_power, trainer.DEFAULT_BALANCE_POWER)
+        self.assertEqual(args.selection_metric, trainer.DEFAULT_SELECTION_METRIC)
         self.assertEqual(args.font, [])
 
 
@@ -981,6 +1056,108 @@ class TrainingPipelineTests(unittest.TestCase):
             self.assertEqual(metadata["epochs_completed"], 1)
             self.assertEqual(metadata["best_test_top1"], 0.75)
             self.assertEqual(metadata["best_test_top5"], 0.9)
+            self.assertEqual(metadata["selection_metric"], "macro_f1")
+            self.assertEqual(metadata["balance_power"], trainer.DEFAULT_BALANCE_POWER)
+
+    def test_report_selects_best_epoch_by_macro_f1_by_default(self) -> None:
+        first = {
+            "top1": 0.9,
+            "top5": 0.99,
+            "macro_f1": 0.6,
+            "macro_recall": 0.55,
+        }
+        second = {
+            "top1": 0.8,
+            "top5": 0.97,
+            "macro_f1": 0.75,
+            "macro_recall": 0.7,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "macro.pth"
+            report = root / "macro.report.json"
+
+            with (
+                patch.object(trainer, "evaluate", side_effect=[first, second]),
+                redirect_stdout(io.StringIO()),
+            ):
+                code = trainer.main(
+                    [
+                        "--synthetic-only",
+                        "--synthetic",
+                        "12",
+                        "--epochs",
+                        "2",
+                        "--batch-size",
+                        "6",
+                        "--device",
+                        "cpu",
+                        "--log-every",
+                        "0",
+                        "--no-augment",
+                        "--output",
+                        str(output),
+                        "--report",
+                        str(report),
+                    ]
+                )
+
+            self.assertEqual(code, 0)
+            data = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(data["best_epoch"], 2)
+            self.assertEqual(data["selection_metric"], "macro_f1")
+            self.assertEqual(data["best_score"], 0.75)
+            self.assertEqual(data["best_test"], second)
+            self.assertEqual(data["best_test_top1"], 0.8)
+            self.assertEqual(data["history"][0]["test_macro_f1"], 0.6)
+            metadata = torch.load(output, map_location="cpu", weights_only=False)[
+                "metadata"
+            ]
+            self.assertEqual(metadata["epochs_completed"], 2)
+            self.assertEqual(metadata["best_metric_value"], 0.75)
+            self.assertEqual(metadata["best_test_macro_f1"], 0.75)
+
+    def test_report_can_select_best_epoch_by_top1(self) -> None:
+        first = {"top1": 0.9, "top5": 0.99, "macro_f1": 0.6, "macro_recall": 0.55}
+        second = {"top1": 0.8, "top5": 0.97, "macro_f1": 0.75, "macro_recall": 0.7}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "top1.pth"
+            report = root / "top1.report.json"
+
+            with (
+                patch.object(trainer, "evaluate", side_effect=[first, second]),
+                redirect_stdout(io.StringIO()),
+            ):
+                code = trainer.main(
+                    [
+                        "--synthetic-only",
+                        "--synthetic",
+                        "12",
+                        "--epochs",
+                        "2",
+                        "--batch-size",
+                        "6",
+                        "--device",
+                        "cpu",
+                        "--log-every",
+                        "0",
+                        "--no-augment",
+                        "--select-metric",
+                        "top1",
+                        "--output",
+                        str(output),
+                        "--report",
+                        str(report),
+                    ]
+                )
+
+            self.assertEqual(code, 0)
+            data = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(data["best_epoch"], 1)
+            self.assertEqual(data["selection_metric"], "top1")
+            self.assertEqual(data["best_score"], 0.9)
+            self.assertEqual(data["best_test"], first)
 
     def test_mixed_training_reports_synthetic_holdout(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1043,6 +1220,10 @@ class TrainingPipelineTests(unittest.TestCase):
             self.assertEqual(metadata["test_samples"], 4)
             self.assertIn("synthetic", metadata["dataset"])
             self.assertEqual(len(metadata["supervised_classes"]), 94)
+            self.assertEqual(metadata["balance_power"], trainer.DEFAULT_BALANCE_POWER)
+            self.assertEqual(metadata["selection_metric"], "macro_f1")
+            self.assertIn("best_metric_value", metadata)
+            self.assertIn("synthetic_macro_f1", data["history"][0])
 
 
 if __name__ == "__main__":

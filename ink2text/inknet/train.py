@@ -28,7 +28,13 @@ import numpy as np
 import torch
 from PIL import Image
 from torch import nn
-from torch.utils.data import ConcatDataset, DataLoader, Dataset, get_worker_info
+from torch.utils.data import (
+    ConcatDataset,
+    DataLoader,
+    Dataset,
+    WeightedRandomSampler,
+    get_worker_info,
+)
 
 from ..recognition.charset import CLASSES, INDEX, NUM_CLASSES
 from .model import INPUT_SIZE, NORM_MEAN, NORM_STD, InkNet, default_device
@@ -75,6 +81,8 @@ DEFAULT_BATCH_SIZE = 128
 DEFAULT_LR = 1e-3
 DEFAULT_WEIGHT_DECAY = 1e-4
 DEFAULT_LABEL_SMOOTHING = 0.05
+DEFAULT_BALANCE_POWER = 0.75
+DEFAULT_SELECTION_METRIC = "macro_f1"
 
 
 # ---------------------------------------------------------------------------
@@ -201,6 +209,35 @@ def load_idx_labels(path: Path) -> np.ndarray:
     if len(raw) != count:
         raise ValueError(f"IDX label file has wrong size: {path}")
     return np.frombuffer(raw, dtype=np.uint8).copy()
+
+
+def balance_weights(targets: np.ndarray, power: float) -> torch.Tensor:
+    """Return per-sample sampling weights that soften EMNIST class imbalance.
+
+    A sample's weight is ``class_count ** -power`` normalised to mean one over
+    the supplied targets. ``power=0`` keeps natural class frequencies and
+    ``power=1`` makes every present class equally likely to be drawn.
+    """
+    if (
+        isinstance(power, bool)
+        or not isinstance(power, (int, float))
+        or not math.isfinite(float(power))
+        or float(power) < 0.0
+    ):
+        raise ValueError("balance power must be a finite non-negative number")
+    values = np.asarray(targets)
+    if values.ndim != 1 or values.size == 0:
+        raise ValueError("targets must be a non-empty 1D array")
+    if values.dtype == bool or not np.issubdtype(values.dtype, np.integer):
+        raise ValueError("targets must be integers")
+    if int(values.min()) < 0 or int(values.max()) >= NUM_CLASSES:
+        raise ValueError(f"targets must be in range 0...{NUM_CLASSES - 1}")
+    if float(power) == 0.0:
+        return torch.ones(values.size, dtype=torch.float64)
+    tensor = torch.from_numpy(values.astype(np.int64, copy=False))
+    counts = torch.bincount(tensor, minlength=NUM_CLASSES).to(torch.float64)
+    weights = counts[tensor].pow(-float(power))
+    return weights * (float(values.size) / float(weights.sum()))
 
 
 # ---------------------------------------------------------------------------
@@ -538,6 +575,12 @@ def train(args: argparse.Namespace) -> Path:
     synthetic_size = int(getattr(args, "synthetic", DEFAULT_SYNTHETIC_SAMPLES))
     synthetic_only = bool(getattr(args, "synthetic_only", False))
     fonts = list(getattr(args, "font", []) or [])
+    balance_power = float(getattr(args, "balance_power", DEFAULT_BALANCE_POWER))
+    selection_metric = str(
+        getattr(args, "selection_metric", DEFAULT_SELECTION_METRIC)
+    )
+    if selection_metric not in ("top1", "macro_f1"):
+        raise ValueError(f"unsupported selection metric: {selection_metric}")
 
     if not synthetic_only:
         ensure_byclass(data_dir, args.mirror)
@@ -615,11 +658,35 @@ def train(args: argparse.Namespace) -> Path:
             dataset_name = "EMNIST ByClass (62 classes mapped into 95 ASCII slots)"
         test_data = emnist_test
 
+    train_sampler: WeightedRandomSampler | None = None
+    balance_description = "off (natural shuffle)"
+    if not synthetic_only and balance_power > 0:
+        assert emnist_train is not None
+        emnist_count = len(emnist_train)
+        weights = torch.ones(len(train_data), dtype=torch.float64)
+        weights[:emnist_count] = balance_weights(
+            emnist_train.targets, balance_power
+        )
+        generator = torch.Generator()
+        generator.manual_seed(args.seed)
+        train_sampler = WeightedRandomSampler(
+            weights,
+            num_samples=len(train_data),
+            replacement=True,
+            generator=generator,
+        )
+        balance_description = f"EMNIST weighted (power {balance_power:g})"
+
     print(
         f"Train samples: {len(train_data):,} "
         f"(EMNIST {emnist_train_count:,}, synthetic {synthetic_train_count:,}) | "
         f"Test samples: {len(test_data):,} | "
         f"Augmentation: {'off' if args.no_augment else 'on'}",
+        flush=True,
+    )
+    print(
+        f"Class balance: {balance_description} | "
+        f"Selection metric: {selection_metric}",
         flush=True,
     )
     if synthetic_test_count and not synthetic_only:
@@ -629,7 +696,8 @@ def train(args: argparse.Namespace) -> Path:
     train_loader = DataLoader(
         train_data,
         batch_size=args.batch_size,
-        shuffle=True,
+        shuffle=train_sampler is None,
+        sampler=train_sampler,
         num_workers=args.workers,
         drop_last=False,
         worker_init_fn=worker_init,
@@ -670,7 +738,7 @@ def train(args: argparse.Namespace) -> Path:
         else output.with_suffix(".report.json")
     )
     history: list[dict[str, object]] = []
-    best_top1 = -1.0
+    best_score = -1.0
     best_epoch = 0
     best_test: dict[str, object] | None = None
     best_synthetic_test: dict[str, object] | None = None
@@ -720,15 +788,20 @@ def train(args: argparse.Namespace) -> Path:
             "train_loss": round(train_loss, 6),
             "test_top1": metrics["top1"],
             "test_top5": metrics["top5"],
+            "test_macro_f1": metrics.get("macro_f1"),
+            "test_macro_recall": metrics.get("macro_recall"),
         }
         if synthetic_metrics is not None:
             entry["synthetic_top1"] = synthetic_metrics["top1"]
             entry["synthetic_top5"] = synthetic_metrics["top5"]
+            entry["synthetic_macro_f1"] = synthetic_metrics.get("macro_f1")
         history.append(entry)
         line = (
             f"Epoch {epoch} done in {_format_duration(time.perf_counter() - epoch_started)} | "
             f"loss {train_loss:.4f} | top-1 {metrics['top1']:.2%} | top-5 {metrics['top5']:.2%}"
         )
+        if "macro_f1" in metrics:
+            line += f" | macro F1 {float(metrics['macro_f1']):.2%}"
         if synthetic_metrics is not None:
             line += (
                 f" | synthetic top-1 {synthetic_metrics['top1']:.2%}"
@@ -736,8 +809,9 @@ def train(args: argparse.Namespace) -> Path:
             )
         print(line, flush=True)
 
-        if float(metrics["top1"]) > best_top1:
-            best_top1 = float(metrics["top1"])
+        score = float(metrics.get(selection_metric, 0.0))
+        if score > best_score:
+            best_score = score
             best_epoch = epoch
             best_test = metrics
             best_synthetic_test = synthetic_metrics
@@ -750,6 +824,9 @@ def train(args: argparse.Namespace) -> Path:
                 "input_size": INPUT_SIZE,
                 "normalization": {"mean": NORM_MEAN, "std": NORM_STD},
                 "epochs_completed": epoch,
+                "selection_metric": selection_metric,
+                "best_metric_value": round(score, 6),
+                "balance_power": balance_power,
                 "best_test_top1": metrics["top1"],
                 "best_test_top5": metrics["top5"],
                 "train_samples": len(train_data),
@@ -769,16 +846,28 @@ def train(args: argparse.Namespace) -> Path:
                 "seed": args.seed,
                 "created": datetime.now(timezone.utc).isoformat(),
             }
+            if "macro_f1" in metrics:
+                metadata["best_test_macro_f1"] = metrics["macro_f1"]
+            if "macro_recall" in metrics:
+                metadata["best_test_macro_recall"] = metrics["macro_recall"]
             if synthetic_metrics is not None:
                 metadata["best_synthetic_test_top1"] = synthetic_metrics["top1"]
                 metadata["best_synthetic_test_top5"] = synthetic_metrics["top5"]
             save_checkpoint(output, model, metadata)
-            print(f"Saved checkpoint to {output} (best top-1 {best_top1:.2%})", flush=True)
+            print(
+                f"Saved checkpoint to {output} "
+                f"(best {selection_metric} {score:.2%})",
+                flush=True,
+            )
 
     report = {
         "output": str(output),
         "best_epoch": best_epoch,
-        "best_test_top1": best_top1,
+        "selection_metric": selection_metric,
+        "best_score": round(best_score, 6),
+        "best_test_top1": (
+            best_test["top1"] if best_test is not None else 0.0
+        ),
         "best_test_top5": (
             best_test["top5"] if best_test is not None else 0.0
         ),
@@ -823,6 +912,26 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "cross-entropy label smoothing "
             f"(default {DEFAULT_LABEL_SMOOTHING}; 0 disables)"
+        ),
+    )
+    parser.add_argument(
+        "--balance-power",
+        type=float,
+        default=DEFAULT_BALANCE_POWER,
+        help=(
+            "EMNIST class-balance sampling power: 0 keeps natural class "
+            "frequencies, 1 samples every class equally "
+            f"(default {DEFAULT_BALANCE_POWER})"
+        ),
+    )
+    parser.add_argument(
+        "--select-metric",
+        dest="selection_metric",
+        choices=("top1", "macro_f1"),
+        default=DEFAULT_SELECTION_METRIC,
+        help=(
+            "primary test metric used to select the best checkpoint "
+            f"(default {DEFAULT_SELECTION_METRIC})"
         ),
     )
     parser.add_argument("--seed", type=int, default=0)
@@ -870,6 +979,10 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error("--weight-decay must not be negative")
     if not 0.0 <= args.label_smoothing < 1.0:
         parser.error("--label-smoothing must be between 0 and 1")
+    if not math.isfinite(args.balance_power) or args.balance_power < 0:
+        parser.error("--balance-power must be a finite non-negative number")
+    if args.selection_metric not in ("top1", "macro_f1"):
+        parser.error("--select-metric must be top1 or macro_f1")
     if args.workers < 0:
         parser.error("--workers must not be negative")
     if args.limit_train is not None and args.limit_train < 1:
