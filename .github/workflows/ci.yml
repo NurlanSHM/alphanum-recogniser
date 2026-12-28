@@ -45,7 +45,7 @@ jobs:
   release-scripts:
     name: macOS release script tests
     # Keep macOS-only packaging and notarization script tests covered.
-    runs-on: macos-15-intel
+    runs-on: macos-15
 
     steps:
       - name: Check out repository
@@ -61,8 +61,8 @@ jobs:
 
   swift:
     name: Swift tests (macOS)
-    # Keep Swift CI on the stable Intel image to avoid arm64 runner queue timeouts.
-    runs-on: macos-15-intel
+    # Use the arm64 macOS 15 image when the Intel runner pool is queue-starved.
+    runs-on: macos-15
 
     defaults:
       run:
