@@ -403,6 +403,26 @@ final class InkGlyphRendererTests: XCTestCase {
         XCTAssertTrue(InkGlyphRenderer.render(cluster, padding: 0).pixels.contains { $0 > 0 })
     }
 
+    func testTinyHorizontalDabUsesRoundCaps() {
+        let cluster = InkSegmenter.segment(
+            makeDocument(makeStroke("dot", 50, 50, 52, 50, width: 6))
+        )[0].characters[0]
+        let glyph = InkGlyphRenderer.render(cluster)
+        var minX = InkGlyph.size
+        var minY = InkGlyph.size
+        var maxX = -1
+        var maxY = -1
+        for y in 0..<InkGlyph.size {
+            for x in 0..<InkGlyph.size where glyph.pixels[y * InkGlyph.size + x] > 0 {
+                minX = min(minX, x)
+                minY = min(minY, y)
+                maxX = max(maxX, x)
+                maxY = max(maxY, y)
+            }
+        }
+        XCTAssertGreaterThan(maxX - minX, maxY - minY)
+    }
+
     func testRendererRoundsHalvesToEvenLikePython() {
         XCTAssertEqual(InkGlyphRenderer.pythonRounded(22.5), 22)
         XCTAssertEqual(InkGlyphRenderer.pythonRounded(23.5), 24)

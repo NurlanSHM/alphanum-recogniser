@@ -5,6 +5,8 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
+from PIL import ImageOps
+
 from ink2text.recognition.render import render_cluster, render_document
 from ink2text.recognition.segment import segment
 
@@ -24,6 +26,23 @@ class RenderTests(unittest.TestCase):
 
         self.assertEqual(image.size, (400, 300))
         self.assertIsNotNone(image.getbbox())
+
+    def test_tiny_horizontal_dab_uses_round_caps(self):
+        document = make_document(make_stroke("dot", 50, 50, 52, 50, width=6))
+
+        exported = ImageOps.invert(render_document(document)).getbbox()
+        self.assertIsNotNone(exported)
+        export_width = exported[2] - exported[0]
+        export_height = exported[3] - exported[1]
+        # Round caps extend a 2px horizontal drag by the 3px radius on both
+        # ends; butt caps would leave a narrow vertical-looking dab.
+        self.assertEqual(export_width - export_height, 2)
+        self.assertGreater(export_width, export_height)
+
+        cluster = segment(document)[0].characters[0]
+        content = render_cluster(cluster).getbbox()
+        self.assertIsNotNone(content)
+        self.assertGreater(content[2] - content[0], content[3] - content[1])
 
     def test_cluster_rejects_invalid_size_and_padding(self):
         cluster = segment(make_document(make_stroke("a", 10, 10, 10, 90)))[0].characters[0]

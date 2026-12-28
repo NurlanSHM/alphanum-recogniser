@@ -59,6 +59,14 @@ def render_cluster(
             draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=255)
         elif len(points) > 1:
             draw.line(points, fill=255, width=line_width, joint="curve")
+            # Match the round caps shown on the canvas: Pillow line ends are
+            # flat at the endpoints, which turns a tiny horizontal dab into a
+            # tall narrow bar instead of a round period/quote mark.
+            radius = max(0.5, line_width / 2.0)
+            for x, y in (points[0], points[-1]):
+                draw.ellipse(
+                    (x - radius, y - radius, x + radius, y + radius), fill=255
+                )
 
     content = canvas.getbbox()
     if content is None:
@@ -116,6 +124,11 @@ def render_document(
             draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
         elif len(points) > 1:
             draw.line(points, fill=color, width=line_width, joint="curve")
+            radius = max(0.5, line_width / 2.0)
+            for x, y in (points[0], points[-1]):
+                draw.ellipse(
+                    (x - radius, y - radius, x + radius, y + radius), fill=color
+                )
 
     return image
 
