@@ -38,6 +38,41 @@ public enum InkCandidateDecoder {
             .map(\.0)
     }
 
+    private static func rankRaw(
+        _ raw: [InkCandidate]
+    ) -> (best: [String: Double], rank: [String: Int]) {
+        var best: [String: Double] = [:]
+        var firstSeen: [String: Int] = [:]
+        var seenRaw = Set<String>()
+        for candidate in raw {
+            guard InkASCII.isPredictable(candidate.char) else { continue }
+            let confidence = candidate.confidence
+            guard confidence.isFinite, confidence > 0 else { continue }
+            let value = min(1.0, confidence)
+            if seenRaw.insert(candidate.char).inserted {
+                firstSeen[candidate.char] = firstSeen.count
+                best[candidate.char] = value
+            } else if value > (best[candidate.char] ?? -1) {
+                best[candidate.char] = value
+            }
+        }
+        guard !best.isEmpty else { return ([:], [:]) }
+
+        // Match Python's stable descending sort over first-seen character
+        // insertion order, then use that sorted position for tie-breaks.
+        let ranked = best.keys.sorted {
+            if best[$0] == best[$1] {
+                return (firstSeen[$0] ?? 0) < (firstSeen[$1] ?? 0)
+            }
+            return (best[$0] ?? 0) > (best[$1] ?? 0)
+        }
+        var rank: [String: Int] = [:]
+        for (index, char) in ranked.enumerated() {
+            rank[char] = index
+        }
+        return (best, rank)
+    }
+
     /// Keep top-k candidates and append model-supported swapcase alternatives.
     ///
     /// Mirrors `preserve_case_alternatives` in `decode.py`: the top-k entries
@@ -85,34 +120,11 @@ public enum InkCandidateDecoder {
         let base = Array(candidates.prefix(max(1, topK)))
         guard !base.isEmpty, !raw.isEmpty else { return base }
 
-        var best: [String: Double] = [:]
-        var firstSeen: [String: Int] = [:]
-        var seenRaw = Set<String>()
-        for candidate in raw {
-            guard InkASCII.isPredictable(candidate.char) else { continue }
-            let confidence = candidate.confidence
-            guard confidence.isFinite, confidence > 0 else { continue }
-            let value = min(1.0, confidence)
-            if seenRaw.insert(candidate.char).inserted {
-                firstSeen[candidate.char] = firstSeen.count
-                best[candidate.char] = value
-            } else if value > (best[candidate.char] ?? -1) {
-                best[candidate.char] = value
-            }
-        }
+        let rankedRaw = rankRaw(raw)
+        let best = rankedRaw.best
         guard !best.isEmpty else { return base }
-
-        // Match Python's stable descending sort over first-seen character
-        // insertion order, then use that sorted position for tie-breaks.
-        let ranked = best.keys.sorted {
-            if best[$0] == best[$1] {
-                return (firstSeen[$0] ?? 0) < (firstSeen[$1] ?? 0)
-            }
-            return (best[$0] ?? 0) > (best[$1] ?? 0)
-        }
-        let rank = Dictionary(
-            uniqueKeysWithValues: ranked.enumerated().map { ($1, $0) }
-        )
+        let rank = rankedRaw.rank
+        let fallbackRank = rank.count
 
         var seen = Set(base.map(\.char))
         var rescued: [(candidate: InkCandidate, rank: Int)] = []
@@ -133,10 +145,55 @@ public enum InkCandidateDecoder {
                 rescued.append(
                     (
                         InkCandidate(char: partner, confidence: probability),
-                        rank[partner] ?? ranked.count
+                        rank[partner] ?? fallbackRank
                     )
                 )
             }
+        }
+        rescued.sort {
+            if $0.candidate.confidence == $1.candidate.confidence {
+                return $0.rank < $1.rank
+            }
+            return $0.candidate.confidence > $1.candidate.confidence
+        }
+        return base + rescued.map(\.candidate)
+    }
+
+    /// Append raw-supported target characters omitted by top-k truncation.
+    ///
+    /// Mirrors `rescue_candidates` in `decode.py`: punctuation shape cues can
+    /// identify a likely period, comma, apostrophe, or double quote even when
+    /// the max-fitted crop ranks that class below top-k. Only characters the
+    /// raw model actually predicts are appended, with their real confidence.
+    public static func rescueCandidates(
+        _ candidates: [InkCandidate],
+        raw: [InkCandidate],
+        chars: [String],
+        topK: Int
+    ) -> [InkCandidate] {
+        let base = Array(candidates.prefix(max(1, topK)))
+        guard !base.isEmpty, !chars.isEmpty, !raw.isEmpty else { return base }
+
+        let rankedRaw = rankRaw(raw)
+        let best = rankedRaw.best
+        guard !best.isEmpty else { return base }
+        let rank = rankedRaw.rank
+        let fallbackRank = rank.count
+
+        var seen = Set(base.map(\.char))
+        var seenRequested = Set<String>()
+        var rescued: [(candidate: InkCandidate, rank: Int)] = []
+        for char in chars where seenRequested.insert(char).inserted {
+            guard !seen.contains(char), let probability = best[char] else {
+                continue
+            }
+            seen.insert(char)
+            rescued.append(
+                (
+                    InkCandidate(char: char, confidence: probability),
+                    rank[char] ?? fallbackRank
+                )
+            )
         }
         rescued.sort {
             if $0.candidate.confidence == $1.candidate.confidence {

@@ -698,6 +698,44 @@ final class InkDecoderTests: XCTestCase {
         XCTAssertEqual(result, ["h", "e", "l", "l", "o"])
     }
 
+    func testRescueCandidatesAppendsRawSupportedTargetsOnly() {
+        let raw = candidates([
+            ("H", 0.9), ("N", 0.08), ("\"", 0.01), ("m", 0.005),
+        ])
+        let base = InkCandidateDecoder.normalize(raw, topK: 2)
+        XCTAssertEqual(base.map(\.char), ["H", "N"])
+
+        let rescued = InkCandidateDecoder.rescueCandidates(
+            base,
+            raw: raw,
+            chars: ["\"", "\"", ".", "m"],
+            topK: 2
+        )
+        XCTAssertEqual(Array(rescued.prefix(2)), base)
+        XCTAssertEqual(rescued[2], InkCandidate(char: "\"", confidence: 0.01))
+        XCTAssertEqual(rescued[3], InkCandidate(char: "m", confidence: 0.005))
+        XCTAssertEqual(rescued.count, 4)
+        XCTAssertFalse(rescued.contains { $0.char == "." })
+        XCTAssertEqual(
+            InkCandidateDecoder.rescueCandidates(
+                base,
+                raw: [],
+                chars: [".", ","],
+                topK: 2
+            ),
+            base
+        )
+        XCTAssertEqual(
+            InkCandidateDecoder.rescueCandidates(
+                [],
+                raw: raw,
+                chars: [".", ","],
+                topK: 2
+            ),
+            []
+        )
+    }
+
     func testDigitContextPrefersZero() {
         let result = InkCandidateDecoder.decode(
             [
@@ -1642,6 +1680,121 @@ final class InkNativeEngineTests: XCTestCase {
             }
         )
         XCTAssertEqual(first.confidence, 0.05, accuracy: 1e-9)
+    }
+
+    private func wordWithDot() -> InkCanvasDocument {
+        makeDocument(
+            makeStroke("o", points: [
+                (10, 62), (17, 47), (26, 44), (34, 54),
+                (32, 74), (20, 85), (7, 76), (10, 62),
+            ]),
+            makeStroke("dot", 45, 86, 45, 86)
+        )
+    }
+
+    func testPunctuationRescueUsesRawProbabilityAndKeepsLocksOpen() async throws {
+        let rawDot = recognition([
+            ("x", 0.50), ("H", 0.30), ("N", 0.10),
+            ("m", 0.05), ("k", 0.03), (".", 0.01), (",", 0.005),
+        ])
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [
+                recognition([("o", 0.99)]),
+                rawDot,
+            ]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+
+        let result = try await engine.recognize(
+            wordWithDot(),
+            options: InkRecognitionOptions(stableFrames: 1)
+        )
+        XCTAssertEqual(result.text, "o.")
+        let dot = result.lines[0].characters[1]
+        XCTAssertEqual(dot.char, ".")
+        XCTAssertEqual(dot.confidence, 0.01, accuracy: 1e-12)
+        XCTAssertEqual(dot.candidates[0], InkCandidate(char: "x", confidence: 0.50))
+        XCTAssertTrue(
+            dot.candidates.dropFirst(5).contains {
+                $0.char == "." && abs($0.confidence - 0.01) < 1e-12
+            }
+        )
+        XCTAssertFalse(dot.locked)
+    }
+
+    func testContextFalseDisablesPunctuationRescue() async throws {
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [
+                recognition([("o", 0.99)]),
+                recognition([
+                    ("x", 0.50), ("H", 0.30), ("N", 0.10),
+                    ("m", 0.05), ("k", 0.03), (".", 0.01),
+                ]),
+            ]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+
+        let result = try await engine.recognize(
+            wordWithDot(),
+            options: InkRecognitionOptions(stableFrames: 1, context: false)
+        )
+        XCTAssertEqual(result.text, "ox")
+        XCTAssertFalse(result.lines[0].characters[1].candidates.contains { $0.char == "." })
+    }
+
+    func testPunctuationRescueNeverFabricatesMissingRawTarget() async throws {
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [
+                recognition([("o", 0.99)]),
+                recognition([
+                    ("x", 0.50), ("H", 0.30), ("N", 0.10),
+                    ("m", 0.05), ("k", 0.03),
+                ]),
+            ]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+
+        let result = try await engine.recognize(
+            wordWithDot(),
+            options: InkRecognitionOptions(stableFrames: 1)
+        )
+        XCTAssertEqual(result.text, "ox")
+        XCTAssertFalse(result.lines[0].characters[1].candidates.contains { $0.char == "." })
+    }
+
+    func testQuotePairRescueRecoversDoubleQuoteFromRawSupport() async throws {
+        let document = makeDocument(
+            makeStroke("q1", 60, 20, 60, 40, width: 6),
+            makeStroke("q2", 74, 20, 74, 40, width: 6)
+        )
+        let engine = try InkNativeEngine(
+            classifier: FakeClassifier(rounds: [
+                recognition([
+                    ("H", 0.50), ("N", 0.30), ("W", 0.10),
+                    ("]", 0.05), ("\"", 0.02),
+                ]),
+            ]),
+            context: InkContextModel(),
+            corrections: InkCorrectionMemory()
+        )
+
+        let result = try await engine.recognize(
+            document,
+            options: InkRecognitionOptions(topK: 2, stableFrames: 1)
+        )
+        XCTAssertEqual(result.text, "\"")
+        let quote = result.lines[0].characters[0]
+        XCTAssertEqual(quote.char, "\"")
+        XCTAssertEqual(quote.confidence, 0.02, accuracy: 1e-12)
+        XCTAssertEqual(quote.candidates[0], InkCandidate(char: "H", confidence: 0.50))
+        XCTAssertTrue(
+            quote.candidates.dropFirst(2).contains {
+                $0.char == "\"" && abs($0.confidence - 0.02) < 1e-12
+            }
+        )
     }
 
     func testUnavailableClassifierWarns() async throws {

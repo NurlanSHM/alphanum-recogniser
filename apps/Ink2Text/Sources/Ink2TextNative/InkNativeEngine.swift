@@ -151,7 +151,14 @@ public actor InkNativeEngine: InkRecognitionEngine {
         var offset = 0
         var missing = 0
 
+        let contextEnabled = options.context ?? true
         for (lineIndex, line) in lines.enumerated() {
+            let hints: [InkGeometryPrior.PunctuationHint]? = contextEnabled
+                ? InkGeometryPrior.punctuationHints(
+                    for: line.characters,
+                    lineBox: line.bbox
+                )
+                : nil
             var lineCandidates: [[InkCandidate]] = []
             for index in line.characters.indices {
                 let position = offset + index
@@ -176,6 +183,14 @@ public actor InkNativeEngine: InkRecognitionEngine {
                     raw: rawCandidates,
                     topK: topK
                 )
+                if let hint = hints?[index], !hint.rescue.isEmpty {
+                    candidates = InkCandidateDecoder.rescueCandidates(
+                        candidates,
+                        raw: rawCandidates,
+                        chars: hint.rescue,
+                        topK: topK
+                    )
+                }
                 lineCandidates.append(candidates)
             }
             offset += line.characters.count
@@ -207,13 +222,18 @@ public actor InkNativeEngine: InkRecognitionEngine {
             }
 
             let spaces = line.characters.map(\.spaceBefore)
-            let geometry = (options.context ?? true)
-                ? InkGeometryPrior.adjustments(for: line.characters.map(\.bbox))
-                : nil
+            let geometry: [[String: Double]]? = hints.map { hints in
+                InkGeometryPrior.mergeAdjustments(
+                    InkGeometryPrior.adjustments(
+                        for: line.characters.map(\.bbox)
+                    ),
+                    hints: hints
+                )
+            }
             let chars = InkCandidateDecoder.decode(
                 lineCandidates,
                 locked: locked,
-                context: (options.context ?? true) ? context : nil,
+                context: contextEnabled ? context : nil,
                 spacesBefore: spaces,
                 geometry: geometry
             )
