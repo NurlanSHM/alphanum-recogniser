@@ -147,9 +147,9 @@ README).
 | File | Responsibility |
 | --- | --- |
 | `model.py` | `InkNet` CNN with residual convolution blocks, three CBAM-style channel/spatial attention blocks, a 4x4 pooled classifier head, `TorchClassifier` safe checkpoint loader/inference (opting into prediction caching), ONNX export with normalisation and softmax inside the graph, and optional lazy-imported Core ML `mlprogram` export. |
-| `preprocess.py` | Torch-free shared glyph framing (`fit_glyph`), NumPy normalisation (`glyph_array`/`input_array`), and Pillow stroke-weight/affine augmentation. |
-| `synthetic.py` | Torch-free local-font renderer and balanced deterministic dataset for all 94 non-space printable ASCII glyphs; optional extra font paths. |
-| `train.py` | EMNIST ByClass download/IDX parsing and label mapping, per-worker RNG seeding, torch dataset wrappers (`_TorchSynthetic`), synthetic mix/`--synthetic-only`, rich evaluation metrics (macro/weighted precision/recall/F1, per-class metrics, unseen classes, confusion pairs, synthetic holdout), atomic primitive-metadata checkpoint saving, CLI (`python -m ink2text.inknet.train`). |
+| `preprocess.py` | Torch-free shared glyph framing (`fit_glyph`), NumPy normalisation (`glyph_array`/`input_array`), and Pillow stroke-weight/affine/aspect augmentation. |
+| `synthetic.py` | Torch-free local-font renderer (print, serif, monospace, and handwriting-style candidates) and balanced deterministic dataset for all 94 non-space printable ASCII glyphs; optional extra font paths. |
+| `train.py` | EMNIST ByClass download/IDX parsing and label mapping, per-worker RNG seeding, torch dataset wrappers (`_TorchSynthetic`), synthetic mix/`--synthetic-only`, optional EMNIST `WeightedRandomSampler` class balancing (`--balance-power`), selectable top-1/macro-F1 checkpoint selection, rich evaluation metrics (macro/weighted precision/recall/F1, per-class metrics, unseen classes, confusion pairs, synthetic holdout), atomic primitive-metadata checkpoint saving, CLI (`python -m ink2text.inknet.train`). |
 
 ### Top-level modules
 

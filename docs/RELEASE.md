@@ -149,9 +149,11 @@ separate in release notes and records.
 
 - `ink2text/inknet/synthetic.py` renders the 94 non-space printable ASCII
   classes offline from local font files selected at training time. Candidate
-  paths include macOS system fonts (Arial, Courier New, Helvetica), Windows
-  fonts, and open fonts such as DejaVu Sans/Mono, Liberation Sans/Mono, and
-  GNU FreeSans when installed.
+  paths include macOS system print and handwriting-style fonts (Arial,
+  Helvetica, Helvetica Neue, Verdana, Georgia, Times New Roman, Courier New,
+  Menlo, Monaco, Noteworthy, Marker Felt, Chalkboard/SE, Chalkduster, Bradley
+  Hand, Comic Sans), Windows fonts, and open fonts such as DejaVu,
+  Liberation, and GNU FreeFont when installed.
 - Font files are not redistributed in git or in the release archive. Font
   licences differ (platform system fonts, Bitstream Vera/DejaVu terms, SIL
   Open Font License for Liberation, GPL-with-font-exception for GNU FreeFont,

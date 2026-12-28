@@ -323,8 +323,9 @@ instead of pretending certainty.
 Data plan:
 
 - EMNIST ByClass for handwritten letters and digits.
-- Synthetic rendering of every non-space printable ASCII glyph from local
-  fonts, with affine jitter and stroke-weight variation.
+- Synthetic rendering of every non-space printable ASCII glyph from an
+  expanded set of local print and handwriting-style fonts, with affine
+  jitter, anisotropic aspect scaling, and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
 - Local corrections stay on the device; no drawings, samples, fixtures, or
@@ -334,20 +335,25 @@ Data plan:
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
 into the fixed 95 output slots. `inknet/synthetic.py` renders all 94 non-space
 printable classes offline, adding punctuation and symbol supervision without
-a second dataset; 12,000 synthetic glyphs are mixed in by default.
-`--synthetic-only` trains/evaluates without downloading EMNIST, and `--font
-PATH` adds local font files. Space remains geometry-only. The trainer matches
-the renderer's crop framing and writes the best checkpoint atomically with
-metadata, charset, and metrics.
+a second dataset; 120,000 synthetic glyphs across expanded local print,
+serif, monospace, and handwriting-style fonts are mixed in by default.
+Mixed training optionally balances EMNIST classes with
+`--balance-power` (default `0.75`, weight `class_count ** -power`; `0` keeps
+natural frequencies, `1` samples classes equally) while keeping synthetic
+weights natural. `--synthetic-only` trains/evaluates without downloading
+EMNIST, and `--font PATH` adds local font files. Space remains geometry-only.
+The trainer matches the renderer's crop framing and writes the best
+checkpoint atomically with metadata, charset, and metrics.
 
 Metrics: top-1/top-5, macro and weighted precision/recall/F1, per-class
 precision/recall/F1/support, unseen class characters, the most frequent
-non-diagonal confusion pairs, per-epoch history, and a separate synthetic
-holdout score when mixing sources. The best primary-test checkpoint is saved
-atomically. Sequence character error rate on real multi-character drawings is
-measured by the offline evaluation harness (`ink2text.evaluation`; see
-`docs/EVALUATION.md`) on local fixtures; no real-handwriting corpus is
-bundled.
+non-diagonal confusion pairs, per-epoch history (including macro F1/recall),
+and a separate synthetic holdout score when mixing sources. Checkpoint
+selection uses the primary test metric chosen by `--select-metric`
+(`top1` or `macro_f1`, default `macro_f1`). Sequence character error rate on
+real multi-character drawings is measured by the offline evaluation harness
+(`ink2text.evaluation`; see `docs/EVALUATION.md`) on local fixtures; no
+real-handwriting corpus is bundled.
 
 ## 7. UI
 

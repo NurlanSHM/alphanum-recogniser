@@ -209,14 +209,18 @@ The iPad app is the eventual product target; Windows follows later.
   HTTP with a one-time bearer token (or stdio for other local clients) when the
   native Core ML engine is unavailable or explicitly not selected.
 - **Training pipeline.** `python -m ink2text.inknet.train` mixes EMNIST ByClass
-  (62 handwritten classes) with locally rendered synthetic glyphs for all 94
-  non-space printable ASCII classes (`inknet/synthetic.py`), maps labels into
-  the fixed 95-character output space, saves the best checkpoint atomically,
-  and writes a metrics report. Use `--synthetic-only` for a fast offline run
-  and `--font PATH` to add local font files.
+  (62 handwritten classes) with 120,000 locally rendered synthetic glyphs for
+  all 94 non-space printable ASCII classes (`inknet/synthetic.py`) across an
+  expanded set of print, serif, monospace, and handwriting-style fonts with
+  anisotropic/stroke augmentation and optional EMNIST class-balanced sampling
+  (`--balance-power`). Labels map into the fixed 95-character output space,
+  the best checkpoint is saved atomically, and a metrics report is written.
+  Use `--synthetic-only` for a fast offline run and `--font PATH` to add local
+  font files; `--select-metric` chooses top-1 or macro F1 checkpoint selection.
 - **Rich evaluation metrics.** Reports include top-1/top-5, macro and weighted
   precision/recall/F1, per-class precision/recall/F1/support, unseen classes,
-  the most frequent confusion pairs, and a separate synthetic holdout score.
+  the most frequent confusion pairs, per-epoch macro F1/recall, and a separate
+  synthetic holdout score.
 - **Optional Core ML export.** `python -m ink2text.inknet.model --coreml`
   converts a checkpoint to a fixed-batch Core ML `mlprogram` `.mlpackage` with
   the same raw `[0, 1]` input, normalisation, softmax, and 95-class output as
@@ -246,8 +250,9 @@ python -m pip install -r requirements.txt
 ### Train the baseline
 
 ```bash
-# Downloads EMNIST ByClass to data/EMNIST/raw on first use, adds 12,000
-# synthetic full-ASCII glyphs by default, then trains 8 epochs.
+# Downloads EMNIST ByClass to data/EMNIST/raw on first use, adds 120,000
+# synthetic full-ASCII glyphs by default, balances EMNIST classes, then
+# trains 8 epochs.
 python -m ink2text.inknet.train --output inknet_byclass.pth
 
 # Fast offline smoke run over all 94 non-space classes (no download).

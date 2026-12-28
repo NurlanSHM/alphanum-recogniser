@@ -120,10 +120,17 @@ options and lists all candidates, including rescued alternatives beyond top-k.
   upper-case letters, and lower-case letters.
 - **Synthetic source:** `ink2text/inknet/synthetic.py` renders all 94
   non-space printable ASCII classes offline with Pillow using local font
-  files and seeded variations of font family, size, stroke weight, and
-  affine jitter. It adds punctuation and symbols without a second external
-  dataset; default training adds 12,000 synthetic glyphs. `--synthetic-only`
-  trains and evaluates on synthetic glyphs alone for offline smoke tests.
+  files and seeded variations of font family, size (44-83 px on a 112 px
+  canvas), stroke weight (0-2 px outlines), and affine jitter. Default font
+  candidates cover print sans/serif/mono faces (Arial, Arial Narrow, Arial
+  Rounded Bold, Helvetica, Helvetica Neue, Verdana, Georgia, Times New Roman,
+  Courier New, Menlo, Monaco) and handwriting-style block faces (Noteworthy,
+  Marker Felt, Chalkboard, Chalkboard SE, Chalkduster, Bradley Hand Bold,
+  Comic Sans MS), with Linux/Windows fallback candidates. Connected cursive
+  script fonts are excluded. It adds punctuation and symbols without a
+  second external dataset; default training adds 120,000 synthetic glyphs.
+  `--synthetic-only` trains and evaluates on synthetic glyphs alone for
+  offline smoke tests.
 - **Supervised classes:** all 94 non-space printable ASCII characters when
   synthetic glyphs are enabled (62 handwritten EMNIST classes plus 32
   synthetic punctuation/symbol classes). Each label maps into its matching
@@ -135,10 +142,13 @@ options and lists all candidates, including rescued alternatives beyond top-k.
   crop to ink, scale to fit with 2 px padding, Lanczos resample, centre by
   pixel mass, and normalise to `[0, 1]`. This mirrors the renderer's crop
   framing; `train.py` converts the resulting NumPy arrays to tensors.
-- **Augmentation:** shared random affine rotation, translation, scale,
-  shear, and stroke-weight variation (max/min filter or light Gaussian
-  blur), implemented with Pillow/NumPy without torchvision. No horizontal
-  flips.
+- **Augmentation:** shared random affine rotation, translation, isotropic
+  scale, independent horizontal/vertical aspect scaling, shear, and
+  stroke-weight variation (max/min filter or light Gaussian blur),
+  implemented with Pillow/NumPy without torchvision. Because the warp runs
+  before `fit_glyph`, translation and isotropic scale are normalised away
+  while rotation, shear, and anisotropic aspect changes survive. No
+  horizontal flips.
 - **Split:** EMNIST ByClass published train/test splits. Synthetic training
   glyphs are deterministic by seed; a separate synthetic holdout (20% of
   `--synthetic`, capped at 5,000) is reported alongside EMNIST metrics when
@@ -151,27 +161,35 @@ options and lists all candidates, including rescued alternatives beyond top-k.
   learning-rate decay.
 - **Loss:** cross-entropy over the 95-way output with label smoothing `0.05`
   by default (`--label-smoothing`; `0` disables label smoothing).
-- **Default run:** 8 epochs, batch size 128, 12,000 synthetic glyphs mixed
+- **Default run:** 8 epochs, batch size 128, 120,000 synthetic glyphs mixed
   with EMNIST ByClass, seed 0, on MPS on Apple silicon (CUDA or CPU
-  elsewhere). Use `--synthetic 0` for EMNIST-only training or
-  `--synthetic-only --synthetic N` for an offline run with no download.
-- **Checkpoint selection:** best primary test top-1 epoch (EMNIST test in
-  mixed mode, synthetic holdout in synthetic-only mode); written atomically
-  with model state, charset, and primitive metadata including the architecture
-  label, data-source counts, supervised classes, fonts, label smoothing, and
-  synthetic holdout accuracy. DataLoader workers seed their NumPy/PyTorch RNGs
-  deterministically from `get_worker_info()`. A JSON report next to the
-  checkpoint records the selected epoch's full metrics under `best_test`
-  (with `best_test_top1`/`best_test_top5`) and the last epoch under
-  `final_test`, including training loss, macro and weighted
+  elsewhere). In mixed mode the EMNIST portion is sampled with per-sample
+  weight `class_count ** -balance_power` (`--balance-power`, default `0.75`;
+  `0` keeps natural class frequencies, `1` samples every present class
+  equally) via a seeded `WeightedRandomSampler`; synthetic samples keep
+  natural unit weights, preserving the overall source mix. Use
+  `--synthetic 0` for EMNIST-only training or `--synthetic-only --synthetic N`
+  for an offline run with no download.
+- **Checkpoint selection:** best primary test epoch by the configured
+  `--select-metric` (`top1` or `macro_f1`, default `macro_f1`) on EMNIST test
+  in mixed mode or the synthetic holdout in synthetic-only mode; written
+  atomically with model state, charset, and primitive metadata including the
+  architecture label, data-source counts, supervised classes, fonts, label
+  smoothing, selection metric/value, balance power, and synthetic holdout
+  accuracy. DataLoader workers seed their NumPy/PyTorch RNGs deterministically
+  from `get_worker_info()`. A JSON report next to the checkpoint records the
+  selected epoch's full metrics under `best_test` (with
+  `best_test_top1`/`best_test_top5`), the last epoch under `final_test`, and
+  per-epoch training loss, top-1/top-5, macro F1/recall, and synthetic
+  holdout metrics. Full test metrics include macro and weighted
   precision/recall/F1, per-class precision/recall/F1/support, unseen class
-  characters, the top confusion pairs, and synthetic holdout metrics.
+  characters, and the top confusion pairs.
 
 The baseline run in this repository is local only and is not committed
 (`*.pth` is ignored). Train it yourself with:
 
 ```bash
-# Full-ASCII default: EMNIST ByClass + 12,000 synthetic glyphs (8 epochs)
+# Full-ASCII default: EMNIST ByClass + 120,000 synthetic glyphs (8 epochs)
 python -m ink2text.inknet.train --output inknet_byclass.pth
 
 # Reference Beta 0.39 residual attention run (8 epochs, batch 256; metrics above)
@@ -351,13 +369,16 @@ This model is not intended for:
   before distribution; the MIT code licence does not automatically settle
   model-asset licensing.
 - **Synthetic glyph fonts:** `ink2text/inknet/synthetic.py` discovers local
-  font files at training time (candidates include macOS Arial/Courier
-  New/Helvetica, Windows Arial/Consolas, DejaVu Sans/Mono, Liberation
-  Sans/Mono, and GNU FreeSans). Font files are not redistributed, but their
-  licences differ (platform fonts, Bitstream Vera/DejaVu terms, SIL Open Font
-  License, GPL with font exception, Microsoft font licences), so record the
-  fonts actually used and review rasterised-glyph/weight licensing before
-  publishing a checkpoint or `.mlpackage`.
+  font files at training time (candidates include macOS print and
+  handwriting-style families such as Arial, Helvetica, Verdana, Georgia,
+  Times New Roman, Courier New, Menlo, Monaco, Noteworthy, Marker Felt,
+  Chalkboard, Chalkduster, Bradley Hand, and Comic Sans, plus Windows
+  Arial/Consolas/Times/Courier/Comic/Segoe Print and Linux DejaVu,
+  Liberation, and GNU FreeFont fallbacks). Font files are not redistributed,
+  but their licences differ (platform fonts, Bitstream Vera/DejaVu terms, SIL
+  Open Font License, GPL with font exception, Microsoft font licences), so
+  record the fonts actually used and review rasterised-glyph/weight
+  licensing before publishing a checkpoint or `.mlpackage`.
 - **Model asset provenance:** no weights, `.pth`, `.onnx`, `.mlpackage`, or
   `.mlmodelc` files are in git. The release workflow (`docs/RELEASE.md`,
   `.github/workflows/release.yml`) downloads one checksum-pinned archive from
