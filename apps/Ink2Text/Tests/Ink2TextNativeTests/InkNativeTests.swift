@@ -296,6 +296,66 @@ final class InkSegmenterTests: XCTestCase {
         XCTAssertEqual(characters[1].gapBefore, 14.0, accuracy: 0.001)
     }
 
+    func testQuotePairStrokesGroupIntoOneCluster() {
+        for centerGap in [12.0, 20.0] {
+            let document = makeDocument(
+                makeStroke("q1", 200, 100, 200, 124, width: 6),
+                makeStroke("q2", 200 + centerGap, 100, 200 + centerGap, 124, width: 6)
+            )
+            let lines = InkSegmenter.segment(document)
+            XCTAssertEqual(lines.count, 1)
+            XCTAssertEqual(lines[0].characters.map(\.id), ["c:q1,q2"])
+        }
+    }
+
+    func testFullHeightStemsAreNotGroupedAsQuotes() {
+        let document = makeDocument(
+            makeStroke("l1", 200, 10, 200, 90, width: 6),
+            makeStroke("l2", 212, 10, 212, 90, width: 6)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0].characters.map(\.id), ["c:l1", "c:l2"])
+    }
+
+    func testPeriodDoesNotMergeIntoPrecedingLetterOrDescender() {
+        for (label, y1, y2) in [("letter", 40.0, 90.0), ("descender", 50.0, 120.0)] {
+            let document = makeDocument(
+                makeStroke(label, 100, y1, 100, y2),
+                makeStroke("dot", 109, 89, 109, 89)
+            )
+            let lines = InkSegmenter.segment(document)
+            XCTAssertEqual(lines.count, 1)
+            XCTAssertEqual(
+                lines[0].characters.map(\.id),
+                ["c:\(label)", "c:dot"]
+            )
+        }
+    }
+
+    func testOffsetDotAboveStemStillJoins() {
+        let document = makeDocument(
+            makeStroke("i-stem", 100, 45, 100, 90),
+            makeStroke("i-dot", 109, 30, 109, 30)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(
+            lines[0].characters.map(\.id),
+            ["c:i-dot,i-stem"]
+        )
+    }
+
+    func testApostropheBesideAscenderStaysSeparate() {
+        let document = makeDocument(
+            makeStroke("l", 100, 10, 100, 90),
+            makeStroke("tick", 109, 35, 109, 47, width: 6)
+        )
+        let lines = InkSegmenter.segment(document)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0].characters.map(\.id), ["c:l", "c:tick"])
+    }
+
     func testClusterIDsStayUniqueWhenStrokeIDsContainDelimiters() {
         let document = makeDocument(
             makeStroke("a", 10, 10, 10, 90),

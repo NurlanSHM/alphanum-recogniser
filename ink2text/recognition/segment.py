@@ -13,6 +13,13 @@ DEFAULT_CHAR_GAP_RATIO = 0.06
 DEFAULT_LINE_GAP_RATIO = 0.45
 MIN_JOIN_OVERLAP_RATIO = 0.25
 MAX_LINE_SPAN_FACTOR = 1.6
+TINY_LOWER_MARK_RATIO = 0.40
+QUOTE_MARK_MIN_STROKE_RATIO = 1.8
+QUOTE_MARK_MAX_STROKE_RATIO = 7.0
+QUOTE_MARK_MIN_UPRIGHT_RATIO = 1.25
+QUOTE_PAIR_MAX_GAP_FACTOR = 3.0
+QUOTE_PAIR_HEIGHT_TOLERANCE = 0.30
+QUOTE_PAIR_MIN_OVERLAP = 0.65
 
 
 def _escape_identifier(value: str) -> str:
@@ -184,6 +191,8 @@ def _build_line(
             ):
                 union.union(left, right)
 
+    _join_quote_pairs(strokes, line_boxes, union)
+
     groups: dict[int, list[int]] = {}
     for index in range(len(strokes)):
         groups.setdefault(union.find(index), []).append(index)
@@ -232,7 +241,121 @@ def _strokes_join(
         if overlap >= MIN_JOIN_OVERLAP_RATIO * narrower:
             return True
         return _strokes_touch(left, right)
-    return max(0.0, left_box.gap_x(right_box)) <= character_gap
+    gap = max(0.0, left_box.gap_x(right_box))
+    if gap > character_gap:
+        return False
+    return not (
+        _tiny_lower_mark(left_box, right_box)
+        or _tiny_lower_mark(right_box, left_box)
+    )
+
+
+def _tiny_lower_mark(box: BBox, other: BBox) -> bool:
+    """Return whether *box* is a tiny mark beside a much taller glyph.
+
+    Periods, commas, apostrophes, and lone quote halves are often written
+    close to a previous/next letter.  Merging them into that letter turns
+    ``world.`` into a single malformed cluster, so proximity alone must not
+    bridge a tiny side mark to a much taller glyph.  A dot floating above the
+    other glyph's midpoint stays joinable so a shifted ``i``/``j`` dot still
+    attaches to its stem.
+    """
+    if other.height <= 0 or box.height > TINY_LOWER_MARK_RATIO * other.height:
+        return False
+    if box.y1 + box.y2 >= other.y1 + other.y2:
+        return True
+    return min(box.y2, other.y2) > max(box.y1, other.y1)
+
+
+def quote_mark_box(box: BBox, stroke: Stroke) -> bool:
+    """Whether a lone stroke looks like one half of a handwritten quote pair."""
+    stroke_width = max(1.0, stroke.width)
+    if box.height < QUOTE_MARK_MIN_STROKE_RATIO * stroke_width:
+        return False
+    if box.height > QUOTE_MARK_MAX_STROKE_RATIO * stroke_width:
+        return False
+    return box.width <= 0 or (
+        box.height >= QUOTE_MARK_MIN_UPRIGHT_RATIO * box.width
+    )
+
+
+def _join_quote_pairs(
+    strokes: list[Stroke],
+    boxes: list[BBox],
+    union: _UnionFind,
+) -> None:
+    """Group two nearby short upright marks into one double-quote cluster.
+
+    A handwritten double quote is two separate short strokes; segmentation
+    would otherwise emit two lone tick clusters (typically read as ``'`` or
+    letter stems).  Only strokes that are already standalone clusters are
+    eligible, and pairing requires matching height, shared vertical span, and
+    a tight horizontal gap relative to brush width.  This keeps dots, commas,
+    and full-height letter stems out of quote pairs.
+    """
+    if len(strokes) < 2:
+        return
+    root_sizes: dict[int, int] = {}
+    for index in range(len(strokes)):
+        root = union.find(index)
+        root_sizes[root] = root_sizes.get(root, 0) + 1
+    candidates = [
+        index
+        for index in range(len(strokes))
+        if root_sizes[union.find(index)] == 1
+        and quote_mark_box(boxes[index], strokes[index])
+    ]
+    if len(candidates) < 2:
+        return
+    candidates.sort(key=lambda index: (boxes[index].x1, boxes[index].y1, index))
+    line_box = _union_boxes(boxes)
+    used: set[int] = set()
+    for position, left_index in enumerate(candidates):
+        if left_index in used:
+            continue
+        left_box = boxes[left_index]
+        left_stroke = strokes[left_index]
+        for right_index in candidates[position + 1 :]:
+            if right_index in used:
+                continue
+            right_box = boxes[right_index]
+            right_stroke = strokes[right_index]
+            gap = max(0.0, right_box.x1 - left_box.x2)
+            gap_limit = QUOTE_PAIR_MAX_GAP_FACTOR * max(
+                left_stroke.width, right_stroke.width
+            )
+            if gap > gap_limit:
+                break
+            if quote_pair_compatible(left_box, right_box, line_box):
+                union.union(left_index, right_index)
+                used.add(left_index)
+                used.add(right_index)
+                break
+
+
+def quote_pair_compatible(
+    left_box: BBox, right_box: BBox, line_box: BBox
+) -> bool:
+    left_height = max(0.0, left_box.height)
+    right_height = max(0.0, right_box.height)
+    shorter = min(left_height, right_height)
+    taller = max(left_height, right_height)
+    if shorter <= 0 or taller - shorter > QUOTE_PAIR_HEIGHT_TOLERANCE * taller:
+        return False
+    overlap = min(left_box.y2, right_box.y2) - max(left_box.y1, right_box.y1)
+    if overlap < QUOTE_PAIR_MIN_OVERLAP * shorter:
+        return False
+    pair_top = min(left_box.y1, right_box.y1)
+    pair_bottom = max(left_box.y2, right_box.y2)
+    pair_center = (pair_top + pair_bottom) / 2.0
+    # Reject two baseline comma-like marks beside a taller line: quotes sit
+    # in the upper part of a line with real letters, commas sit near the base.
+    if (
+        line_box.height > 1.8 * taller
+        and pair_center > line_box.y1 + 0.65 * line_box.height
+    ):
+        return False
+    return True
 
 
 def _strokes_touch(left: Stroke, right: Stroke) -> bool:
