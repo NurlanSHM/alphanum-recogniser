@@ -32,7 +32,8 @@ Swift-side mirror.
 ## Entry points
 
 ```bash
-# Train the baseline (downloads EMNIST ByClass on first run; adds 12k synthetic glyphs)
+# Train the baseline (downloads EMNIST ByClass on first run; adds 120k synthetic
+# glyphs across print/handwriting-style fonts and balances EMNIST classes)
 python -m ink2text.inknet.train --output inknet_byclass.pth
 
 # Fast offline synthetic-only run over all 94 non-space printable ASCII classes
@@ -41,7 +42,11 @@ python -m ink2text.inknet.train --synthetic-only --synthetic 1880 --epochs 2
 # Reference 8-epoch run (batch 256), EMNIST-only run, and custom font files
 python -m ink2text.inknet.train --epochs 8 --batch-size 256 --output inknet_byclass.pth
 python -m ink2text.inknet.train --synthetic 0
-python -m ink2text.inknet.train --font /path/to/font.ttf --synthetic 12000
+python -m ink2text.inknet.train --font /path/to/font.ttf --synthetic 120000
+
+# Class-balance power (0 = natural EMNIST frequencies, 1 = uniform) and
+# checkpoint selection metric (top1 or macro_f1)
+python -m ink2text.inknet.train --balance-power 0.75 --select-metric macro_f1
 
 # One-shot recognition from a JSON request file
 python -m ink2text.bridge --recognize request.json

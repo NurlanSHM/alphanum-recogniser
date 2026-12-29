@@ -24,26 +24,52 @@ SYNTHETIC_CLASSES: tuple[str, ...] = tuple(
 )
 assert len(SYNTHETIC_CLASSES) == 94, len(SYNTHETIC_CLASSES)
 
-DEFAULT_SYNTHETIC_SAMPLES = 12_000
+DEFAULT_SYNTHETIC_SAMPLES = 120_000
 SYNTHETIC_CANVAS = 112
 DEFAULT_FONT_SIZE = 64
 
 DEFAULT_FONT_CANDIDATES: tuple[str, ...] = (
+    # macOS print and handwriting-style families.
     "/System/Library/Fonts/Supplemental/Arial.ttf",
     "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
     "/System/Library/Fonts/Supplemental/Arial Italic.ttf",
-    "/System/Library/Fonts/Supplemental/Courier New.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Narrow.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Rounded Bold.ttf",
     "/System/Library/Fonts/Helvetica.ttc",
+    "/System/Library/Fonts/HelveticaNeue.ttc",
+    "/System/Library/Fonts/Supplemental/Verdana.ttf",
+    "/System/Library/Fonts/Supplemental/Georgia.ttf",
+    "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+    "/System/Library/Fonts/Supplemental/Courier New.ttf",
+    "/System/Library/Fonts/Menlo.ttc",
+    "/System/Library/Fonts/Monaco.ttf",
+    "/System/Library/Fonts/Noteworthy.ttc",
+    "/System/Library/Fonts/MarkerFelt.ttc",
+    "/System/Library/Fonts/Supplemental/Chalkboard.ttc",
+    "/System/Library/Fonts/Supplemental/ChalkboardSE.ttc",
+    "/System/Library/Fonts/Supplemental/Chalkduster.ttf",
+    "/System/Library/Fonts/Supplemental/Bradley Hand Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Comic Sans MS.ttf",
+    "/System/Library/Fonts/Supplemental/Comic Sans MS Bold.ttf",
+    # Linux and Windows font fallbacks.
     "/Library/Fonts/Arial.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
     "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+    "/usr/share/fonts/truetype/freefont/FreeSerif.ttf",
     "C:\\Windows\\Fonts\\arial.ttf",
     "C:\\Windows\\Fonts\\consola.ttf",
+    "C:\\Windows\\Fonts\\times.ttf",
+    "C:\\Windows\\Fonts\\cour.ttf",
+    "C:\\Windows\\Fonts\\comic.ttf",
+    "C:\\Windows\\Fonts\\segoepr.ttf",
 )
 
 
@@ -249,8 +275,8 @@ class SyntheticAscii:
         font_path = self.fonts[int(rng.integers(len(self.fonts)))]
 
         if self.augment:
-            font_size = int(rng.integers(52, 78))
-            stroke_width = int(rng.integers(0, 2))
+            font_size = int(rng.integers(44, 84))
+            stroke_width = (0, 0, 0, 1, 1, 2)[int(rng.integers(6))]
             raw = render_raw_glyph(
                 char,
                 font_path=font_path,

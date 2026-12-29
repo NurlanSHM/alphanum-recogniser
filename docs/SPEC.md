@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.40 specification
+# Ink2Text — Beta 0.41 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.40**
+Version display: **Ink2Text - Beta 0.41**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,7 +13,7 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, `0.36`, `0.37`, `0.38`, `0.39`, `0.40`, with
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, `0.36`, `0.37`, `0.38`, `0.39`, `0.40`, `0.41`, with
 patch releases such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
@@ -210,7 +210,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.40.0",
+  "version": "0.41.0",
   "text": "Hi",
   "lines": [
     {
@@ -304,8 +304,8 @@ instead of pretending certainty.
   Beta 0.39; the Beta 0.28–0.38 attention model had 694,132).
 - Training uses cross-entropy with label smoothing `0.05` by default
   (`--label-smoothing 0` disables it) and cosine learning-rate decay; the
-  trainer records `label_smoothing` in checkpoint metadata and reports the
-  best epoch's full metrics under `best_test`.
+  trainer records `label_smoothing`, `balance_power`, and selection metadata
+  in checkpoints and reports the best epoch's full metrics under `best_test`.
 - Checkpoints are plain state dictionaries with primitive metadata, loaded with
   `torch.load(..., weights_only=True)` by default; legacy pickle files require an
   explicit `allow_legacy=True` opt-in. Beta 0.39 adds residual blocks in all
@@ -323,8 +323,9 @@ instead of pretending certainty.
 Data plan:
 
 - EMNIST ByClass for handwritten letters and digits.
-- Synthetic rendering of every non-space printable ASCII glyph from local
-  fonts, with affine jitter and stroke-weight variation.
+- Synthetic rendering of every non-space printable ASCII glyph from an
+  expanded set of local print and handwriting-style fonts, with affine
+  jitter, anisotropic aspect scaling, and stroke-weight variation.
 - Public handwritten-symbol datasets where the licence allows, to validate
   synthetic-to-real transfer.
 - Local corrections stay on the device; no drawings, samples, fixtures, or
@@ -334,20 +335,25 @@ Data plan:
 EMNIST ByClass supervises 62 classes (digits, upper-case, lower-case) mapped
 into the fixed 95 output slots. `inknet/synthetic.py` renders all 94 non-space
 printable classes offline, adding punctuation and symbol supervision without
-a second dataset; 12,000 synthetic glyphs are mixed in by default.
-`--synthetic-only` trains/evaluates without downloading EMNIST, and `--font
-PATH` adds local font files. Space remains geometry-only. The trainer matches
-the renderer's crop framing and writes the best checkpoint atomically with
-metadata, charset, and metrics.
+a second dataset; 120,000 synthetic glyphs across expanded local print,
+serif, monospace, and handwriting-style fonts are mixed in by default.
+Mixed training optionally balances EMNIST classes with
+`--balance-power` (default `0.75`, weight `class_count ** -power`; `0` keeps
+natural frequencies, `1` samples classes equally) while keeping synthetic
+weights natural. `--synthetic-only` trains/evaluates without downloading
+EMNIST, and `--font PATH` adds local font files. Space remains geometry-only.
+The trainer matches the renderer's crop framing and writes the best
+checkpoint atomically with metadata, charset, and metrics.
 
 Metrics: top-1/top-5, macro and weighted precision/recall/F1, per-class
 precision/recall/F1/support, unseen class characters, the most frequent
-non-diagonal confusion pairs, per-epoch history, and a separate synthetic
-holdout score when mixing sources. The best primary-test checkpoint is saved
-atomically. Sequence character error rate on real multi-character drawings is
-measured by the offline evaluation harness (`ink2text.evaluation`; see
-`docs/EVALUATION.md`) on local fixtures; no real-handwriting corpus is
-bundled.
+non-diagonal confusion pairs, per-epoch history (including macro F1/recall),
+and a separate synthetic holdout score when mixing sources. Checkpoint
+selection uses the primary test metric chosen by `--select-metric`
+(`top1` or `macro_f1`, default `macro_f1`). Sequence character error rate on
+real multi-character drawings is measured by the offline evaluation harness
+(`ink2text.evaluation`; see `docs/EVALUATION.md`) on local fixtures; no
+real-handwriting corpus is bundled.
 
 ## 7. UI
 
@@ -1042,6 +1048,31 @@ build. The Support button is for the macOS build; the iPad build uses an
   regression tests for quote grouping, tiny-mark separation, round caps,
   punctuation priors/rescue, and no fabricated candidates; updates docs and
   version metadata to Beta 0.40.
+
+### 0.41 — Scaled, balanced training data and macro-F1 selection
+
+- Expands the default synthetic training mix from 12,000 to 120,000 glyphs
+  across expanded local print, serif, monospace, and handwriting-style font
+  candidates, with wider size/stroke variation and anisotropic aspect scaling
+  alongside rotation, translation, scale, and shear. Adds deterministic
+  optional EMNIST class balancing (`--balance-power`, default `0.75`;
+  per-sample weight `class_count ** -power`, `0` natural, `1` uniform) while
+  keeping natural synthetic weights, and adds `--select-metric`
+  (`top1`/`macro_f1`, default `macro_f1`) for checkpoint selection with
+  metadata and per-epoch macro-F1/recall reporting.
+- Updates tests, model card, specification, architecture map, READMEs, release
+  provenance notes, and version metadata to Beta 0.41. A local 8-epoch MPS
+  reference run (batch 256, 120,000 synthetic glyphs, balance power `0.75`,
+  macro-F1 selection) selects epoch 4: EMNIST ByClass top-1 85.39%, top-5
+  99.77%, macro precision 76.17%, macro recall 77.02%, macro F1 75.93%,
+  weighted F1 85.34%; synthetic holdout (5,000 glyphs) top-1 92.50%, top-5
+  100%, macro F1 91.68%. Compared with Beta 0.39, EMNIST top-1 trades -1.38
+  points for +2.41 macro F1 and +3.05 macro recall (especially lowercase
+  recall), synthetic top-1 trades -0.21 points for +0.21 macro F1, and local
+  heldout-font evaluations improve +5.10 points on the expanded font set and
+  +3.86 points on unseen print fonts. Model architecture, 64x64-to-95
+  contract, wire schema, locks, and local-only behavior are unchanged;
+  checkpoints still require the Beta 0.39 residual attention architecture.
 
 ## 11. Risks
 

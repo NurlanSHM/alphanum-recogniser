@@ -83,31 +83,40 @@ def input_array(image: Image.Image) -> np.ndarray:
 
 
 def augment_glyph(image: Image.Image, rng: np.random.Generator) -> Image.Image:
-    """Apply one random stroke-weight and affine variation to a glyph."""
+    """Apply one random stroke-weight, affine, and aspect variation to a glyph.
+
+    The affine warp runs before :func:`fit_glyph` in the training datasets, so
+    isotropic scale and translation are normalised away while rotation, shear,
+    and the independent horizontal/vertical scale (aspect variation) survive.
+    """
     original = image
     roll = rng.random()
-    if roll < 0.15:
+    if roll < 0.16:
         image = image.filter(ImageFilter.MaxFilter(3))
-    elif roll < 0.23:
+    elif roll < 0.25:
         image = image.filter(ImageFilter.MinFilter(3))
         if image.getbbox() is None:
             image = original
-    elif roll < 0.30:
-        image = image.filter(ImageFilter.GaussianBlur(0.5))
+    elif roll < 0.33:
+        image = image.filter(ImageFilter.GaussianBlur(0.6))
         if image.getbbox() is None:
             image = original
 
-    translate_x = float(rng.uniform(-0.07, 0.07)) * image.width
-    translate_y = float(rng.uniform(-0.07, 0.07)) * image.height
-    angle = float(rng.uniform(-8.0, 8.0))
-    scale = float(rng.uniform(0.9, 1.1))
-    shear_x = float(rng.uniform(-5.0, 5.0))
+    translate_x = float(rng.uniform(-0.06, 0.06)) * image.width
+    translate_y = float(rng.uniform(-0.06, 0.06)) * image.height
+    angle = float(rng.uniform(-10.0, 10.0))
+    scale = float(rng.uniform(0.88, 1.08))
+    aspect = float(rng.uniform(0.84, 1.18))
+    scale_x = scale * math.sqrt(aspect)
+    scale_y = scale / math.sqrt(aspect)
+    shear_x = float(rng.uniform(-7.0, 7.0))
     return _affine_glyph(
         image,
         angle=angle,
         translate_x=translate_x,
         translate_y=translate_y,
-        scale=scale,
+        scale_x=scale_x,
+        scale_y=scale_y,
         shear_x=shear_x,
     )
 
@@ -118,7 +127,8 @@ def _affine_glyph(
     angle: float,
     translate_x: float,
     translate_y: float,
-    scale: float,
+    scale_x: float,
+    scale_y: float,
     shear_x: float,
 ) -> Image.Image:
     """Rotate, shear, scale, and shift a grayscale crop with Pillow."""
@@ -138,7 +148,8 @@ def _affine_glyph(
         [[1.0, -math.tan(math.radians(shear_x))], [0.0, 1.0]],
         dtype=np.float64,
     )
-    forward = scale * rotation @ shear
+    anisotropic = np.diag([scale_x, scale_y])
+    forward = anisotropic @ rotation @ shear
     inverse = np.linalg.inv(forward)
 
     offset_x = centre_x + translate_x
