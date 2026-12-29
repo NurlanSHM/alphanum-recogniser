@@ -430,9 +430,12 @@ locally.
 `Tests/Ink2TextAppTests` covers `CanvasGestureTests` (single-click stroke,
 double-click fit without adding a stroke, drag points), the AppKit
 window-close delegate guard and forwarding to SwiftUI's original window
-delegate plus Revert to Saved disk reload and untitled no-op behavior, Save a
-Copy snapshot/extension behavior, and Export Text exact UTF-8/extension
-behavior.
+delegate, document actions (dropped-file filtering, missing recent-file
+cleanup, Save/Don't Save/Cancel decisions, close-window discard reset,
+untitled Revert no-op, Save As/Save a Copy panel-cancel and chosen-URL paths,
+menu enablement, Export Text exact UTF-8/extension behavior), and an offscreen
+`NSHostingView` `StudioView` smoke harness checking window title, close guard
+installation, and drop-overlay rendering without launching a foreground app.
 `Tests/Ink2TextStudioTests` covers `CharacterTextEdit` slot
 alignment/classification/overlay, undo/redo, local document save/load
 snapshots and unsaved-change markers, recent-drawing deduplication, capping,
