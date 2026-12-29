@@ -85,7 +85,7 @@ README).
 │   ├── EVALUATION.md             Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md             InkNet data, training, metrics, limitations
 │   ├── RELEASE.md                Release secrets, model pipeline, licensing
-│   └── SPEC.md                   Beta 0.40 product/wire specification
+│   └── SPEC.md                   Beta 0.41 product/wire specification
 ├── ink2text/                     Python package (see ink2text/README.md)
 │   ├── bridge.py                 HTTP + stdio JSON server
 │   ├── evaluation.py             Offline local fixture evaluation, parity, baselines
