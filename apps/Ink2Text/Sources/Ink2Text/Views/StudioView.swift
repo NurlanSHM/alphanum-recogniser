@@ -7,7 +7,11 @@ import UniformTypeIdentifiers
 struct StudioView: View {
     @Environment(StudioModel.self) private var studio
     @Environment(RecentDrawingStore.self) private var recentDrawings
-    @State private var isDropTargeted = false
+    @State private var isDropTargeted: Bool
+
+    init(initialDropTargeted: Bool = false) {
+        _isDropTargeted = State(initialValue: initialDropTargeted)
+    }
 
     var body: some View {
         HSplitView {
@@ -24,33 +28,13 @@ struct StudioView: View {
         }
         .overlay {
             if isDropTargeted {
-                dropOverlay
+                StudioDropOverlay()
             }
         }
         .toolbar { toolbarContent }
         .dropDestination(for: URL.self) { urls, _ in
             DocumentActions.openDropped(urls, in: studio, recent: recentDrawings)
         } isTargeted: { isDropTargeted = $0 }
-    }
-
-    private var dropOverlay: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "arrow.down.doc")
-                .font(.system(size: 30, weight: .semibold))
-            Text("Drop .ink2text drawing to open")
-                .font(.headline)
-        }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 18)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6]))
-        }
-        .shadow(radius: 12, y: 4)
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Drop a local Ink2Text drawing to open it")
     }
 
     private var canvasColumn: some View {
@@ -166,6 +150,32 @@ struct StudioView: View {
         panel.nameFieldStringValue = "Ink2Text.png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         try? data.write(to: url, options: .atomic)
+    }
+}
+
+/// Visual hint shown while a local drawing URL is dragged over the window.
+struct StudioDropOverlay: View {
+    static let accessibilityLabel = "Drop a local Ink2Text drawing to open it"
+    static let hint = "Drop .ink2text drawing to open"
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "arrow.down.doc")
+                .font(.system(size: 30, weight: .semibold))
+            Text(Self.hint)
+                .font(.headline)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 18)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6]))
+        }
+        .shadow(radius: 12, y: 4)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Self.accessibilityLabel)
     }
 }
 
