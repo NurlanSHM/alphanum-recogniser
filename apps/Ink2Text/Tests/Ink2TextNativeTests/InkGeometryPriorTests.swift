@@ -10,6 +10,51 @@ private func geomCandidates(_ pairs: [(String, Double)]) -> [InkCandidate] {
     pairs.map { InkCandidate(char: $0.0, confidence: $0.1) }
 }
 
+private func priorStroke(
+    _ id: String,
+    points: [(Double, Double)],
+    width: Double = 6
+) -> InkStroke {
+    InkStroke(
+        id: id,
+        width: width,
+        points: points.map { InkPoint(x: $0.0, y: $0.1) }
+    )
+}
+
+private func priorStroke(
+    _ id: String,
+    _ x1: Double,
+    _ y1: Double,
+    _ x2: Double,
+    _ y2: Double,
+    width: Double = 6
+) -> InkStroke {
+    priorStroke(
+        id,
+        points: [(x1, y1), (x2, y2)],
+        width: width
+    )
+}
+
+private func priorLine(_ strokes: InkStroke...) -> InkLineCluster {
+    let document = InkCanvasDocument(
+        documentID: "",
+        width: 400,
+        height: 300,
+        brushSize: 6,
+        strokes: strokes
+    )
+    return InkSegmenter.segment(document)[0]
+}
+
+private func priorOLoop() -> InkStroke {
+    priorStroke("o", points: [
+        (10, 62), (17, 47), (26, 44), (34, 54),
+        (32, 74), (20, 85), (7, 76), (10, 62),
+    ])
+}
+
 final class InkGeometryPriorTests: XCTestCase {
     func testSingleUniformAndTinyLinesAreNeutral() {
         let tall = box(0, 80)
@@ -185,6 +230,141 @@ final class InkGeometryPriorTests: XCTestCase {
                 geometry: geometry
             ),
             ["c", "l"]
+        )
+    }
+
+    func testPunctuationHintsDetectDotCommaTickAndQuotePair() {
+        var line = priorLine(
+            priorOLoop(),
+            priorStroke("dot", 45, 86, 45, 86)
+        )
+        var hints = InkGeometryPrior.punctuationHints(
+            for: line.characters,
+            lineBox: line.bbox
+        )
+        XCTAssertEqual(hints.count, 2)
+        XCTAssertEqual(hints[0], InkGeometryPrior.PunctuationHint())
+        XCTAssertEqual(
+            hints[1],
+            InkGeometryPrior.PunctuationHint(
+                adjustments: [
+                    ".": InkGeometryPrior.lowerDotBonus,
+                    ",": InkGeometryPrior.lowerDotCommaBonus,
+                ],
+                rescue: [".", ","]
+            )
+        )
+
+        line = priorLine(
+            priorOLoop(),
+            priorStroke(
+                "comma",
+                points: [(45, 82), (44, 86), (43, 90)],
+                width: 4
+            )
+        )
+        hints = InkGeometryPrior.punctuationHints(
+            for: line.characters,
+            lineBox: line.bbox
+        )
+        XCTAssertEqual(
+            hints[1],
+            InkGeometryPrior.PunctuationHint(
+                adjustments: [
+                    ".": InkGeometryPrior.lowerMarkDotBonus,
+                    ",": InkGeometryPrior.lowerMarkCommaBonus,
+                ],
+                rescue: [".", ","]
+            )
+        )
+
+        line = priorLine(
+            priorStroke("l", 10, 10, 10, 80),
+            priorStroke("tick", 17, 25, 17, 38, width: 4)
+        )
+        XCTAssertEqual(line.characters.map(\.id), ["c:l", "c:tick"])
+        hints = InkGeometryPrior.punctuationHints(
+            for: line.characters,
+            lineBox: line.bbox
+        )
+        XCTAssertEqual(
+            hints[1],
+            InkGeometryPrior.PunctuationHint(
+                adjustments: ["'": InkGeometryPrior.upperTickBonus],
+                rescue: ["'"]
+            )
+        )
+
+        line = priorLine(
+            priorStroke("q1", 60, 20, 60, 40, width: 6),
+            priorStroke("q2", 74, 20, 74, 40, width: 6)
+        )
+        XCTAssertEqual(line.characters.map(\.id), ["c:q1,q2"])
+        hints = InkGeometryPrior.punctuationHints(
+            for: line.characters,
+            lineBox: line.bbox
+        )
+        XCTAssertEqual(
+            hints[0],
+            InkGeometryPrior.PunctuationHint(
+                adjustments: ["\"": InkGeometryPrior.quotePairBonus],
+                rescue: ["\""]
+            )
+        )
+    }
+
+    func testStandaloneDotHintAndLetterShapesStayNeutral() {
+        var line = priorLine(priorStroke("dot", 50, 50, 50, 50))
+        XCTAssertEqual(
+            InkGeometryPrior.punctuationHints(
+                for: line.characters,
+                lineBox: line.bbox
+            ),
+            [
+                InkGeometryPrior.PunctuationHint(
+                    adjustments: [
+                        ".": InkGeometryPrior.standaloneDotBonus,
+                        ",": InkGeometryPrior.standaloneDotCommaBonus,
+                    ],
+                    rescue: [".", ","]
+                )
+            ]
+        )
+
+        line = priorLine(
+            priorStroke("h-stem", 10, 10, 10, 90),
+            priorStroke("c", points: [(28, 50), (18, 60), (28, 80)]),
+            priorStroke("u", points: [(42, 50), (42, 75), (52, 80), (62, 50)])
+        )
+        let hints = InkGeometryPrior.punctuationHints(
+            for: line.characters,
+            lineBox: line.bbox
+        )
+        XCTAssertTrue(
+            hints.allSatisfy { $0 == InkGeometryPrior.PunctuationHint() }
+        )
+    }
+
+    func testMergeAdjustmentsAddsHintWeights() {
+        let base: [[String: Double]] = [["c": 1.0], [:], [".": 0.5]]
+        let hints = [
+            InkGeometryPrior.PunctuationHint(),
+            InkGeometryPrior.PunctuationHint(
+                adjustments: ["'": InkGeometryPrior.upperTickBonus],
+                rescue: ["'"]
+            ),
+            InkGeometryPrior.PunctuationHint(
+                adjustments: [".": InkGeometryPrior.lowerDotBonus],
+                rescue: ["."]
+            ),
+        ]
+        XCTAssertEqual(
+            InkGeometryPrior.mergeAdjustments(base, hints: hints),
+            [
+                ["c": 1.0],
+                ["'": InkGeometryPrior.upperTickBonus],
+                [".": 0.5 + InkGeometryPrior.lowerDotBonus],
+            ]
         )
     }
 }

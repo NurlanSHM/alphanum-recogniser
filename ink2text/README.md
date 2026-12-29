@@ -10,10 +10,10 @@ Swift-side mirror.
   at import time:
   - `charset.py` — 95 printable ASCII classes and look-alike priors
   - `strokes.py` — vector strokes and JSON validation
-  - `segment.py` — lines, character clusters, inferred spaces
-  - `render.py` — 64x64 crops and document PNGs
-  - `decode.py` — candidate lattice, word/trigram/case context, auto/manual locks
-  - `geometry.py` — line-relative glyph-height prior for soft case/digit disambiguation
+  - `segment.py` — lines, quote-pair grouping, tiny-mark separation, clusters, inferred spaces
+  - `render.py` — round-capped 64x64 crops and document PNGs
+  - `decode.py` — candidate lattice, raw-supported rescue, word/trigram/case context, auto/manual locks
+  - `geometry.py` — line-relative glyph-height and punctuation shape cues for soft disambiguation
   - `personalize.py` — local correction memory, crop features, soft reranking
   - `engine.py` — whole-canvas recognition contract, correction learning, crop prediction cache
   - `data/words.txt` — bundled word list (trigrams are derived from it)

@@ -7,8 +7,11 @@ the Python core behind the JSON bridge as fallback.
 Beta 0.40 extends raw-supported candidate rescue beyond ASCII case twins to
 the decoder's look-alike groups (`O/0`, `1/l/I/|`, `Z/2`, `S/5`, `G/6/b`,
 `B/8`, `q/9`, `T/7`, and punctuation pairs) in both engines, keeping real raw
-confidences, locks, and the model contract unchanged. It builds on Beta
-0.39's residual convolution InkNet and label-smoothed training (the
+confidences, locks, and the model contract unchanged. It also adds round-cap
+crop/document rendering, double-quote stroke grouping, tiny-mark separation
+from adjacent letters, and geometric punctuation cues that rescue only
+raw-supported `.`, `,`, `'`, and `"` predictions in both engines. It builds on
+Beta 0.39's residual convolution InkNet and label-smoothed training (the
 64x64-to-95 model contract is unchanged; retrain earlier checkpoints). It
 builds on Beta 0.38's **character-level text edits**: replacing recognised
 characters in place updates explicit manual locks and
@@ -97,11 +100,12 @@ no credentials, weights, or signed public release are committed to git.
   stops the live Python bridge. If `inknet_byclass.pth` exists in the repository
   the bridge loads it automatically. Settings can force either backend and
   shows the active engine, model path, and any fallback notice.
-- `Ink2TextNative` ports segmentation, 64x64 crop rendering and features,
-  sentence-aware word/prefix/case context decoding, line-relative geometry,
-  case and look-alike candidate preservation, settled automatic/manual locks, and local
-  correction memory to Swift, and loads the exported Core ML classifier
-  directly with all 95 raw class predictions. The bundled 222,036-word
+- `Ink2TextNative` ports quote-pair/tiny-mark-aware segmentation, round-cap
+  64x64 crop rendering and features, sentence-aware word/prefix/case context
+  decoding, line-relative geometry and punctuation shape cues, case,
+  look-alike, and raw-supported punctuation rescue, settled automatic/manual
+  locks, and local correction memory to Swift, and loads the exported Core ML
+  classifier directly with all 95 raw class predictions. The bundled 222,036-word
   context list is cached and searched by prefix in Swift and matches the
   Python list byte-for-byte. It shares `corrections.json` with the Python
   bridge and enables the opt-in pixel-keyed prediction cache for unchanged
@@ -119,9 +123,9 @@ no credentials, weights, or signed public release are committed to git.
 - A model view card showing the exact centred 64×64 white-on-black glyph
   raster sent to the classifier (re-rendered with active segmentation/render
   options), all of the selected character's candidates with confidence bars—
-  including model-supported case and look-alike alternatives beyond top-k—a
-  free-form single-character lock field, and a confident/unsure/no-signal
-  status.
+  including model-supported case, look-alike, and punctuation alternatives
+  beyond top-k—a free-form single-character lock field, and a
+  confident/unsure/no-signal status.
 - Clicking a guess or entering any printable non-space ASCII glyph locks the
   selected character as a manual override through the bridge. Manual overrides
   persist for the drawing and can be released from the model card to return to
@@ -159,7 +163,8 @@ no credentials, weights, or signed public release are committed to git.
   Beta 0.28–0.38 attention model (694,132) and earlier heads. The default
   recipe supervises all 94 non-space classes with
   EMNIST plus synthetic glyphs; punctuation is not validated on real
-  handwriting yet. Fresh mixed baseline metrics are in
+  handwriting yet and characters outside printable ASCII (such as `≤`, `≥`,
+  or `±`) are unsupported. Fresh mixed baseline metrics are in
   [`MODEL_CARD.md`](../../docs/MODEL_CARD.md). Export a local
   `.mlpackage` and packaging compiles it into the app bundle without ever
   committing weights.

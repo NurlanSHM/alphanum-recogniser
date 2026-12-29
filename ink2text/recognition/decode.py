@@ -157,6 +157,40 @@ def preserve_lookalike_alternatives(
     )
 
 
+def rescue_candidates(
+    candidates: Sequence[Candidate],
+    raw: object,
+    chars: Sequence[str],
+    top_k: int = 5,
+) -> list[Candidate]:
+    """Append raw-supported target characters omitted by top-k truncation.
+
+    Punctuation shape cues can identify a likely period, comma, apostrophe,
+    or double quote, but the classifier's max-fitted crop may rank that
+    character below the top-k cutoff.  Only characters the raw model actually
+    predicts are appended, using their real probabilities; existing entries
+    keep their order and no probability is ever fabricated.
+    """
+    base = list(candidates)[: max(1, top_k)]
+    if not base or not chars:
+        return base
+
+    ranked = _ranked_candidates(raw)
+    if not ranked:
+        return base
+    best = dict(ranked)
+    rank = {char: index for index, (char, _) in enumerate(ranked)}
+    seen = {char for char, _ in base}
+    rescued: list[Candidate] = []
+    for char in dict.fromkeys(chars):
+        if not isinstance(char, str) or char in seen or char not in best:
+            continue
+        seen.add(char)
+        rescued.append((char, min(1.0, best[char])))
+    rescued.sort(key=lambda pair: (-pair[1], rank.get(pair[0], len(rank))))
+    return base + rescued
+
+
 @dataclass(frozen=True)
 class ContextModel:
     """Soft context used to separate look-alike characters.

@@ -15,22 +15,36 @@ from ink2text.recognition.decode import (
     normalize_candidates,
     preserve_case_alternatives,
     preserve_lookalike_alternatives,
+    rescue_candidates,
 )
 from ink2text.recognition.geometry import (
     DIGIT_SHORT_PENALTY,
     DIGIT_WEAK_SHORT_PENALTY,
+    LOWER_DOT_BONUS,
+    LOWER_DOT_COMMA_BONUS,
+    LOWER_MARK_COMMA_BONUS,
+    LOWER_MARK_DOT_BONUS,
     LOWERCASE_SHORT_BONUS,
     LOWERCASE_TALL_PENALTY,
     LOWERCASE_WEAK_SHORT_BONUS,
     STRONG_SHORT_RATIO,
     TINY_RATIO,
     SHORT_RATIO,
+    STANDALONE_DOT_BONUS,
+    STANDALONE_DOT_COMMA_BONUS,
     TALL_RATIO,
+    UPPER_TICK_BONUS,
     UPPERCASE_SHORT_PENALTY,
     UPPERCASE_WEAK_SHORT_PENALTY,
+    PunctuationHint,
     geometry_adjustments,
+    merge_adjustments,
+    punctuation_hints,
 )
+from ink2text.recognition.segment import segment
 from ink2text.recognition.strokes import BBox
+
+from _helpers import make_document, make_polyline, make_stroke
 
 
 class DecodeTests(unittest.TestCase):
@@ -167,6 +181,20 @@ class DecodeTests(unittest.TestCase):
         result = decode(lattice, context=ContextModel(frozenset({"hello"})))
 
         self.assertEqual(result, ["h", "e", "l", "l", "o"])
+
+    def test_rescue_candidates_appends_raw_supported_targets_only(self):
+        raw = [("H", 0.9), ("N", 0.08), ('"', 0.01), ("m", 0.005)]
+        base = normalize_candidates(raw, top_k=2)
+        self.assertEqual([char for char, _ in base], ["H", "N"])
+
+        rescued = rescue_candidates(base, raw, ['"', '"', ".", "m"], top_k=2)
+
+        self.assertEqual(rescued[:2], base)
+        self.assertEqual(rescued[2:], [('"', 0.01), ("m", 0.005)])
+        # Missing targets are never fabricated, and empty inputs stay empty.
+        self.assertNotIn(".", [char for char, _ in rescued])
+        self.assertEqual(rescue_candidates(base, [], [".", ","], top_k=2), base)
+        self.assertEqual(rescue_candidates([], raw, [".", ","], top_k=2), [])
 
     def test_digit_context_prefers_zero(self):
         candidates = [
@@ -632,6 +660,114 @@ class GeometryPriorTests(unittest.TestCase):
         self.assertEqual(
             decode([candidates, [("l", 0.99)]], geometry=geometry),
             ["c", "l"],
+        )
+
+
+    def _line_clusters(self, *strokes):
+        lines = segment(make_document(*strokes))
+        self.assertEqual(len(lines), 1)
+        return lines[0]
+
+    @staticmethod
+    def _o_loop():
+        return make_polyline(
+            "o",
+            [
+                (10, 62), (17, 47), (26, 44), (34, 54),
+                (32, 74), (20, 85), (7, 76), (10, 62),
+            ],
+        )
+
+    def test_punctuation_hints_detect_dot_comma_tick_and_quote_pair(self):
+        line = self._line_clusters(
+            self._o_loop(), make_stroke("dot", 45, 86, 45, 86)
+        )
+        hints = punctuation_hints(line.characters, line.bbox)
+        self.assertEqual(hints[0], PunctuationHint())
+        self.assertEqual(
+            hints[1],
+            PunctuationHint(
+                {".": LOWER_DOT_BONUS, ",": LOWER_DOT_COMMA_BONUS},
+                (".", ","),
+            ),
+        )
+
+        line = self._line_clusters(
+            self._o_loop(),
+            make_polyline("comma", [(45, 82), (44, 86), (43, 90)], width=4),
+        )
+        hints = punctuation_hints(line.characters, line.bbox)
+        self.assertEqual(
+            hints[1],
+            PunctuationHint(
+                {".": LOWER_MARK_DOT_BONUS, ",": LOWER_MARK_COMMA_BONUS},
+                (".", ","),
+            ),
+        )
+
+        line = self._line_clusters(
+            make_stroke("l", 10, 10, 10, 80),
+            make_stroke("tick", 17, 25, 17, 38, width=4),
+        )
+        self.assertEqual(
+            [character.id for character in line.characters],
+            ["c:l", "c:tick"],
+        )
+        hints = punctuation_hints(line.characters, line.bbox)
+        self.assertEqual(
+            hints[1],
+            PunctuationHint({"'": UPPER_TICK_BONUS}, ("'",)),
+        )
+
+        line = self._line_clusters(
+            make_stroke("q1", 60, 20, 60, 40, width=6),
+            make_stroke("q2", 74, 20, 74, 40, width=6),
+        )
+        self.assertEqual(
+            [character.id for character in line.characters],
+            ["c:q1,q2"],
+        )
+        hints = punctuation_hints(line.characters, line.bbox)
+        self.assertEqual(hints[0].rescue, ('"',))
+        self.assertGreater(hints[0].adjustments['"'], 0.0)
+
+    def test_standalone_dot_hint_and_letter_shapes_stay_neutral(self):
+        line = self._line_clusters(make_stroke("dot", 50, 50, 50, 50))
+        self.assertEqual(
+            punctuation_hints(line.characters, line.bbox),
+            [
+                PunctuationHint(
+                    {
+                        ".": STANDALONE_DOT_BONUS,
+                        ",": STANDALONE_DOT_COMMA_BONUS,
+                    },
+                    (".", ","),
+                )
+            ],
+        )
+
+        line = self._line_clusters(
+            make_stroke("h-stem", 10, 10, 10, 90),
+            make_polyline("c", [(28, 50), (18, 60), (28, 80)]),
+            make_polyline("u", [(42, 50), (42, 75), (52, 80), (62, 50)]),
+        )
+        hints = punctuation_hints(line.characters, line.bbox)
+        self.assertTrue(all(hint == PunctuationHint() for hint in hints))
+
+    def test_merge_adjustments_adds_hint_weights(self):
+        base = [{"c": 1.0}, {}, {".": 0.5}]
+        hints = [
+            PunctuationHint(),
+            PunctuationHint({"'": UPPER_TICK_BONUS}, ("'",)),
+            PunctuationHint({".": LOWER_DOT_BONUS}, (".",)),
+        ]
+        self.assertEqual(
+            merge_adjustments(base, hints),
+            [
+                {"c": 1.0},
+                {"'": UPPER_TICK_BONUS},
+                {".": 0.5 + LOWER_DOT_BONUS},
+            ],
         )
 
 

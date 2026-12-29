@@ -75,7 +75,15 @@ convolution, and label-smoothed training without changing the 64x64-to-95
 contract. Beta 0.40 extends raw-supported candidate rescue from ASCII case
 twins to the decoder's look-alike groups (`O/0`, `1/l/I/|`, `Z/2`, `S/5`,
 `G/6/b`, `B/8`, `q/9`, `T/7`, punctuation pairs) without changing model
-parameters, architecture, training, confidences, or lock behavior.
+parameters, architecture, training, confidences, or lock behavior. Beta 0.40
+also fixes punctuation recovery in the crop pipeline: Python and Swift
+renderers use round line caps, segmentation pairs matching short upright
+strokes into double-quote clusters and keeps tiny baseline marks separate from
+adjacent taller glyphs, and geometric punctuation cues softly favour `.`, `,`,
+`'`, or `"` while appending only punctuation targets present in the raw
+95-class probabilities with their real confidences. These are decoder,
+segmentation, and rendering changes; the model and its 95-class contract are
+unchanged.
 
 Beta 0.28 also adds a soft line-relative geometry prior
 (`ink2text/recognition/geometry.py`, mirrored by `InkGeometryPrior.swift`) to
@@ -87,10 +95,11 @@ full-height glyphs disfavour x-height lowercase. Beta 0.28.1 splits the short
 band into a strong gate at <=60% of the tallest cluster (uppercase penalty 7.0,
 digit penalty 1.0, x-height lowercase bonus 1.0) and a weak 60%-82% band
 (1.0 / 0.5 / 0.25), with tall glyphs penalising x-height lowercase by 1.3.
-Isolated characters, tiny punctuation, and uniform-height lines receive no
-adjustment. The prior only nudges beam-search scores; candidate probabilities,
-displayed confidences, and 95% automatic locks still come from the raw
-classifier output, and manual overrides remain authoritative.
+Isolated characters and uniform-height lines receive no case adjustment;
+punctuation uses separate shape cues described above. The priors only nudge
+beam-search scores; candidate probabilities, displayed confidences, and 95%
+automatic locks still come from the raw classifier output, and manual
+overrides remain authoritative.
 
 Beta 0.28.1 also fixes live mixed-case decoding without retraining: Python
 `TorchClassifier` and the Swift engine expose all 95 raw class predictions,
@@ -295,6 +304,11 @@ This model is not intended for:
   the geometry-only space slot) are supervised only by rendered fonts, not
   real handwriting. Printed-glyph training may not transfer well to
   handwritten symbols, and no real symbol validation set is bundled yet.
+  Beta 0.40's round-cap rendering, quote-pair grouping, tiny-mark separation,
+  punctuation shape cues, and raw-supported punctuation rescue reduce common
+  period/comma/quote failures, but they cannot invent a punctuation class the
+  raw model does not predict. Characters outside printable ASCII (including
+  `≤`, `≥`, and `±`) remain outside the 95-class contract.
 - **Handwriting variability:** accuracy depends on handwriting style, stroke
   thickness, letter spacing, and canvas zoom. Training augmentation covers only
   modest affine and stroke-weight variation.
@@ -313,8 +327,9 @@ This model is not intended for:
   uniform-height lines, descender-only contrasts, unusual casing, names,
   codes, and non-dictionary words can still be mis-cased or misread as digits.
   Geometry adjustments do not rewrite raw candidate confidences or automatic
-  locks. Model-supported case and look-alike rescue requires the raw 95-class
-  prediction to contain the partner; it never invents candidates.
+  locks. Model-supported case, look-alike, and punctuation rescue requires the
+  raw 95-class prediction to contain the partner or target; it never invents
+  candidates.
 - **Geometry thresholds:** spaces, line breaks, and character merging depend on
   gap ratios tuned to the renderer's coordinate system and need validation on
   real drawings.
@@ -367,7 +382,8 @@ This card describes the InkNet baseline shipped with Beta 0.40 (the Beta
 label-smoothed training, building on the Beta 0.28 three-stage attention
 model added to the Beta 0.22 4x4-pooled head, with Beta 0.28.1 decoder,
 geometry, settled-lock, and Model-view fixes and Beta 0.40 decoder-only
-look-alike candidate rescue; the 64x64-to-95 contract and wire schema remain
+look-alike candidate rescue plus punctuation rendering, segmentation, and
+raw-supported rescue; the 64x64-to-95 contract and wire schema remain
 unchanged, but checkpoints from Beta 0.38 and earlier must be retrained).
 Beta 0.29 added local `.ink2text` drawing files, Beta 0.30
 added local evaluation-fixture export, Beta 0.31 saved explicit manual
@@ -380,7 +396,8 @@ character/range text edits to saved manual locks and local correction memory
 while keeping free-form whole-text overrides distinct. Those app features do
 not change the wire contract; Beta 0.39 updates the classifier architecture
 and training recipe, and Beta 0.40 extends raw-supported candidate rescue to
-look-alike groups. Update the evaluation section with concrete mixed-class
+look-alike groups and punctuation plus round-cap rendering, quote grouping,
+and tiny-mark separation. Update the evaluation section with concrete mixed-class
 metrics whenever a checkpoint distribution process exists, and record font
 and dataset licence/provenance details in `docs/RELEASE.md` before shipping
 trained weights.

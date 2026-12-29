@@ -56,6 +56,18 @@ exists.
   clearly short glyphs in mixed-height lines, with a strong band at ≤60% of
   the tallest cluster and a weaker band up to 82%, and disfavours x-height
   lowercase on tall glyphs (≥90%).
+- **Punctuation recovery:** both renderers draw round line caps so short
+  horizontal strokes remain dots instead of becoming tall bars after
+  max-fit. Segmentation groups two nearby matching short upright strokes into
+  one double-quote cluster and prevents tiny baseline marks (periods/commas)
+  from joining adjacent much taller glyphs, while still allowing `i`/`j` dots
+  above their stems. Line geometry supplies soft score cues for quote pairs,
+  upper ticks, and tiny dot-like or comma-like baseline marks; when a cue
+  identifies likely punctuation that top-k truncation omitted, the engine
+  appends only `.`, `,`, `'`, or `"` entries the raw 95-class model actually
+  predicts, with their real confidences. Existing candidates keep their order
+  and probabilities, absent punctuation is never fabricated, and confidence,
+  lock, stale, and context-off behavior are unchanged.
 - **Privacy:** fully local. No telemetry, no accounts, no image uploads.
 - **UI:** simple mode by default; an **Advanced** mode keeps the network view,
   training, corrections, and export.
@@ -121,10 +133,10 @@ ink2text/
   recognition/
     charset.py       95 printable ASCII, index maps, confusion sets
     strokes.py       Point, Stroke, BBox, InkDocument, JSON validation
-    segment.py       stroke geometry -> lines -> characters -> spaces
-    render.py        stroke clusters -> normalised 64x64 crops
-    decode.py        candidate lattice, context scoring, lock store
-    geometry.py      line-relative glyph-height prior for soft case disambiguation
+    segment.py       stroke geometry -> lines, quote pairs, characters -> spaces
+    render.py        round-capped stroke clusters -> normalised 64x64 crops
+    decode.py        candidate lattice, raw-supported rescue, context, lock store
+    geometry.py      line-relative glyph height + punctuation shape cues
     personalize.py   local correction memory and soft candidate reranking
     engine.py        whole-canvas recognition contract and crop prediction cache
     data/words.txt   bundled lowercase context word list (~222k web2 + curated terms)
@@ -246,22 +258,27 @@ applies to the drawing where it was made and lasts until it is released.
 
 1. Validate the document and normalise coordinates.
 2. Merge stroke y-intervals into line bands, then assign strokes to lines.
-3. Merge strokes within a line by x-overlap and gap into character clusters.
+3. Merge strokes within a line by x-overlap and gap into character clusters,
+   keeping tiny baseline marks separate from adjacent much taller glyphs and
+   grouping matching short upright strokes into double-quote pairs.
 4. Inflate gaps into spaces when the gap exceeds the line-height ratio.
-5. Render each cluster to a centred 64×64 grayscale crop.
+5. Render each cluster to a centred 64×64 grayscale crop with round line caps.
 6. Classify crops in one batch, reusing cached predictions for crops whose
    rendered pixels have not changed since the previous recognition pass.
 7. Apply the local correction memory to softly re-rank candidates, preserve
-   raw-supported case and look-alike alternatives for top-k candidates, then
-   decode each line with beam search over candidates, a soft context model
-   (lowercase word and prefix bonuses from the bundled list, derived character
-   trigrams, sentence-aware initial-uppercase and uppercase/mixed-case
-   penalties favoring lowercase output, standalone-`I` bonus, digit/letter
-   priors, and case-consistency transitions), line-relative glyph geometry
-   cues (short x-height glyphs favour lowercase and disfavour uppercase/digits;
-   full-height glyphs disfavour x-height lowercase; uniform or isolated lines
-   stay neutral), and locks. Geometry adjustments run when context is enabled
-   and affect beam scores only; they never rewrite raw candidate confidences.
+   raw-supported case and look-alike alternatives for top-k candidates, and
+   rescue punctuation targets identified by line shape cues only when the raw
+   model predicts them. Then decode each line with beam search over candidates,
+   a soft context model (lowercase word and prefix bonuses from the bundled
+   list, derived character trigrams, sentence-aware initial-uppercase and
+   uppercase/mixed-case penalties favoring lowercase output, standalone-`I`
+   bonus, digit/letter priors, and case-consistency transitions),
+   line-relative glyph geometry cues (short x-height glyphs favour lowercase
+   and disfavour uppercase/digits; full-height glyphs disfavour x-height
+   lowercase; uniform or isolated lines stay neutral; quote pairs, upper ticks,
+   and tiny baseline marks add soft punctuation cues), and locks. Geometry and
+   punctuation adjustments run when context is enabled and affect beam scores
+   only; they never rewrite raw candidate confidences.
 8. Observe confidence; lock stable characters at or above the threshold.
    Manual overrides take precedence, are never marked stale, and record a
    compact crop feature when the crop is known.
@@ -993,7 +1010,7 @@ build. The Support button is for the macOS build; the iPad build uses an
   model; see `docs/MODEL_CARD.md` for the epoch table, confusions, and
   limitations.
 
-### 0.40 — Raw-supported look-alike candidate rescue
+### 0.40 — Raw-supported look-alike and punctuation recovery
 
 - Extends model-supported candidate rescue in Python and Swift from ASCII
   swapcase twins to the decoder's existing confusion groups (`O/0/o`,
@@ -1009,9 +1026,22 @@ build. The Support button is for the macOS build; the iPad build uses an
   `preserveCaseAlternatives` keep their case-only contract. Auto-lock,
   stale-lock, manual override, confidence reporting, and context-off behavior
   are unchanged, as are the 64x64-to-95 model contract and wire schema.
-- Adds Python/Swift decoder and native-engine regression tests for partner
-  rescue, real-confidence preservation, no-fabrication, and geometry choosing
-  a rescued digit; updates docs and version metadata to Beta 0.40.
+- Switches Python and Swift crop/document line caps to round so tiny
+  horizontal dots survive max-fit as compact marks rather than tall bars.
+- Groups two nearby matching short upright strokes into one double-quote
+  cluster across segmentation gaps and refines tiny-lower-mark separation so
+  periods/commas do not merge into adjacent taller letters while offset `i`/`j`
+  dots still join their stems.
+- Adds `punctuation_hints` / Swift `InkGeometryPrior` punctuation cues for
+  quote pairs, upper ticks, and tiny dot-like or comma-like baseline marks,
+  plus `rescue_candidates` / `rescueCandidates` to append only raw-supported
+  `.`, `,`, `'`, or `"` predictions with real confidences. Existing candidate
+  order, confidences, locks, stale rules, and context-off behavior are
+  unchanged; characters outside printable ASCII remain unsupported.
+- Adds Python and Swift segmentation, renderer, decoder, geometry, and engine
+  regression tests for quote grouping, tiny-mark separation, round caps,
+  punctuation priors/rescue, and no fabricated candidates; updates docs and
+  version metadata to Beta 0.40.
 
 ## 11. Risks
 

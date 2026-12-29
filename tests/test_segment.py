@@ -157,6 +157,75 @@ class SegmentationTests(unittest.TestCase):
         )
         self.assertTrue(all(not character.space_before for character in lines[0].characters))
 
+    def test_quote_pair_strokes_group_into_one_cluster(self):
+        for center_gap in (12, 20):
+            with self.subTest(center_gap=center_gap):
+                document = make_document(
+                    make_stroke("q1", 200, 100, 200, 124, width=6),
+                    make_stroke(
+                        "q2", 200 + center_gap, 100, 200 + center_gap, 124, width=6
+                    ),
+                )
+                lines = segment(document)
+                self.assertEqual(len(lines), 1)
+                self.assertEqual(
+                    [character.id for character in lines[0].characters],
+                    ["c:q1,q2"],
+                )
+
+    def test_full_height_stems_are_not_grouped_as_quotes(self):
+        lines = segment(
+            make_document(
+                make_stroke("l1", 200, 10, 200, 90, width=6),
+                make_stroke("l2", 212, 10, 212, 90, width=6),
+            )
+        )
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(
+            [character.id for character in lines[0].characters],
+            ["c:l1", "c:l2"],
+        )
+
+    def test_period_does_not_merge_into_preceding_letter_or_descender(self):
+        for label, y1, y2 in (("letter", 40, 90), ("descender", 50, 120)):
+            with self.subTest(label=label):
+                document = make_document(
+                    make_stroke(label, 100, y1, 100, y2),
+                    make_stroke("dot", 109, 89, 109, 89),
+                )
+                lines = segment(document)
+                self.assertEqual(len(lines), 1)
+                self.assertEqual(
+                    [character.id for character in lines[0].characters],
+                    [f"c:{label}", "c:dot"],
+                )
+
+    def test_offset_dot_above_stem_still_joins(self):
+        lines = segment(
+            make_document(
+                make_stroke("i-stem", 100, 45, 100, 90),
+                make_stroke("i-dot", 109, 30, 109, 30),
+            )
+        )
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(
+            [character.id for character in lines[0].characters],
+            ["c:i-dot,i-stem"],
+        )
+
+    def test_apostrophe_beside_ascender_stays_separate(self):
+        lines = segment(
+            make_document(
+                make_stroke("l", 100, 10, 100, 90),
+                make_stroke("tick", 109, 35, 109, 47, width=6),
+            )
+        )
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(
+            [character.id for character in lines[0].characters],
+            ["c:l", "c:tick"],
+        )
+
     def test_multi_stroke_letters_join_while_neighbours_split(self):
         lines = segment(make_document(*_hi_strokes()))
 

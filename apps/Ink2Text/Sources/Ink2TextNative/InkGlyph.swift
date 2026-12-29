@@ -160,7 +160,7 @@ public enum InkGlyphRenderer {
                     }
                     let width = max(1, Self.pythonRounded(stroke.width))
                     context.setLineWidth(CGFloat(width))
-                    context.setLineCap(.butt)
+                    context.setLineCap(.round)
                     context.setLineJoin(.round)
                     context.strokePath()
                 }

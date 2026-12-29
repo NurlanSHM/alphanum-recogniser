@@ -43,6 +43,13 @@ public enum InkSegmenter {
 
     private static let minJoinOverlapRatio = 0.25
     private static let maxLineSpanFactor = 1.6
+    private static let tinyLowerMarkRatio = 0.40
+    private static let quoteMarkMinStrokeRatio = 1.8
+    private static let quoteMarkMaxStrokeRatio = 7.0
+    private static let quoteMarkMinUprightRatio = 1.25
+    static let quotePairMaxGapFactor = 3.0
+    private static let quotePairHeightTolerance = 0.30
+    private static let quotePairMinOverlap = 0.65
 
     static func escapeIdentifier(_ value: String) -> String {
         value
@@ -207,6 +214,8 @@ public enum InkSegmenter {
             }
         }
 
+        joinQuotePairs(strokes, boxes: boxes, unionFind: &unionFind)
+
         var groups: [Int: [Int]] = [:]
         var groupOrder: [Int] = []
         for index in strokes.indices {
@@ -268,7 +277,111 @@ public enum InkSegmenter {
             if overlap >= minJoinOverlapRatio * narrower { return true }
             return strokesTouch(left, right)
         }
-        return max(0.0, leftBox.horizontalGap(rightBox)) <= characterGap
+        let gap = max(0.0, leftBox.horizontalGap(rightBox))
+        guard gap <= characterGap else { return false }
+        return !(
+            tinyLowerMark(leftBox, other: rightBox)
+            || tinyLowerMark(rightBox, other: leftBox)
+        )
+    }
+
+    private static func tinyLowerMark(_ box: InkBBox, other: InkBBox) -> Bool {
+        guard other.height > 0,
+              box.height <= tinyLowerMarkRatio * other.height else {
+            return false
+        }
+        if box.minY + box.maxY >= other.minY + other.maxY {
+            return true
+        }
+        return min(box.maxY, other.maxY) > max(box.minY, other.minY)
+    }
+
+    static func quoteMarkBox(_ box: InkBBox, stroke: InkStroke) -> Bool {
+        let strokeWidth = max(1.0, stroke.width)
+        guard box.height >= quoteMarkMinStrokeRatio * strokeWidth,
+              box.height <= quoteMarkMaxStrokeRatio * strokeWidth else {
+            return false
+        }
+        return box.width <= 0
+            || box.height >= quoteMarkMinUprightRatio * box.width
+    }
+
+    private static func joinQuotePairs(
+        _ strokes: [InkStroke],
+        boxes: [InkBBox],
+        unionFind: inout UnionFind
+    ) {
+        guard strokes.count >= 2 else { return }
+        var rootSizes: [Int: Int] = [:]
+        for index in strokes.indices {
+            let root = unionFind.find(index)
+            rootSizes[root, default: 0] += 1
+        }
+        var candidates = strokes.indices.filter { index in
+            rootSizes[unionFind.find(index)] == 1
+                && quoteMarkBox(boxes[index], stroke: strokes[index])
+        }
+        guard candidates.count >= 2 else { return }
+        candidates.sort { left, right in
+            let first = boxes[left]
+            let second = boxes[right]
+            if first.minX != second.minX { return first.minX < second.minX }
+            if first.minY != second.minY { return first.minY < second.minY }
+            return left < right
+        }
+        let lineBox = union(boxes)
+        var used = Set<Int>()
+        for position in candidates.indices {
+            let leftIndex = candidates[position]
+            if used.contains(leftIndex) { continue }
+            let leftBox = boxes[leftIndex]
+            let leftStroke = strokes[leftIndex]
+            for rightIndex in candidates[(position + 1)...] {
+                if used.contains(rightIndex) { continue }
+                let rightBox = boxes[rightIndex]
+                let rightStroke = strokes[rightIndex]
+                let gap = max(0.0, rightBox.minX - leftBox.maxX)
+                let gapLimit = quotePairMaxGapFactor
+                    * max(leftStroke.width, rightStroke.width)
+                if gap > gapLimit { break }
+                if quotePairCompatible(
+                    leftBox,
+                    rightBox,
+                    lineBox: lineBox
+                ) {
+                    unionFind.union(leftIndex, rightIndex)
+                    used.insert(leftIndex)
+                    used.insert(rightIndex)
+                    break
+                }
+            }
+        }
+    }
+
+    static func quotePairCompatible(
+        _ leftBox: InkBBox,
+        _ rightBox: InkBBox,
+        lineBox: InkBBox
+    ) -> Bool {
+        let leftHeight = max(0.0, leftBox.height)
+        let rightHeight = max(0.0, rightBox.height)
+        let shorter = min(leftHeight, rightHeight)
+        let taller = max(leftHeight, rightHeight)
+        guard shorter > 0,
+              taller - shorter <= quotePairHeightTolerance * taller else {
+            return false
+        }
+        let overlap = min(leftBox.maxY, rightBox.maxY)
+            - max(leftBox.minY, rightBox.minY)
+        guard overlap >= quotePairMinOverlap * shorter else { return false }
+        let pairTop = min(leftBox.minY, rightBox.minY)
+        let pairBottom = max(leftBox.maxY, rightBox.maxY)
+        let pairCenter = (pairTop + pairBottom) / 2.0
+        if lineBox.height > 1.8 * taller,
+           pairCenter > lineBox.minY + 0.65 * lineBox.height {
+            return false
+        }
+        return true
     }
 
     private static func strokesTouch(_ left: InkStroke, _ right: InkStroke) -> Bool {

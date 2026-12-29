@@ -16,7 +16,12 @@ raw-supported candidate rescue beyond ASCII case twins to the decoder's
 look-alike groups (`O/0`, `1/l/I/|`, `Z/2`, `S/5`, `G/6/b`, `B/8`, `q/9`,
 `T/7`, and punctuation pairs), so context, class priors, and geometry can
 choose real raw-predicted partners that top-k truncation used to drop without
-changing confidences, locks, or the model contract. It builds on Beta 0.39's
+changing confidences, locks, or the model contract. It also fixes punctuation
+recovery in both engines: crop renderers use round line caps, two nearby short
+upright strokes group into a double-quote cluster, tiny baseline marks stay
+separate from adjacent letters, and geometric punctuation cues softly favour
+periods, commas, apostrophes, and quote pairs while rescuing only punctuation
+the raw 95-class model already predicts. It builds on Beta 0.39's
 residual convolution InkNet and label-smoothed training, which kept the
 64×64-to-95 Core ML and ONNX contract unchanged; earlier checkpoints must be
 retrained. It builds on Beta 0.38's character-level text edits: replacing
@@ -82,6 +87,15 @@ The iPad app is the eventual product target; Windows follows later.
   appended with their real raw confidence after correction reranking so
   context and geometry can choose forms that top-k truncation used to drop;
   absent partners are never fabricated.
+- **Punctuation rendering, segmentation, and rescue.** Python and Swift crop
+  and document renderers use round line caps so short horizontal strokes stay
+  dots instead of tall bars. Segmentation pairs matching short upright quote
+  strokes into one double-quote cluster and keeps tiny baseline marks from
+  merging into adjacent taller glyphs while still allowing dots above `i`/`j`
+  stems. Line geometry identifies quote pairs, upper ticks, and tiny baseline
+  marks to softly favour `.`, `,`, `'`, and `"` and rescue only raw-supported
+  punctuation predictions with their real confidences; top-k order,
+  probabilities, auto-lock thresholds, and stale semantics are unchanged.
 - **Incremental recognition.** `Engine` caches predictions by rendered crop
   pixels and batches only changed 64x64 crops, so earlier characters are not
   re-classified while later ones are being drawn. The Swift shell also drops
@@ -125,7 +139,8 @@ The iPad app is the eventual product target; Windows follows later.
   live in git, and no signed public release exists yet.
 - **95 printable ASCII target.** The charset covers `0x20`-`0x7E`, case
   sensitive. Space is inferred from stroke geometry rather than predicted by
-  the classifier; separate lines become newlines.
+  the classifier; separate lines become newlines. Characters outside this
+  contract (for example `≤`, `≥`, or `±`) are not recognised.
 - **Settled-confidence locking.** A character is locked automatically only
   once it is settled—in an earlier line, or before the active final word of
   the last line—and is decoded with at least 95% confidence and stable across

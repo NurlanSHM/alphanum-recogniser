@@ -18,7 +18,7 @@ from ink2text.recognition.segment import (
 )
 from ink2text.recognition.personalize import CorrectionMemory
 
-from _helpers import FakeClassifier, make_document, make_stroke
+from _helpers import FakeClassifier, make_document, make_polyline, make_stroke
 
 
 class EngineTests(unittest.TestCase):
@@ -501,6 +501,94 @@ class EngineTests(unittest.TestCase):
             RecognitionOptions(context=False, stable_frames=1),
         )
         self.assertEqual(plain.text, "Cl")
+
+
+    @staticmethod
+    def _word_with_dot():
+        return make_document(
+            make_polyline(
+                "o",
+                [
+                    (10, 62), (17, 47), (26, 44), (34, 54),
+                    (32, 74), (20, 85), (7, 76), (10, 62),
+                ],
+            ),
+            make_stroke("dot", 45, 86, 45, 86),
+        )
+
+    def test_punctuation_rescue_uses_raw_probability_and_keeps_locks_open(self):
+        document = self._word_with_dot()
+        raw_dot = [
+            ("x", 0.50), ("H", 0.30), ("N", 0.10),
+            ("m", 0.05), ("k", 0.03), (".", 0.01), (",", 0.005),
+        ]
+        classifier = FakeClassifier([[("o", 0.99)], raw_dot])
+        engine = Engine(classifier)
+
+        result = engine.recognize(document, RecognitionOptions(stable_frames=1))
+
+        self.assertEqual(result.text, "o.")
+        dot = result.lines[0].characters[1]
+        self.assertEqual(dot.char, ".")
+        self.assertAlmostEqual(dot.confidence, 0.01)
+        self.assertEqual(dot.candidates[0], ("x", 0.50))
+        self.assertIn((".", 0.01), dot.candidates[5:])
+        self.assertFalse(dot.locked)
+
+    def test_context_false_disables_punctuation_rescue(self):
+        document = self._word_with_dot()
+        raw_dot = [
+            ("x", 0.50), ("H", 0.30), ("N", 0.10),
+            ("m", 0.05), ("k", 0.03), (".", 0.01),
+        ]
+        classifier = FakeClassifier([[("o", 0.99)], raw_dot])
+        engine = Engine(classifier)
+
+        result = engine.recognize(
+            document, RecognitionOptions(context=False, stable_frames=1)
+        )
+
+        self.assertEqual(result.text, "ox")
+        self.assertNotIn(".", [char for char, _ in result.lines[0].characters[1].candidates])
+
+    def test_punctuation_rescue_never_fabricates_missing_raw_target(self):
+        document = self._word_with_dot()
+        raw_dot = [
+            ("x", 0.50), ("H", 0.30), ("N", 0.10),
+            ("m", 0.05), ("k", 0.03),
+        ]
+        engine = Engine(FakeClassifier([[("o", 0.99)], raw_dot]))
+
+        result = engine.recognize(document, RecognitionOptions(stable_frames=1))
+
+        self.assertEqual(result.text, "ox")
+        self.assertNotIn(".", [char for char, _ in result.lines[0].characters[1].candidates])
+
+    def test_quote_pair_rescue_recovers_double_quote_from_raw_support(self):
+        document = make_document(
+            make_stroke("q1", 60, 20, 60, 40, width=6),
+            make_stroke("q2", 74, 20, 74, 40, width=6),
+        )
+        classifier = FakeClassifier(
+            [
+                [
+                    ("H", 0.50), ("N", 0.30), ("W", 0.10),
+                    ("]", 0.05), ('"', 0.02),
+                ]
+            ]
+        )
+        engine = Engine(classifier)
+
+        result = engine.recognize(
+            document, RecognitionOptions(top_k=2, stable_frames=1)
+        )
+
+        self.assertEqual(result.text, '"')
+        quote = result.lines[0].characters[0]
+        self.assertEqual(quote.char, '"')
+        self.assertAlmostEqual(quote.confidence, 0.02)
+        self.assertEqual(quote.candidates[0], ("H", 0.50))
+        self.assertIn(('"', 0.02), quote.candidates[2:])
 
 
 if __name__ == "__main__":

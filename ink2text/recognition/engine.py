@@ -18,8 +18,13 @@ from .decode import (
     decode,
     normalize_candidates,
     preserve_lookalike_alternatives,
+    rescue_candidates,
 )
-from .geometry import geometry_adjustments
+from .geometry import (
+    geometry_adjustments,
+    merge_adjustments,
+    punctuation_hints,
+)
 from .personalize import CorrectionMemory, extract_feature
 from .render import render_cluster
 from .segment import (
@@ -346,6 +351,11 @@ class Engine:
 
             last_line_index = len(lines) - 1
             for line_index, line in enumerate(lines):
+                hints = (
+                    punctuation_hints(line.characters, line.bbox)
+                    if options.context
+                    else None
+                )
                 line_candidates: list[list[Candidate]] = []
                 for index in range(len(line.characters)):
                     position = offset + index
@@ -361,6 +371,13 @@ class Engine:
                     candidates = preserve_lookalike_alternatives(
                         candidates, raw_candidates, options.top_k
                     )
+                    if hints is not None and hints[index].rescue:
+                        candidates = rescue_candidates(
+                            candidates,
+                            raw_candidates,
+                            hints[index].rescue,
+                            options.top_k,
+                        )
                     line_candidates.append(candidates)
                 offset += len(line.characters)
 
@@ -387,11 +404,14 @@ class Engine:
                     is not None
                 }
                 spaces = [cluster.space_before for cluster in line.characters]
-                geometry = (
-                    geometry_adjustments([cluster.bbox for cluster in line.characters])
-                    if options.context
-                    else None
-                )
+                geometry = None
+                if hints is not None:
+                    geometry = merge_adjustments(
+                        geometry_adjustments(
+                            [cluster.bbox for cluster in line.characters]
+                        ),
+                        hints,
+                    )
                 chars = decode(
                     line_candidates,
                     locked=locked,
