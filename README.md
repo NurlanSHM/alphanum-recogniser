@@ -5,13 +5,23 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Ink2Text - Beta 0.40.** Free, open-source, local-only handwriting-to-text.
+**Ink2Text - Beta 0.41.** Free, open-source, local-only handwriting-to-text.
 
 Draw on a large canvas with a black brush; Ink2Text turns the strokes into
 positioned characters and copyable text. The drawing, strokes, and recognised
 text stay on the machine. There are no accounts, no uploads, and no telemetry.
 
-Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.40 extends
+Ink2Text replaces the earlier Tkinter CharNet Studio demo. Beta 0.41 scales
+and balances training data on the same residual attention InkNet and
+64×64-to-95 contract: 120,000 synthetic glyphs across expanded print, serif,
+monospace, and handwriting-style font families, anisotropic aspect and stroke
+augmentation, optional EMNIST class-balanced sampling (`--balance-power`,
+default 0.75), and selectable top-1 or macro-F1 checkpoint selection
+(`--select-metric`, default `macro_f1`). The local 8-epoch reference run
+reaches 85.39% EMNIST top-1, 75.93% macro F1 (up 2.41 points from Beta 0.39),
+92.50% synthetic-holdout top-1 (91.68% macro F1), and improves heldout-font
+macro accuracy; earlier checkpoints must be retrained with the current
+architecture. Beta 0.40 extends
 raw-supported candidate rescue beyond ASCII case twins to the decoder's
 look-alike groups (`O/0`, `1/l/I/|`, `Z/2`, `S/5`, `G/6/b`, `B/8`, `q/9`,
 `T/7`, and punctuation pairs), so context, class priors, and geometry can
@@ -325,7 +335,7 @@ make dev            # debug build in dist/dev + open it
 make dev-install    # install and open ~/Applications/Ink2Text Dev.app
 make xcode          # open Package.swift in Xcode
 make bundle         # build dist/Ink2Text.app with a bundled Core ML model
-make package        # dist/Ink2Text.app + dist/Ink2Text-0.40.0.zip
+make package        # dist/Ink2Text.app + dist/Ink2Text-0.41.0.zip
 ```
 
 For a double-clickable debug app without opening a terminal, run
@@ -482,7 +492,7 @@ pull request.
 │   ├── EVALUATION.md           # Local fixture format, metrics, parity, baselines
 │   ├── MODEL_CARD.md           # InkNet data, training, metrics, limitations
 │   ├── RELEASE.md              # Release secrets, model pipeline, licensing
-│   └── SPEC.md                 # Beta 0.40 product and wire specification
+│   └── SPEC.md                 # Beta 0.41 product and wire specification
 ├── requirements-coreml.txt     # Optional Core ML export dependency
 ├── tests/                      # Python tests split by module
 ├── .github/workflows/ci.yml    # Python + Swift CI

@@ -4,7 +4,18 @@ This folder is the native Ink2Text app: SwiftUI for the shell, AppKit for the
 drawing surface, a native Core ML recognition engine (`Ink2TextNative`), and
 the Python core behind the JSON bridge as fallback.
 
-Beta 0.40 extends raw-supported candidate rescue beyond ASCII case twins to
+Beta 0.41 scales and balances training data on the same residual attention
+InkNet and 64x64-to-95 contract: 120,000 synthetic glyphs across expanded
+print, serif, monospace, and handwriting-style fonts, anisotropic aspect and
+stroke augmentation, optional EMNIST class-balanced sampling
+(`--balance-power`, default 0.75), and selectable top-1 or macro-F1 checkpoint
+selection (`--select-metric`, default `macro_f1`). The local 8-epoch reference
+run improves EMNIST macro F1 from 73.52% to 75.93% and synthetic-holdout macro
+F1 from 91.47% to 91.68% while trading 1.38 points of EMNIST top-1 (85.39%)
+and 0.21 points of synthetic top-1 (92.50%); see
+[`MODEL_CARD.md`](../../docs/MODEL_CARD.md). Earlier checkpoints must be
+retrained with the current architecture. Beta 0.40 extends raw-supported
+candidate rescue beyond ASCII case twins to
 the decoder's look-alike groups (`O/0`, `1/l/I/|`, `Z/2`, `S/5`, `G/6/b`,
 `B/8`, `q/9`, `T/7`, and punctuation pairs) in both engines, keeping real raw
 confidences, locks, and the model contract unchanged. It also adds round-cap
@@ -161,8 +172,9 @@ no credentials, weights, or signed public release are committed to git.
   checkpoints created before Beta 0.39: the current residual attention
   architecture has 841,972 parameters and a 4x4 pooled head, replacing the
   Beta 0.28–0.38 attention model (694,132) and earlier heads. The default
-  recipe supervises all 94 non-space classes with
-  EMNIST plus synthetic glyphs; punctuation is not validated on real
+  recipe supervises all 94 non-space classes with EMNIST plus 120,000
+  synthetic glyphs across expanded fonts, balances EMNIST classes, and selects
+  the best epoch by macro F1; punctuation is not validated on real
   handwriting yet and characters outside printable ASCII (such as `≤`, `≥`,
   or `±`) are unsupported. Fresh mixed baseline metrics are in
   [`MODEL_CARD.md`](../../docs/MODEL_CARD.md). Export a local
@@ -201,7 +213,7 @@ make dev          # debug build in dist/dev + open it
 make dev-install  # install and open ~/Applications/Ink2Text Dev.app
 make xcode        # open Package.swift in Xcode for breakpoints
 make bundle       # assemble dist/Ink2Text.app with a bundled Core ML model
-make package      # dist/Ink2Text.app + dist/Ink2Text-0.40.0.zip
+make package      # dist/Ink2Text.app + dist/Ink2Text-0.41.0.zip
 make test         # unit tests, no Python needed
 make test-all     # unit tests plus the live bridge test
 make smoke        # live bridge integration tests only
@@ -309,7 +321,7 @@ Useful packaging variables:
 | `CODESIGN_IDENTITY` | `-` for ad-hoc local signing (default), or a Developer ID identity. |
 | `NOTARY_PROFILE` | `notarytool` keychain profile; signs with hardened runtime, submits the zip, waits, staples, validates, and re-zips. |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API-key auth for `notarytool` (mutually exclusive with `NOTARY_PROFILE`); issuer is for Team keys and omitted for Individual keys. |
-| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.40.0`). |
+| `BUILD_NUMBER` | `CFBundleVersion`; defaults to the version string (`0.41.0`). |
 | `BUNDLE_ID` | `CFBundleIdentifier`; defaults to `com.ink2text.Ink2Text`. |
 | `ALLOW_MISSING_MODEL` | `1` allows a layout-only bundle without a model. |
 | `SKIP_VERIFY` | `1` skips the automatic `--self-check` after packaging. |
