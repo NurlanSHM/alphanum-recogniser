@@ -42,3 +42,6 @@ apps/Ink2Text/dist/
 
 /data/
 *.bak
+
+# Local tool configuration
+/opencode.json
