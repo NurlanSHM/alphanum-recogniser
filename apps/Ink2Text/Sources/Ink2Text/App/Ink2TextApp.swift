@@ -79,12 +79,12 @@ struct Ink2TextApp: App {
                 Button("Revert to Saved") {
                     DocumentActions.revertToSaved(studio, recent: recentDrawings)
                 }
-                .disabled(studio.documentURL == nil)
+                .disabled(!DocumentActions.canRevertToSaved(studio))
                 Divider()
                 Button("Export Text…") {
                     DocumentActions.exportText(studio)
                 }
-                .disabled(studio.text.isEmpty)
+                .disabled(!DocumentActions.canExportText(studio))
                 Button("Export Evaluation Fixture…") {
                     DocumentActions.exportEvaluationFixture(studio)
                 }
