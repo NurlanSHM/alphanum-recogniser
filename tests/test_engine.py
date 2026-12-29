@@ -455,6 +455,29 @@ class EngineTests(unittest.TestCase):
         self.assertIn(("c", 0.50), first.candidates[5:])
         self.assertAlmostEqual(first.confidence, 0.50)
 
+    def test_lookalike_digit_outside_top_k_is_preserved_for_geometry(self):
+        short = make_stroke("z", 10, 52, 10, 90)
+        tall = make_stroke("l", 50, 10, 50, 90)
+        document = make_document(short, tall)
+        classifier = FakeClassifier(
+            [
+                [("Z", 0.55), ("2", 0.05)],
+                [("l", 0.99)],
+            ]
+        )
+        engine = Engine(classifier)
+
+        result = engine.recognize(
+            document, RecognitionOptions(top_k=1, stable_frames=1)
+        )
+
+        self.assertEqual(result.text, "2l")
+        first = result.lines[0].characters[0]
+        self.assertEqual(first.char, "2")
+        self.assertEqual(first.candidates[0][0], "Z")
+        self.assertEqual(first.candidates[1], ("2", 0.05))
+        self.assertAlmostEqual(first.confidence, 0.05)
+
     def test_line_geometry_resolves_case_without_touching_confidence(self):
         short = make_stroke("c", 10, 52, 10, 90)
         tall = make_stroke("l", 50, 10, 50, 90)

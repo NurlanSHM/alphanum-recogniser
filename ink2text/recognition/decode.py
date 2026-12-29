@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .charset import is_predictable
+from .charset import CONFUSION_PARTNERS, is_predictable
 
 Candidate = tuple[str, float]
 
@@ -67,6 +67,54 @@ def ascii_swapcase(char: str) -> str | None:
     return None
 
 
+def _lookalike_partners(char: str, *, include_confusables: bool) -> list[str]:
+    """Return deterministic candidate partners for one top-k character."""
+    partners: list[str] = []
+    seen: set[str] = set()
+
+    def add(partner: str | None) -> None:
+        if partner is None or partner == char or partner in seen:
+            return
+        seen.add(partner)
+        partners.append(partner)
+
+    add(ascii_swapcase(char))
+    if include_confusables:
+        for partner in sorted(CONFUSION_PARTNERS.get(char, frozenset())):
+            add(partner)
+    return partners
+
+
+def _preserve_alternatives(
+    candidates: Sequence[Candidate],
+    raw: object,
+    top_k: int,
+    *,
+    include_confusables: bool,
+) -> list[Candidate]:
+    base = list(candidates)[: max(1, top_k)]
+    if not base:
+        return base
+
+    ranked = _ranked_candidates(raw)
+    if not ranked:
+        return base
+    best = dict(ranked)
+    rank = {char: index for index, (char, _) in enumerate(ranked)}
+    seen = {char for char, _ in base}
+    rescued: list[Candidate] = []
+    for char, _ in base:
+        for partner in _lookalike_partners(
+            char, include_confusables=include_confusables
+        ):
+            if partner in seen or partner not in best:
+                continue
+            seen.add(partner)
+            rescued.append((partner, min(1.0, best[partner])))
+    rescued.sort(key=lambda pair: (-pair[1], rank.get(pair[0], len(rank))))
+    return base + rescued
+
+
 def preserve_case_alternatives(
     candidates: Sequence[Candidate],
     raw: object,
@@ -82,25 +130,31 @@ def preserve_case_alternatives(
     Existing top-k entries keep their order and probabilities; alternatives
     use their real raw model confidence and are never fabricated.
     """
-    base = list(candidates)[: max(1, top_k)]
-    if not base:
-        return base
+    return _preserve_alternatives(
+        candidates, raw, top_k, include_confusables=False
+    )
 
-    ranked = _ranked_candidates(raw)
-    if not ranked:
-        return base
-    best = dict(ranked)
-    rank = {char: index for index, (char, _) in enumerate(ranked)}
-    seen = {char for char, _ in base}
-    rescued: list[Candidate] = []
-    for char, _ in base:
-        pair = ascii_swapcase(char)
-        if pair is None or pair in seen or pair not in best:
-            continue
-        seen.add(pair)
-        rescued.append((pair, min(1.0, best[pair])))
-    rescued.sort(key=lambda pair: (-pair[1], rank.get(pair[0], len(rank))))
-    return base + rescued
+
+def preserve_lookalike_alternatives(
+    candidates: Sequence[Candidate],
+    raw: object,
+    top_k: int = 5,
+) -> list[Candidate]:
+    """Keep top-k candidates and append raw-supported case and confusion partners.
+
+    Extends :func:`preserve_case_alternatives` with the character groups in
+    :data:`ink2text.recognition.charset.CONFUSION_SETS` (``O/0``, ``1/l/I/|``,
+    ``Z/2``, ``S/5``, ``B/8``, ``g/q/9``, ``T/7``, and punctuation pairs).
+    A confident digit or symbol prediction can push its look-alike letter past
+    the displayed top-k cutoff even though the classifier produced a real
+    probability for it.  Context, class priors, and geometry can only choose
+    from the lattice, so every raw-supported partner of a top-k candidate is
+    appended with its actual raw model confidence.  Existing top-k entries keep
+    their order and probabilities; absent partners are never fabricated.
+    """
+    return _preserve_alternatives(
+        candidates, raw, top_k, include_confusables=True
+    )
 
 
 @dataclass(frozen=True)

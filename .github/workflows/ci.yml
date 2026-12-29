@@ -43,9 +43,11 @@ jobs:
         run: python -m unittest discover -s tests -v
 
   release-scripts:
-    name: macOS release script tests
-    # Keep macOS-only packaging and notarization script tests covered.
-    runs-on: macos-15-intel
+    name: Release script tests
+    # Portable shell and workflow checks run on Linux. The macOS-only
+    # packaging/notarization test classes run in the macOS Swift job below,
+    # keeping all coverage while needing only one macOS runner per commit.
+    runs-on: ubuntu-latest
 
     steps:
       - name: Check out repository
@@ -61,8 +63,9 @@ jobs:
 
   swift:
     name: Swift tests (macOS)
-    # Keep Swift CI on the stable Intel image to avoid arm64 runner queue timeouts.
-    runs-on: macos-15-intel
+    # One macOS runner carries Swift tests, bundle checks, and release script
+    # tests so a second queued macOS job cannot starve a commit.
+    runs-on: macos-26
 
     defaults:
       run:
@@ -72,8 +75,17 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
       - name: Run Swift tests
         run: swift test
+
+      - name: Run macOS release script tests
+        working-directory: .
+        run: python -m unittest discover -s tests -p 'test_release.py' -v
 
       - name: Build native evaluation CLI
         run: swift build --product ink2text-native-eval

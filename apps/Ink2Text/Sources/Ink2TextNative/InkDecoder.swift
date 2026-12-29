@@ -49,6 +49,39 @@ public enum InkCandidateDecoder {
         raw: [InkCandidate],
         topK: Int
     ) -> [InkCandidate] {
+        preserveAlternatives(
+            candidates,
+            raw: raw,
+            topK: topK,
+            includeConfusables: false
+        )
+    }
+
+    /// Keep top-k candidates and append raw-supported look-alike partners.
+    ///
+    /// Mirrors `preserve_lookalike_alternatives` in `decode.py`: extends case
+    /// rescue with `InkASCII.confusionPartners` (O/0, 1/l/I/|, Z/2, S/5, ...).
+    /// Existing top-k entries keep their order and probabilities; rescued
+    /// partners use their actual raw confidence and are never fabricated.
+    public static func preserveLookalikeAlternatives(
+        _ candidates: [InkCandidate],
+        raw: [InkCandidate],
+        topK: Int
+    ) -> [InkCandidate] {
+        preserveAlternatives(
+            candidates,
+            raw: raw,
+            topK: topK,
+            includeConfusables: true
+        )
+    }
+
+    private static func preserveAlternatives(
+        _ candidates: [InkCandidate],
+        raw: [InkCandidate],
+        topK: Int,
+        includeConfusables: Bool
+    ) -> [InkCandidate] {
         let base = Array(candidates.prefix(max(1, topK)))
         guard !base.isEmpty, !raw.isEmpty else { return base }
 
@@ -84,16 +117,26 @@ public enum InkCandidateDecoder {
         var seen = Set(base.map(\.char))
         var rescued: [(candidate: InkCandidate, rank: Int)] = []
         for candidate in base {
-            guard let pair = InkASCII.swapCase(candidate.char),
-                  !seen.contains(pair),
-                  let probability = best[pair] else { continue }
-            seen.insert(pair)
-            rescued.append(
-                (
-                    InkCandidate(char: pair, confidence: probability),
-                    rank[pair] ?? ranked.count
+            var partners = Set<String>()
+            if let pair = InkASCII.swapCase(candidate.char) {
+                partners.insert(pair)
+            }
+            if includeConfusables {
+                partners.formUnion(
+                    InkASCII.confusionPartners[candidate.char] ?? []
                 )
-            )
+            }
+            for partner in partners {
+                guard !seen.contains(partner),
+                      let probability = best[partner] else { continue }
+                seen.insert(partner)
+                rescued.append(
+                    (
+                        InkCandidate(char: partner, confidence: probability),
+                        rank[partner] ?? ranked.count
+                    )
+                )
+            }
         }
         rescued.sort {
             if $0.candidate.confidence == $1.candidate.confidence {

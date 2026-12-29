@@ -14,6 +14,7 @@ from ink2text.recognition.decode import (
     load_context,
     normalize_candidates,
     preserve_case_alternatives,
+    preserve_lookalike_alternatives,
 )
 from ink2text.recognition.geometry import (
     DIGIT_SHORT_PENALTY,
@@ -87,6 +88,85 @@ class DecodeTests(unittest.TestCase):
             ),
             [("C", 0.6), ("a", 0.1), ("b", 0.09)],
         )
+
+    def test_preserve_lookalike_alternatives_appends_raw_confusion_partners(self):
+        raw = [
+            ("1", 0.70),
+            ("X", 0.10),
+            ("Y", 0.09),
+            ("Z", 0.08),
+            ("Q", 0.07),
+            ("l", 0.06),
+            ("I", 0.05),
+            ("|", 0.04),
+            ("x", 0.03),
+        ]
+        base = normalize_candidates(raw, top_k=5)
+        self.assertEqual([char for char, _ in base], ["1", "X", "Y", "Z", "Q"])
+
+        preserved = preserve_lookalike_alternatives(base, raw, top_k=5)
+
+        self.assertEqual(
+            [char for char, _ in preserved],
+            ["1", "X", "Y", "Z", "Q", "l", "I", "|", "x"],
+        )
+        self.assertEqual(preserved[:5], base)
+        self.assertAlmostEqual(preserved[5][1], 0.06)
+        self.assertAlmostEqual(preserved[6][1], 0.05)
+        self.assertAlmostEqual(preserved[7][1], 0.04)
+        self.assertAlmostEqual(preserved[8][1], 0.03)
+
+        # Case-only rescue keeps its original contract and does not pull in
+        # cross-class look-alikes such as O for a top digit.
+        digit_raw = [("0", 0.60), ("O", 0.50), ("o", 0.11)]
+        digit_base = normalize_candidates(digit_raw, top_k=1)
+        self.assertEqual(preserve_case_alternatives(digit_base, digit_raw, 1), digit_base)
+        self.assertEqual(
+            preserve_lookalike_alternatives(digit_base, digit_raw, 1),
+            [("0", 0.60), ("O", 0.50), ("o", 0.11)],
+        )
+
+        # Partners already in the top-k are not duplicated; partners missing
+        # from the raw prediction are never fabricated.
+        already = [
+            ("0", 0.60),
+            ("O", 0.50),
+            ("A", 0.40),
+            ("B", 0.30),
+            ("C", 0.20),
+            ("o", 0.11),
+        ]
+        base_already = normalize_candidates(already, top_k=5)
+        self.assertEqual(
+            preserve_lookalike_alternatives(base_already, already, top_k=5),
+            base_already + [("o", 0.11)],
+        )
+        missing = [("0", 0.60), ("X", 0.10), ("x", 0.09)]
+        base_missing = normalize_candidates(missing, top_k=1)
+        self.assertEqual(
+            preserve_lookalike_alternatives(base_missing, missing, top_k=1),
+            base_missing,
+        )
+
+    def test_lookalike_rescue_lets_word_context_correct_zero_for_o(self):
+        raw_rows = [
+            [("h", 0.99)],
+            [("e", 0.99)],
+            [("l", 0.99)],
+            [("l", 0.99)],
+            [("0", 0.60), ("O", 0.12), ("o", 0.07)],
+        ]
+        lattice = [
+            preserve_lookalike_alternatives(
+                normalize_candidates(raw, top_k=1), raw, top_k=1
+            )
+            for raw in raw_rows
+        ]
+        self.assertNotIn("o", [char for char, _ in lattice[-1][:1]])
+
+        result = decode(lattice, context=ContextModel(frozenset({"hello"})))
+
+        self.assertEqual(result, ["h", "e", "l", "l", "o"])
 
     def test_digit_context_prefers_zero(self):
         candidates = [

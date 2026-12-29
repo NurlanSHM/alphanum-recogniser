@@ -11,6 +11,34 @@ public enum InkASCII {
 
     public static let predictable: Set<String> = Set(printable.dropFirst())
 
+    /// Confusable character groups mirrored from `charset.CONFUSION_SETS`.
+    public static let confusionGroups: [[String]] = [
+        ["0", "O", "o"],
+        ["1", "l", "I", "|"],
+        ["2", "Z", "z"],
+        ["5", "S", "s"],
+        ["6", "G", "b"],
+        ["8", "B"],
+        ["9", "g", "q"],
+        ["7", "T"],
+        ["-", "_"],
+        [".", ","],
+        ["'", "\"", "`"],
+        [":", ";"],
+    ]
+
+    /// Confusable partners of a character, excluding the character itself.
+    public static let confusionPartners: [String: Set<String>] = {
+        var partners: [String: Set<String>] = [:]
+        for group in confusionGroups {
+            let members = Set(group)
+            for char in group {
+                partners[char, default: []].formUnion(members.subtracting([char]))
+            }
+        }
+        return partners
+    }()
+
     public static func isPredictable(_ char: String) -> Bool {
         let scalars = char.unicodeScalars
         guard scalars.count == 1, let scalar = scalars.first else {

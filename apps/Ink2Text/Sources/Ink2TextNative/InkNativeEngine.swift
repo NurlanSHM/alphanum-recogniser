@@ -171,7 +171,7 @@ public actor InkNativeEngine: InkRecognitionEngine {
                         topK: topK
                     )
                 }
-                candidates = InkCandidateDecoder.preserveCaseAlternatives(
+                candidates = InkCandidateDecoder.preserveLookalikeAlternatives(
                     candidates,
                     raw: rawCandidates,
                     topK: topK

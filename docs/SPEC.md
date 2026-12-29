@@ -1,8 +1,8 @@
-# Ink2Text — Beta 0.39 specification
+# Ink2Text — Beta 0.40 specification
 
 Status: draft for review
 Product name: **Ink2Text**
-Version display: **Ink2Text - Beta 0.39**
+Version display: **Ink2Text - Beta 0.40**
 License: MIT for code; model and dataset assets documented separately.
 
 ## 1. What Ink2Text is
@@ -13,7 +13,7 @@ text. It runs locally, has no accounts, and never uploads a drawing. The Python
 lives in `apps/Ink2Text`; iPad is the eventual product target.
 
 The beta line is deliberately versioned as `0.21`, `0.22`, `0.23`, `0.24`,
-`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, `0.36`, `0.37`, `0.38`, `0.39`, with
+`0.25`, `0.26`, `0.27`, `0.28`, `0.29`, `0.30`, `0.31`, `0.32`, `0.33`, `0.34`, `0.35`, `0.36`, `0.37`, `0.38`, `0.39`, `0.40`, with
 patch releases such as `0.28.1` for fixes. The product stays in beta until a signed, notarized distribution
 exists.
 
@@ -46,11 +46,13 @@ exists.
   prefix guidance, sentence-aware casing priors, a standalone `I` bonus, and
   digit/letter class priors. The classifier returns all 95 class
   probabilities; top-k truncation keeps the displayed candidates, and any
-  model-supported ASCII swapcase twin of a top-k candidate (for example `c`
-  alongside `C`) is appended with its real raw confidence after correction
-  reranking, never fabricated. Context is soft so codes, identifiers,
-  all-caps text, and non-dictionary words still follow confident model
-  evidence. A line-relative height prior softly favours x-height lowercase on
+  model-supported ASCII swapcase twin or look-alike partner from the
+  confusion sets (for example `c` alongside `C`, `O` alongside `0`, or `l`,
+  `I`, and `|` alongside `1`) of a top-k candidate is appended with its real
+  raw confidence after correction reranking, never fabricated. Existing
+  top-k entries keep their order and probabilities. Context is soft so codes,
+  identifiers, all-caps text, and non-dictionary words still follow confident
+  model evidence. A line-relative height prior softly favours x-height lowercase on
   clearly short glyphs in mixed-height lines, with a strong band at ≤60% of
   the tallest cluster and a weaker band up to 82%, and disfavours x-height
   lowercase on tall glyphs (≥90%).
@@ -196,7 +198,7 @@ Response:
 ```json
 {
   "protocol": 1,
-  "version": "0.39.0",
+  "version": "0.40.0",
   "text": "Hi",
   "lines": [
     {
@@ -249,8 +251,9 @@ applies to the drawing where it was made and lasts until it is released.
 5. Render each cluster to a centred 64×64 grayscale crop.
 6. Classify crops in one batch, reusing cached predictions for crops whose
    rendered pixels have not changed since the previous recognition pass.
-7. Apply the local correction memory to softly re-rank candidates, then decode
-   each line with beam search over candidates, a soft context model
+7. Apply the local correction memory to softly re-rank candidates, preserve
+   raw-supported case and look-alike alternatives for top-k candidates, then
+   decode each line with beam search over candidates, a soft context model
    (lowercase word and prefix bonuses from the bundled list, derived character
    trigrams, sentence-aware initial-uppercase and uppercase/mixed-case
    penalties favoring lowercase output, standalone-`I` bonus, digit/letter
@@ -372,8 +375,8 @@ Simple mode:
 - A compact model card shows the exact 64×64 centred white-on-black glyph
   raster the active engine sends to the classifier (re-rendered with the
   current segmentation/render options), all of the selected character's
-  candidates—including model-supported case alternatives beyond top-k—with
-  confidence bars, and a confident/unsure/blank status.
+  candidates—including model-supported case and look-alike alternatives beyond
+  top-k—with confidence bars, and a confident/unsure/blank status.
 - Settings exposes a backend picker (automatic, native Core ML, Python
   bridge), active engine and model-path/status details, space, character-gap,
   and line-gap thresholds with reset, plus learned correction sample counts
@@ -989,6 +992,26 @@ build. The Support button is for the macOS build; the iPad build uses an
   compared with 86.68% / 73.05% / 91.79% / 90.13% for Beta 0.28's attention
   model; see `docs/MODEL_CARD.md` for the epoch table, confusions, and
   limitations.
+
+### 0.40 — Raw-supported look-alike candidate rescue
+
+- Extends model-supported candidate rescue in Python and Swift from ASCII
+  swapcase twins to the decoder's existing confusion groups (`O/0/o`,
+  `1/l/I/|`, `2/Z/z`, `5/S/s`, `6/G/b`, `8/B`, `9/g/q`, `7/T`, punctuation
+  pairs). The classifier already returns all 95 raw probabilities; top-k
+  truncation could drop a real look-alike prediction, preventing context,
+  class priors, and line geometry from choosing it. The new
+  `preserve_lookalike_alternatives` / `preserveLookalikeAlternatives` helpers
+  append every raw-supported partner of a top-k candidate with its actual raw
+  confidence after correction reranking.
+- Existing top-k entries keep their order and probabilities, and absent
+  partners are never fabricated. `preserve_case_alternatives` /
+  `preserveCaseAlternatives` keep their case-only contract. Auto-lock,
+  stale-lock, manual override, confidence reporting, and context-off behavior
+  are unchanged, as are the 64x64-to-95 model contract and wire schema.
+- Adds Python/Swift decoder and native-engine regression tests for partner
+  rescue, real-confidence preservation, no-fabrication, and geometry choosing
+  a rescued digit; updates docs and version metadata to Beta 0.40.
 
 ## 11. Risks
 
