@@ -81,6 +81,36 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 401)
         caught.exception.close()
 
+    def test_requires_exact_bearer_token_and_allows_open_local_server(self):
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self._request("/v1/health", token="wrong-token")
+        self.assertEqual(caught.exception.code, 401)
+        caught.exception.close()
+
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request(
+                "GET", "/v1/version", headers={"Authorization": "Basic test-token"}
+            )
+            response = connection.getresponse()
+            self.assertEqual(response.status, 401)
+            self.assertEqual(json.loads(response.read()), {"error": "unauthorized"})
+        finally:
+            connection.close()
+
+        server = create_server(self.engine)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/v1/health"
+            with urllib.request.urlopen(url, timeout=5) as response:
+                payload = json.load(response)
+            self.assertEqual(payload["status"], "ok")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
     def test_recognize(self):
         document = make_document(make_stroke("a", 10, 10, 10, 90)).to_json()
         body = json.dumps(document).encode("utf-8")
