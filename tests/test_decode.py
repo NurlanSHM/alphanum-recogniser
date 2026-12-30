@@ -284,6 +284,69 @@ class DecodeTests(unittest.TestCase):
             0.0,
         )
 
+    def test_context_model_normalizes_explicit_trigrams_and_unknown_weight(self):
+        context = ContextModel(
+            frozenset({"hello"}),
+            trigrams={"ABC": 0.4},
+            unknown_trigram=-0.25,
+            uppercase_penalty=0.0,
+            initial_uppercase_penalty=0.0,
+            mid_sentence_initial_uppercase_penalty=0.0,
+            mixed_case_penalty=0.0,
+        )
+        self.assertEqual(context.trigrams, {"abc": 0.4})
+        self.assertEqual(context.score_sequence(list("abc")), 0.4)
+        self.assertEqual(context.score_sequence(list("abx")), -0.25)
+        self.assertEqual(context.score_sequence(list("ab")), 0.0)
+        self.assertEqual(context.score_sequence([]), 0.0)
+
+    def test_context_scoring_pads_spaces_and_handles_prefix_and_mixed_case(self):
+        context = ContextModel(
+            frozenset({"hello", "hi"}),
+            trigrams={"zzz": 0.0},
+            uppercase_penalty=0.0,
+            initial_uppercase_penalty=0.0,
+            mid_sentence_initial_uppercase_penalty=0.0,
+            class_penalty=0.5,
+            case_penalty=0.0,
+            mixed_case_penalty=2.0,
+            prefix_bonus=3.0,
+        )
+        self.assertEqual(
+            context.score_sequence(["1", "A"], spaces_before=[False]),
+            -0.5,
+        )
+        self.assertEqual(
+            context.score_sequence(["1", "A"], spaces_before=[False, True]),
+            0.0,
+        )
+        self.assertEqual(
+            context.score_sequence(list("he")) - context.score_sequence(list("hex")),
+            context.prefix_bonus,
+        )
+        self.assertEqual(
+            context.score_sequence(list("hel")) - context.score_sequence(list("hex")),
+            context.prefix_bonus * 2,
+        )
+        self.assertEqual(
+            context.score_sequence(list("hELLx")),
+            -context.mixed_case_penalty,
+        )
+        self.assertEqual(context.score_sequence(list("'hello'!")), context.word_bonus)
+
+        unscaled = ContextModel(
+            frozenset({"hello"}),
+            trigrams={"zzz": 0.0},
+            prefix_scaled=False,
+            uppercase_penalty=0.0,
+            initial_uppercase_penalty=0.0,
+            mid_sentence_initial_uppercase_penalty=0.0,
+        )
+        self.assertEqual(
+            unscaled.score_sequence(list("he")),
+            unscaled.score_sequence(list("hel")),
+        )
+
     def test_class_prior_respects_token_boundaries(self):
         context = ContextModel(
             class_penalty=0.5,
