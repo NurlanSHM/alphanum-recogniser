@@ -71,6 +71,28 @@ final class InkGeometryPriorTests: XCTestCase {
         XCTAssertFalse(xheight[0].isEmpty)
     }
 
+    func testEmptyAndDegenerateInputsStayNeutral() {
+        XCTAssertEqual(InkGeometryPrior.adjustments(for: []), [])
+        XCTAssertEqual(
+            InkGeometryPrior.adjustments(for: [box(0, 0), box(20, 0)]),
+            [[:], [:]]
+        )
+        XCTAssertEqual(
+            InkGeometryPrior.adjustments(for: [
+                InkBBox(x: 0, y: 0, width: 12, height: -10),
+                box(20, 0),
+            ]),
+            [[:], [:]]
+        )
+        XCTAssertEqual(
+            InkGeometryPrior.punctuationHints(
+                for: [],
+                lineBox: InkBBox(x: 0, y: 0, width: 100, height: 100)
+            ),
+            []
+        )
+    }
+
     func testShortAndTallAdjustmentsMatchPythonRules() {
         let adjustments = InkGeometryPrior.adjustments(for: [
             box(0, 80),
