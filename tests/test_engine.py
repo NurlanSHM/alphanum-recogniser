@@ -130,6 +130,23 @@ class EngineTests(unittest.TestCase):
         self.assertIn("no model candidates", " ".join(result.warnings))
         self.assertEqual(result.text, "?")
 
+    def test_short_classifier_response_raises_and_empty_crop_batch_skips_model(self):
+        class ShortClassifier:
+            available = True
+            calls = 0
+
+            def predict(self, images):
+                self.calls += 1
+                return []
+
+        classifier = ShortClassifier()
+        engine = Engine(classifier)
+        self.assertEqual(engine._predict([]), [])
+        self.assertEqual(classifier.calls, 0)
+        document = make_document(make_stroke("a", 10, 10, 10, 90))
+        with self.assertRaisesRegex(RuntimeError, "classifier returned 0 results for 1 crops"):
+            engine.recognize(document)
+
     def test_manual_override_locks_and_releases(self):
         document = make_document(
             make_stroke("a", 10, 10, 10, 90), document_id="doc-1"
