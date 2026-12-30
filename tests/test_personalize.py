@@ -324,6 +324,23 @@ class CorrectionMemoryTests(unittest.TestCase):
             CorrectionMemory(min_similarity=1.5)
         with self.assertRaises(ValueError):
             CorrectionMemory(max_prototypes=0)
+        with self.assertRaises(ValueError):
+            CorrectionMemory(min_similarity=-0.01)
+
+    def test_save_failure_is_recorded_and_successful_save_clears_error(self):
+        memory = CorrectionMemory()
+        with tempfile.TemporaryDirectory() as directory:
+            occupied = Path(directory) / "occupied"
+            occupied.mkdir()
+            memory.path = occupied
+            memory.record("doc:c", _feature(0), "0")
+            self.assertIsNotNone(memory.load_error)
+
+            memory.path = Path(directory) / "store.json"
+            memory.clear()
+            self.assertIsNone(memory.load_error)
+            self.assertEqual(len(memory), 0)
+            self.assertTrue((Path(directory) / "store.json").is_file())
 
 
 if __name__ == "__main__":
