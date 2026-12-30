@@ -56,6 +56,37 @@ class DecodeTests(unittest.TestCase):
 
         self.assertEqual(candidates, [("O", 0.7), ("0", 0.4), ("!", 0.2)])
 
+    def test_normalize_accepts_mapping_rows_and_drops_malformed_values(self):
+        raw = [
+            {"char": "A", "confidence": 0.4},
+            {"char": "B", "confidence": 1.7},
+            {"char": "C", "confidence": 0.9},
+            {"char": "C", "confidence": 0.2},
+            ["D", 0.3],
+            ("E", 0.8, "ignored-extra-element"),
+            ("F",),
+            ("AB", 0.95),
+            (" ", 0.99),
+            ("F", float("nan")),
+            ("G", float("inf")),
+            ("H", -0.1),
+            ("I", 0.0),
+            ("J", True),
+            ("K", "0.5"),
+            None,
+            42,
+        ]
+
+        self.assertEqual(
+            normalize_candidates(raw, top_k=10),
+            [("B", 1.0), ("C", 0.9), ("E", 0.8), ("A", 0.4), ("D", 0.3)],
+        )
+        self.assertEqual(normalize_candidates(raw, top_k=0), [("B", 1.0)])
+        self.assertEqual(normalize_candidates(raw, top_k=-4), [("B", 1.0)])
+        for payload in (None, "A", {"char": "A"}, 7):
+            with self.subTest(payload=payload):
+                self.assertEqual(normalize_candidates(payload), [])
+
     def test_ascii_swapcase_only_flips_ascii_letters(self):
         self.assertEqual(ascii_swapcase("W"), "w")
         self.assertEqual(ascii_swapcase("w"), "W")
