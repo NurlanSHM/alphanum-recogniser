@@ -179,6 +179,47 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 400)
                 caught.exception.close()
 
+    def test_lock_routes_enforce_identifier_length_limits(self):
+        for path, body, message in (
+            (
+                "/v1/lock",
+                {"document_id": "d" * 201, "character_id": "c:a", "char": "0"},
+                "document_id must be at most 200 characters",
+            ),
+            (
+                "/v1/lock",
+                {"document_id": "doc", "character_id": "c" * 10_001, "char": "0"},
+                "character_id is too long",
+            ),
+            (
+                "/v1/unlock",
+                {"document_id": "d" * 201, "character_id": "c:a"},
+                "document_id must be at most 200 characters",
+            ),
+            (
+                "/v1/unlock",
+                {"document_id": "doc", "character_id": "c" * 10_001},
+                "character_id is too long",
+            ),
+        ):
+            with self.subTest(path=path, message=message):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    self._request(path, data=json.dumps(body).encode("utf-8"))
+                self.assertEqual(caught.exception.code, 400)
+                self.assertEqual(
+                    json.load(caught.exception), {"error": message}
+                )
+                caught.exception.close()
+
+        boundary = {"document_id": "d" * 200, "character_id": "c" * 10_000}
+        with self._request(
+            "/v1/unlock", data=json.dumps(boundary).encode("utf-8")
+        ) as response:
+            payload = json.load(response)
+        self.assertEqual(payload["document_id"], boundary["document_id"])
+        self.assertEqual(payload["character_id"], boundary["character_id"])
+        self.assertFalse(payload["locked"])
+
     def test_lock_requires_token(self):
         body = json.dumps(
             {"character_id": "c:a", "char": "0"}
