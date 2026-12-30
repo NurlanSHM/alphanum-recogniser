@@ -85,6 +85,30 @@ final class RecentDrawingStoreTests: XCTestCase {
         )
     }
 
+    func testNonPositiveLimitClampsToOneAndRecordStandardizesPaths() {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = RecentDrawingStore(defaults: defaults, maxCount: 0)
+        store.record(
+            URL(fileURLWithPath: "/tmp/ink2text-tests/folder/../first.ink2text")
+        )
+        let normalized = URL(fileURLWithPath: "/tmp/ink2text-tests/first.ink2text")
+        XCTAssertEqual(store.urls, [normalized])
+        XCTAssertEqual(
+            defaults.stringArray(forKey: RecentDrawingStore.defaultsKey),
+            [normalized.path]
+        )
+
+        let second = drawingURL("second")
+        store.record(second)
+        XCTAssertEqual(store.urls, [second])
+        XCTAssertEqual(
+            defaults.stringArray(forKey: RecentDrawingStore.defaultsKey),
+            [second.path]
+        )
+    }
+
     func testRemoveAndClearUpdateTheStore() {
         let (defaults, suite) = isolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
