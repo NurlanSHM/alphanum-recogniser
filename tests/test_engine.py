@@ -303,6 +303,35 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(options.char_gap_ratio, DEFAULT_CHAR_GAP_RATIO)
         self.assertEqual(options.line_gap_ratio, DEFAULT_LINE_GAP_RATIO)
 
+    def test_options_accept_boundaries_and_from_dict_defaults_and_errors(self):
+        self.assertEqual(RecognitionOptions.from_dict(None), RecognitionOptions())
+        options = RecognitionOptions.from_dict(
+            {
+                "top_k": 20,
+                "lock_threshold": 1.0,
+                "stable_frames": 10,
+                "context": False,
+                "space_ratio": 2.0,
+                "char_gap_ratio": 0.0,
+                "line_gap_ratio": 1.0,
+            }
+        )
+        self.assertEqual(options.top_k, 20)
+        self.assertEqual(options.stable_frames, 10)
+        self.assertFalse(options.context)
+        self.assertEqual(options.space_ratio, 2.0)
+
+        with self.assertRaisesRegex(ValueError, "top_k must be between 1 and 20"):
+            RecognitionOptions(top_k=21)
+        with self.assertRaisesRegex(ValueError, "stable_frames must be between 1 and 10"):
+            RecognitionOptions(stable_frames=11)
+        for payload in ([], "options", {"top_k": 21}, {"context": 1}, {"top_k": "5"}):
+            with self.subTest(payload=payload):
+                with self.assertRaises(ValueError):
+                    RecognitionOptions.from_dict(payload)
+        with self.assertRaisesRegex(ValueError, "prediction_cache_size"):
+            Engine(FakeClassifier(), prediction_cache_size=-1)
+
     def test_crop_prediction_cache_reuses_unchanged_characters(self):
         classifier = FakeClassifier([[("H", 0.99)]], [[("i", 0.98)]])
         classifier.cache_predictions = True
