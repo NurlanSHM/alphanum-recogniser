@@ -186,6 +186,36 @@ class CorrectionMemoryTests(unittest.TestCase):
                     self.assertEqual(len(memory), 0)
                     self.assertIsNotNone(memory.load_error)
 
+    def test_load_rejects_malformed_store_and_skips_invalid_prototypes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "corrections.json"
+            for payload in ([], {"version": 1, "prototypes": {}}, {"version": 1}):
+                with self.subTest(payload=type(payload).__name__):
+                    path.write_text(json.dumps(payload), encoding="utf-8")
+                    memory = CorrectionMemory(path)
+                    self.assertEqual(len(memory), 0)
+                    self.assertIsNotNone(memory.load_error)
+
+            valid_feature = [0] * FEATURE_SIZE
+            valid_feature[4] = 128
+            raw = {
+                "version": 1,
+                "prototypes": [
+                    "not-an-object",
+                    {"source": "", "char": "0", "feature": valid_feature, "created": 1},
+                    {"source": "s", "char": " ", "feature": valid_feature, "created": 1},
+                    {"source": "s2", "char": "0", "feature": [True] * FEATURE_SIZE, "created": 1},
+                    {"source": "s3", "char": "0", "feature": [256] + valid_feature[1:], "created": 1},
+                    {"source": "s4", "char": "0", "feature": [0] * FEATURE_SIZE, "created": 1},
+                    {"source": "valid", "char": "0", "feature": valid_feature, "created": 2},
+                ],
+            }
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            memory = CorrectionMemory(path)
+            self.assertEqual(len(memory), 1)
+            self.assertEqual(memory.stats()["characters"], [{"char": "0", "count": 1}])
+            self.assertIsNone(memory.load_error)
+
     def test_load_skips_prototypes_with_invalid_timestamps(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "corrections.json"
