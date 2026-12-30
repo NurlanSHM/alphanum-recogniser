@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from PIL import ImageOps
+from PIL import Image, ImageOps
 
-from ink2text.recognition.render import render_cluster, render_document
+from ink2text.recognition.render import render_cluster, render_document, save_png
 from ink2text.recognition.segment import segment
 
 from _helpers import make_document, make_stroke
@@ -73,6 +75,26 @@ class RenderTests(unittest.TestCase):
             with self.subTest(scale=scale):
                 with self.assertRaises(ValueError):
                     render_document(document, scale=scale)
+
+    def test_save_png_creates_parent_directories_and_forwards_render_options(self):
+        document = make_document(make_stroke("a", 20, 20, 80, 80, width=4))
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "nested" / "output" / "drawing"
+            written = save_png(
+                document,
+                target,
+                scale=0.5,
+                background=10,
+                color=240,
+            )
+            self.assertEqual(written, target)
+            self.assertTrue(written.is_file())
+            with Image.open(written) as image:
+                self.assertEqual(image.format, "PNG")
+                self.assertEqual(image.mode, "L")
+                self.assertEqual(image.size, (200, 150))
+                self.assertEqual(image.getpixel((0, 0)), 10)
+                self.assertGreater(image.getpixel((25, 25)), 10)
 
 
 if __name__ == "__main__":
