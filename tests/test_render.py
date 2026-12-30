@@ -96,6 +96,17 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(image.getpixel((0, 0)), 10)
                 self.assertGreater(image.getpixel((25, 25)), 10)
 
+    def test_document_export_clamps_tiny_scale_and_rejects_oversized_canvas(self):
+        empty = make_document()
+        blank = render_document(empty, scale=0.001, background=17)
+        self.assertEqual(blank.size, (1, 1))
+        self.assertEqual(blank.getpixel((0, 0)), 17)
+
+        oversized = make_document()
+        oversized.width = 9000
+        with self.assertRaisesRegex(ValueError, "8192x8192"):
+            render_document(oversized)
+
 
 if __name__ == "__main__":
     unittest.main()
