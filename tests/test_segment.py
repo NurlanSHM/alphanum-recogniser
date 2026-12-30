@@ -8,8 +8,11 @@ from ink2text.recognition.segment import (
     DEFAULT_CHAR_GAP_RATIO,
     DEFAULT_LINE_GAP_RATIO,
     DEFAULT_SPACE_RATIO,
+    quote_mark_box,
+    quote_pair_compatible,
     segment,
 )
+from ink2text.recognition.strokes import BBox, Stroke
 
 from _helpers import make_document, make_polyline, make_stroke
 
@@ -305,6 +308,29 @@ class SegmentationTests(unittest.TestCase):
 
     def test_empty_document(self):
         self.assertEqual(segment(make_document()), [])
+
+    def test_quote_mark_box_checks_height_and_upright_shape(self):
+        stroke = Stroke("tick", points=[], width=6)
+        self.assertTrue(quote_mark_box(BBox(0, 0, 2, 20), stroke))
+        self.assertTrue(quote_mark_box(BBox(0, 0, 0, 20), stroke))
+        self.assertFalse(quote_mark_box(BBox(0, 0, 2, 10), stroke))
+        self.assertFalse(quote_mark_box(BBox(0, 0, 2, 43), stroke))
+        self.assertFalse(quote_mark_box(BBox(0, 0, 30, 20), stroke))
+
+    def test_quote_pair_compatible_requires_matching_height_and_upper_position(self):
+        upper_left = BBox(0, 10, 6, 32)
+        upper_right = BBox(12, 12, 18, 31)
+        line = BBox(0, 0, 100, 100)
+        self.assertTrue(quote_pair_compatible(upper_left, upper_right, line))
+        self.assertFalse(
+            quote_pair_compatible(upper_left, BBox(12, 10, 18, 60), line)
+        )
+        self.assertFalse(
+            quote_pair_compatible(upper_left, BBox(12, 29, 18, 50), line)
+        )
+        baseline_left = BBox(0, 82, 6, 100)
+        baseline_right = BBox(12, 83, 18, 99)
+        self.assertFalse(quote_pair_compatible(baseline_left, baseline_right, line))
 
 
 if __name__ == "__main__":
