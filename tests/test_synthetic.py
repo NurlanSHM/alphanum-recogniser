@@ -117,7 +117,32 @@ class SyntheticRenderTests(unittest.TestCase):
             fake = Path(directory) / "broken.ttf"
             fake.write_bytes(b"not a font")
             image = synth.render_glyph("?", font_path=str(fake))
+            path_image = synth.render_glyph("?", font_path=fake)
         self.assertIsNotNone(image.getbbox())
+        self.assertEqual(image.tobytes(), path_image.tobytes())
+
+    def test_render_canvas_accepts_exact_minimum_and_rejects_smaller(self) -> None:
+        image = synth.render_raw_glyph("A", font_size=8, canvas_size=16)
+        self.assertEqual(image.size, (16, 16))
+        self.assertIsNotNone(image.getbbox())
+        with self.assertRaisesRegex(ValueError, "canvas_size"):
+            synth.render_raw_glyph("A", font_size=8, canvas_size=15)
+
+    def test_dataset_deduplicates_explicit_font_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory) / "fallback.ttf"
+            fake.write_bytes(b"not a font")
+            dataset = synth.SyntheticAscii(
+                4,
+                train=False,
+                augment=True,
+                fonts=[str(fake), fake],
+            )
+            image, target = dataset[0]
+        self.assertEqual(dataset.fonts.count(str(fake)), 1)
+        self.assertFalse(dataset.augment)
+        self.assertEqual(image.shape, (1, 64, 64))
+        self.assertIn(CLASSES[target], synth.SYNTHETIC_CLASSES)
 
 
 class SyntheticDatasetTests(unittest.TestCase):
