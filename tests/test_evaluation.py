@@ -21,6 +21,8 @@ from ink2text.evaluation import (
     evaluate_classifier,
     format_summary,
     load_fixtures,
+    options_to_dict,
+    options_to_swift_dict,
     run_native_evaluator,
     score_predictions,
     summarize_engine_results,
@@ -227,6 +229,57 @@ class FixtureLoadingTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(len(load_fixtures(boundary)), 1)
+
+
+class OptionSerializationTests(unittest.TestCase):
+    def test_options_dicts_include_all_values_and_omit_absent_overrides(self):
+        options = RecognitionOptions(
+            top_k=7,
+            lock_threshold=0.9,
+            stable_frames=3,
+            context=False,
+            space_ratio=0.5,
+            char_gap_ratio=0.1,
+            line_gap_ratio=1.2,
+        )
+        self.assertEqual(
+            options_to_dict(options),
+            {
+                "top_k": 7,
+                "lock_threshold": 0.9,
+                "stable_frames": 3,
+                "context": False,
+                "space_ratio": 0.5,
+                "char_gap_ratio": 0.1,
+                "line_gap_ratio": 1.2,
+            },
+        )
+        self.assertEqual(
+            options_to_swift_dict(options),
+            {
+                "top_k": 7,
+                "lock_threshold": 0.9,
+                "stable_frames": 3,
+                "context": False,
+                "space_ratio": 0.5,
+                "char_gap_ratio": 0.1,
+                "line_gap_ratio": 1.2,
+            },
+        )
+
+        defaults = RecognitionOptions()
+        self.assertEqual(
+            set(options_to_swift_dict(defaults)),
+            {
+                "top_k",
+                "context",
+                "space_ratio",
+                "char_gap_ratio",
+                "line_gap_ratio",
+            },
+        )
+        self.assertNotIn("lock_threshold", options_to_swift_dict(defaults))
+        self.assertNotIn("stable_frames", options_to_swift_dict(defaults))
 
 
 class ScoreTests(unittest.TestCase):
