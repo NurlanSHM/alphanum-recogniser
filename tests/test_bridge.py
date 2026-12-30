@@ -357,6 +357,31 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(responses[3]["protocol"], PROTOCOL_VERSION)
         self.assertIn("error", responses[3])
 
+    def test_stdio_skips_blank_lines_and_continues_after_bad_requests(self):
+        requests = [
+            "",
+            "   \t",
+            "[]",
+            '"text"',
+            "{}",
+            json.dumps({"command": "not-a-command"}),
+            json.dumps({"command": "health"}),
+        ]
+        output = io.StringIO()
+
+        with mock.patch("sys.stdin", io.StringIO("\n".join(requests) + "\n")):
+            with redirect_stdout(output):
+                stdio_serve(self.engine)
+
+        responses = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(len(responses), 5)
+        for response in responses[:4]:
+            self.assertEqual(response["protocol"], PROTOCOL_VERSION)
+            self.assertIn("error", response)
+        self.assertEqual(responses[0]["error"], "request must be a JSON object")
+        self.assertEqual(responses[1]["error"], "request must be a JSON object")
+        self.assertEqual(responses[4]["status"], "ok")
+
     def test_stdio_lock_and_unlock(self):
         document = make_document(
             make_stroke("a", 10, 10, 10, 90), document_id="doc-1"
