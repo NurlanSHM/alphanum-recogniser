@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import tempfile
@@ -162,6 +163,45 @@ class BridgeTests(unittest.TestCase):
             self._request("/v1/recognize", data=b"{not json")
         self.assertEqual(caught.exception.code, 400)
         caught.exception.close()
+
+    def _raw_post(self, headers, body=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.putrequest("POST", "/v1/recognize", skip_accept_encoding=True)
+            for name, value in headers.items():
+                connection.putheader(name, value)
+            connection.endheaders(body)
+            response = connection.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            connection.close()
+
+    def test_http_validates_content_length_framing_and_size_limit(self):
+        auth = {"Authorization": "Bearer test-token"}
+        status, payload = self._raw_post(auth)
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "Content-Length is required")
+
+        status, payload = self._raw_post({**auth, "Content-Length": "abc"})
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "Content-Length must be an integer")
+
+        for length in ("0", "-1"):
+            with self.subTest(length=length):
+                status, payload = self._raw_post(
+                    {**auth, "Content-Length": length}
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(payload["error"], "request body is empty")
+
+        status, payload = self._raw_post(
+            {
+                **auth,
+                "Content-Length": str(bridge.MAX_REQUEST_BYTES + 1),
+            }
+        )
+        self.assertEqual(status, 413)
+        self.assertEqual(payload["error"], "request body is too large")
 
     def test_corrections_routes_report_and_clear_learning(self):
         document = make_document(
