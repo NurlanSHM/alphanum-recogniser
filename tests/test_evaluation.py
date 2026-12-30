@@ -715,6 +715,58 @@ class NativeParityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mismatch_limit"):
             compare_engines([fixture], good, good, mismatch_limit=-1)
 
+    def test_compare_engines_counts_distances_and_applies_mismatch_limit(self):
+        fixtures = [
+            EvaluationFixture(
+                id=fixture_id,
+                expected=expected,
+                document=make_document(make_stroke("a", 10, 10, 10, 90)),
+            )
+            for fixture_id, expected in (("one", "A"), ("two", "B"), ("three", "C"))
+        ]
+        python_results = [
+            {"id": "three", "predicted": "C"},
+            {"id": "one", "predicted": "X"},
+            {"id": "two", "predicted": "B"},
+        ]
+        native_results = [
+            {"id": "one", "predicted": "A"},
+            {"id": "two", "predicted": "By"},
+            {"id": "three", "predicted": "Cz"},
+        ]
+
+        parity = compare_engines(fixtures, python_results, native_results)
+        self.assertEqual(parity["mismatch_count"], 3)
+        self.assertEqual(parity["character_edit_distance"], 3)
+        self.assertEqual(parity["mismatches_truncated"], 0)
+        self.assertEqual(
+            [item["id"] for item in parity["mismatches"]],
+            ["one", "two", "three"],
+        )
+
+        limited = compare_engines(
+            fixtures, python_results, native_results, mismatch_limit=1
+        )
+        self.assertEqual(len(limited["mismatches"]), 1)
+        self.assertEqual(limited["mismatches"][0]["id"], "one")
+        self.assertEqual(limited["mismatches_truncated"], 2)
+
+        hidden = compare_engines(
+            fixtures, python_results, native_results, mismatch_limit=0
+        )
+        self.assertEqual(hidden["mismatches"], [])
+        self.assertEqual(hidden["mismatches_truncated"], 3)
+
+        empty = compare_engines([], [], [])
+        self.assertEqual(empty["count"], 0)
+        self.assertEqual(empty["exact_rate"], 0.0)
+        self.assertEqual(empty["mismatches"], [])
+
+        for limit in (True, 1.5, "1"):
+            with self.subTest(limit=limit):
+                with self.assertRaisesRegex(ValueError, "mismatch_limit"):
+                    compare_engines(fixtures, python_results, native_results, mismatch_limit=limit)
+
     def test_summary_reports_parity_and_baseline(self):
         report = {
             "count": 1,
