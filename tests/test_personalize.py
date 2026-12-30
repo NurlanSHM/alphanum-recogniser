@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw
 from ink2text.recognition.personalize import (
     FEATURE_SIZE,
     CorrectionMemory,
+    _validate_feature,
     cosine_similarity,
     extract_feature,
 )
@@ -54,6 +55,28 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(cosine_similarity([0.0, 0.0], [1.0, 0.0]), 0.0)
         with self.assertRaises(ValueError):
             cosine_similarity([1.0], [1.0, 0.0])
+
+    def test_validate_feature_rejects_blank_short_long_and_out_of_range_values(self):
+        with self.assertRaisesRegex(ValueError, "feature must contain ink"):
+            _validate_feature([0.0] * FEATURE_SIZE)
+        for feature in (
+            [1.0] + [0.0] * FEATURE_SIZE,
+            [0.0] * (FEATURE_SIZE - 1),
+            [float("nan")] + [0.0] * (FEATURE_SIZE - 1),
+            [float("inf")] + [0.0] * (FEATURE_SIZE - 1),
+            [-0.1] + [0.0] * (FEATURE_SIZE - 1),
+            [1.1] + [0.0] * (FEATURE_SIZE - 1),
+            [True] + [0.0] * (FEATURE_SIZE - 1),
+            "not-a-feature",
+            None,
+        ):
+            with self.subTest(feature=str(feature)[:24]):
+                with self.assertRaises(ValueError):
+                    _validate_feature(feature)
+
+        validated = _validate_feature([0.0] * (FEATURE_SIZE - 1) + [1.0])
+        self.assertEqual(len(validated), FEATURE_SIZE)
+        self.assertEqual(validated[-1], 1.0)
 
 
 class CorrectionMemoryTests(unittest.TestCase):
