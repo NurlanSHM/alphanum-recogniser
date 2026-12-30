@@ -78,6 +78,51 @@ final class RecognitionDecodingTests: XCTestCase {
         )
     }
 
+    func testRecognitionFlattensCharactersAndLooksUpIDsAcrossLines() throws {
+        let box = InkBBox(x: 0, y: 0, width: 10, height: 10)
+        let recognition = InkRecognition(
+            text: "AB\nC",
+            lines: [
+                InkLine(
+                    bbox: box,
+                    characters: [
+                        InkCharacter(char: "A", id: "c:1", bbox: box),
+                        InkCharacter(char: "B", id: "c:2", bbox: box),
+                    ]
+                ),
+                InkLine(
+                    bbox: box,
+                    characters: [InkCharacter(char: "C", id: "c:3", bbox: box)]
+                ),
+            ]
+        )
+        XCTAssertEqual(recognition.characters.map(\.id), ["c:1", "c:2", "c:3"])
+        XCTAssertEqual(recognition.character(withID: "c:2")?.char, "B")
+        XCTAssertNil(recognition.character(withID: "missing"))
+
+        let data = try JSONEncoder().encode(recognition)
+        let decoded = try JSONDecoder().decode(InkRecognition.self, from: data)
+        XCTAssertEqual(decoded, recognition)
+    }
+
+    func testVersionInfoDecodesWireKeysAndRoundTrips() throws {
+        let info = try JSONDecoder().decode(
+            BridgeVersionInfo.self,
+            from: Data(
+                #"{"display":"Ink2Text - Beta 0.41","version":"0.41.0","protocol":1}"#.utf8
+            )
+        )
+        XCTAssertEqual(info.display, "Ink2Text - Beta 0.41")
+        XCTAssertEqual(info.version, "0.41.0")
+        XCTAssertEqual(info.protocolVersion, 1)
+
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(info)) as? [String: Any]
+        )
+        XCTAssertEqual(Set(object.keys), ["display", "version", "protocol"])
+        XCTAssertEqual(object["protocol"] as? Int, 1)
+    }
+
     func testDecodesHealthAndHandshake() throws {
         let health = try JSONDecoder().decode(
             BridgeHealth.self,
