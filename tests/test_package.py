@@ -148,6 +148,15 @@ print("ok")
         with self.assertRaises(AttributeError):
             getattr(ink2text, "MissingSymbol")
 
+    def test_module_dir_is_sorted_unique_and_includes_public_exports(self):
+        import ink2text
+
+        names = dir(ink2text)
+        self.assertEqual(names, sorted(set(names)))
+        self.assertTrue(set(ink2text.__all__) <= set(names))
+        with self.assertRaisesRegex(AttributeError, "has no attribute 'MissingSymbol'"):
+            getattr(ink2text, "MissingSymbol")
+
 
 class VersionParityTests(unittest.TestCase):
     def test_swift_and_python_version_constants_match(self):
