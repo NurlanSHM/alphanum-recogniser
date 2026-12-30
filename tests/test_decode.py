@@ -522,6 +522,47 @@ class DecodeTests(unittest.TestCase):
 
         self.assertFalse(locked)
 
+    def test_lock_store_lifecycle_snapshot_copies_and_evidence_staleness(self):
+        store = LockStore(threshold=0.9, stable_frames=2)
+        self.assertIsNone(store.locked_char("missing"))
+        self.assertFalse(store.is_locked("missing"))
+        store.release("missing")
+
+        self.assertEqual(store.observe("alpha", "H", 0.95), ("H", False, False))
+        self.assertEqual(store.observe("alpha", "H", 0.89), ("H", False, False))
+        self.assertEqual(store.observe("alpha", "H", 0.9), ("H", True, False))
+
+        self.assertEqual(
+            store.observe("alpha", "H", 0.9, evidence_confidence=0.9),
+            ("H", True, False),
+        )
+        self.assertEqual(
+            store.observe("alpha", "H", 0.99, evidence_char="A"),
+            ("H", True, True),
+        )
+        self.assertEqual(
+            store.observe("alpha", "H", 0.99, evidence_confidence=0.89),
+            ("H", True, True),
+        )
+
+        snapshot = store.snapshot()
+        snapshot["alpha"]["hits"] = 999
+        snapshot["extra"] = {"char": "X"}
+        self.assertEqual(store.snapshot()["alpha"]["hits"], 3)
+        self.assertNotIn("extra", store.snapshot())
+
+        store.clear()
+        self.assertEqual(store.snapshot(), {})
+        self.assertEqual(store.observe("alpha", "H", 0.99), ("H", False, False))
+
+        store.force_lock("manual", "0")
+        self.assertEqual(
+            store.observe(
+                "manual", "A", 0.0, evidence_char="A", evidence_confidence=0.0
+            ),
+            ("0", True, False),
+        )
+
     def test_manual_lock_overrides_model_and_is_never_stale(self):
         store = LockStore(threshold=0.95, stable_frames=2)
 
