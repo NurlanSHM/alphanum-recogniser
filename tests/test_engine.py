@@ -255,6 +255,18 @@ class EngineTests(unittest.TestCase):
             _lock_key_parts("a:b", "c:x"),
         )
 
+    def test_lock_key_parts_validates_document_and_character_identifiers(self):
+        for document_id, character_id in (
+            (None, "c:a"),
+            (1, "c:a"),
+            ("doc", ""),
+            ("doc", None),
+        ):
+            with self.subTest(document_id=document_id, character_id=character_id):
+                with self.assertRaises(ValueError):
+                    _lock_key_parts(document_id, character_id)
+        self.assertEqual(_lock_key_parts("", "a:b"), "x:a%3Ab")
+
     def test_options_validation(self):
         with self.assertRaises(ValueError):
             RecognitionOptions(top_k=0)
