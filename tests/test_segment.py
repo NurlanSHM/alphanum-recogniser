@@ -317,6 +317,19 @@ class SegmentationTests(unittest.TestCase):
         self.assertFalse(quote_mark_box(BBox(0, 0, 2, 43), stroke))
         self.assertFalse(quote_mark_box(BBox(0, 0, 30, 20), stroke))
 
+    def test_pointless_strokes_are_ignored_and_single_points_form_clusters(self):
+        document = make_document(
+            Stroke("empty", points=[], width=3),
+            make_stroke("dot", 10, 10, 10, 10),
+            make_stroke("bar", 100, 10, 100, 90),
+        )
+        lines = segment(document)
+        self.assertEqual(len(lines), 1)
+        characters = lines[0].characters
+        self.assertEqual([character.id for character in characters], ["c:dot", "c:bar"])
+        self.assertFalse(characters[0].space_before)
+        self.assertTrue(characters[1].space_before)
+
     def test_quote_pair_compatible_requires_matching_height_and_upper_position(self):
         upper_left = BBox(0, 10, 6, 32)
         upper_right = BBox(12, 12, 18, 31)
