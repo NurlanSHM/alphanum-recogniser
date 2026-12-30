@@ -31,10 +31,12 @@ class BBox:
 
     def __post_init__(self) -> None:
         if self.x2 < self.x1 or self.y2 < self.y1:
-            object.__setattr__(self, "x1", min(self.x1, self.x2))
-            object.__setattr__(self, "x2", max(self.x1, self.x2))
-            object.__setattr__(self, "y1", min(self.y1, self.y2))
-            object.__setattr__(self, "y2", max(self.y1, self.y2))
+            x1, x2 = min(self.x1, self.x2), max(self.x1, self.x2)
+            y1, y2 = min(self.y1, self.y2), max(self.y1, self.y2)
+            object.__setattr__(self, "x1", x1)
+            object.__setattr__(self, "x2", x2)
+            object.__setattr__(self, "y1", y1)
+            object.__setattr__(self, "y2", y2)
 
     @property
     def width(self) -> float:
