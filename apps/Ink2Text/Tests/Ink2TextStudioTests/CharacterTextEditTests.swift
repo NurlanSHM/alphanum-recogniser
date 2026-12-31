@@ -91,6 +91,33 @@ final class CharacterTextEditTests: XCTestCase {
         )
     }
 
+    func testOutcomeMapsPartialRangeEditsAndApplyingSkipsInvalidLocks() {
+        let current = recognition()
+        XCTAssertEqual(
+            CharacterTextEdit.outcome(
+                from: "A B\nCD",
+                to: "A X\nC4",
+                recognition: current
+            ),
+            .locks(["c:2": "X", "c:4": "4"])
+        )
+        XCTAssertEqual(
+            CharacterTextEdit.outcome(
+                from: "A B\nCD",
+                to: "e\u{301} B\nCD",
+                recognition: current
+            ),
+            .freeForm
+        )
+        XCTAssertEqual(
+            CharacterTextEdit.applying(
+                locks: ["c:1": "e\u{301}", "c:2": "Q", "c:3": " "],
+                to: current
+            ),
+            "A Q\nCD"
+        )
+    }
+
     func testOutcomeFallsBackForStructuralOrUnsupportedEdits() {
         let current = recognition()
         let cases: [(String, String)] = [

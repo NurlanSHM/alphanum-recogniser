@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw
 from ink2text.recognition.personalize import (
     FEATURE_SIZE,
     CorrectionMemory,
+    _validate_feature,
     cosine_similarity,
     extract_feature,
 )
@@ -54,6 +55,28 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(cosine_similarity([0.0, 0.0], [1.0, 0.0]), 0.0)
         with self.assertRaises(ValueError):
             cosine_similarity([1.0], [1.0, 0.0])
+
+    def test_validate_feature_rejects_blank_short_long_and_out_of_range_values(self):
+        with self.assertRaisesRegex(ValueError, "feature must contain ink"):
+            _validate_feature([0.0] * FEATURE_SIZE)
+        for feature in (
+            [1.0] + [0.0] * FEATURE_SIZE,
+            [0.0] * (FEATURE_SIZE - 1),
+            [float("nan")] + [0.0] * (FEATURE_SIZE - 1),
+            [float("inf")] + [0.0] * (FEATURE_SIZE - 1),
+            [-0.1] + [0.0] * (FEATURE_SIZE - 1),
+            [1.1] + [0.0] * (FEATURE_SIZE - 1),
+            [True] + [0.0] * (FEATURE_SIZE - 1),
+            "not-a-feature",
+            None,
+        ):
+            with self.subTest(feature=str(feature)[:24]):
+                with self.assertRaises(ValueError):
+                    _validate_feature(feature)
+
+        validated = _validate_feature([0.0] * (FEATURE_SIZE - 1) + [1.0])
+        self.assertEqual(len(validated), FEATURE_SIZE)
+        self.assertEqual(validated[-1], 1.0)
 
 
 class CorrectionMemoryTests(unittest.TestCase):
@@ -163,6 +186,36 @@ class CorrectionMemoryTests(unittest.TestCase):
                     self.assertEqual(len(memory), 0)
                     self.assertIsNotNone(memory.load_error)
 
+    def test_load_rejects_malformed_store_and_skips_invalid_prototypes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "corrections.json"
+            for payload in ([], {"version": 1, "prototypes": {}}, {"version": 1}):
+                with self.subTest(payload=type(payload).__name__):
+                    path.write_text(json.dumps(payload), encoding="utf-8")
+                    memory = CorrectionMemory(path)
+                    self.assertEqual(len(memory), 0)
+                    self.assertIsNotNone(memory.load_error)
+
+            valid_feature = [0] * FEATURE_SIZE
+            valid_feature[4] = 128
+            raw = {
+                "version": 1,
+                "prototypes": [
+                    "not-an-object",
+                    {"source": "", "char": "0", "feature": valid_feature, "created": 1},
+                    {"source": "s", "char": " ", "feature": valid_feature, "created": 1},
+                    {"source": "s2", "char": "0", "feature": [True] * FEATURE_SIZE, "created": 1},
+                    {"source": "s3", "char": "0", "feature": [256] + valid_feature[1:], "created": 1},
+                    {"source": "s4", "char": "0", "feature": [0] * FEATURE_SIZE, "created": 1},
+                    {"source": "valid", "char": "0", "feature": valid_feature, "created": 2},
+                ],
+            }
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            memory = CorrectionMemory(path)
+            self.assertEqual(len(memory), 1)
+            self.assertEqual(memory.stats()["characters"], [{"char": "0", "count": 1}])
+            self.assertIsNone(memory.load_error)
+
     def test_load_skips_prototypes_with_invalid_timestamps(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "corrections.json"
@@ -271,6 +324,23 @@ class CorrectionMemoryTests(unittest.TestCase):
             CorrectionMemory(min_similarity=1.5)
         with self.assertRaises(ValueError):
             CorrectionMemory(max_prototypes=0)
+        with self.assertRaises(ValueError):
+            CorrectionMemory(min_similarity=-0.01)
+
+    def test_save_failure_is_recorded_and_successful_save_clears_error(self):
+        memory = CorrectionMemory()
+        with tempfile.TemporaryDirectory() as directory:
+            occupied = Path(directory) / "occupied"
+            occupied.mkdir()
+            memory.path = occupied
+            memory.record("doc:c", _feature(0), "0")
+            self.assertIsNotNone(memory.load_error)
+
+            memory.path = Path(directory) / "store.json"
+            memory.clear()
+            self.assertIsNone(memory.load_error)
+            self.assertEqual(len(memory), 0)
+            self.assertTrue((Path(directory) / "store.json").is_file())
 
 
 if __name__ == "__main__":

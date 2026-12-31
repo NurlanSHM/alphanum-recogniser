@@ -21,6 +21,8 @@ from ink2text.evaluation import (
     evaluate_classifier,
     format_summary,
     load_fixtures,
+    options_to_dict,
+    options_to_swift_dict,
     run_native_evaluator,
     score_predictions,
     summarize_engine_results,
@@ -227,6 +229,57 @@ class FixtureLoadingTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(len(load_fixtures(boundary)), 1)
+
+
+class OptionSerializationTests(unittest.TestCase):
+    def test_options_dicts_include_all_values_and_omit_absent_overrides(self):
+        options = RecognitionOptions(
+            top_k=7,
+            lock_threshold=0.9,
+            stable_frames=3,
+            context=False,
+            space_ratio=0.5,
+            char_gap_ratio=0.1,
+            line_gap_ratio=1.2,
+        )
+        self.assertEqual(
+            options_to_dict(options),
+            {
+                "top_k": 7,
+                "lock_threshold": 0.9,
+                "stable_frames": 3,
+                "context": False,
+                "space_ratio": 0.5,
+                "char_gap_ratio": 0.1,
+                "line_gap_ratio": 1.2,
+            },
+        )
+        self.assertEqual(
+            options_to_swift_dict(options),
+            {
+                "top_k": 7,
+                "lock_threshold": 0.9,
+                "stable_frames": 3,
+                "context": False,
+                "space_ratio": 0.5,
+                "char_gap_ratio": 0.1,
+                "line_gap_ratio": 1.2,
+            },
+        )
+
+        defaults = RecognitionOptions()
+        self.assertEqual(
+            set(options_to_swift_dict(defaults)),
+            {
+                "top_k",
+                "context",
+                "space_ratio",
+                "char_gap_ratio",
+                "line_gap_ratio",
+            },
+        )
+        self.assertNotIn("lock_threshold", options_to_swift_dict(defaults))
+        self.assertNotIn("stable_frames", options_to_swift_dict(defaults))
 
 
 class ScoreTests(unittest.TestCase):
@@ -661,6 +714,58 @@ class NativeParityTests(unittest.TestCase):
                     compare_engines([fixture], [row], good)
         with self.assertRaisesRegex(ValueError, "mismatch_limit"):
             compare_engines([fixture], good, good, mismatch_limit=-1)
+
+    def test_compare_engines_counts_distances_and_applies_mismatch_limit(self):
+        fixtures = [
+            EvaluationFixture(
+                id=fixture_id,
+                expected=expected,
+                document=make_document(make_stroke("a", 10, 10, 10, 90)),
+            )
+            for fixture_id, expected in (("one", "A"), ("two", "B"), ("three", "C"))
+        ]
+        python_results = [
+            {"id": "three", "predicted": "C"},
+            {"id": "one", "predicted": "X"},
+            {"id": "two", "predicted": "B"},
+        ]
+        native_results = [
+            {"id": "one", "predicted": "A"},
+            {"id": "two", "predicted": "By"},
+            {"id": "three", "predicted": "Cz"},
+        ]
+
+        parity = compare_engines(fixtures, python_results, native_results)
+        self.assertEqual(parity["mismatch_count"], 3)
+        self.assertEqual(parity["character_edit_distance"], 3)
+        self.assertEqual(parity["mismatches_truncated"], 0)
+        self.assertEqual(
+            [item["id"] for item in parity["mismatches"]],
+            ["one", "two", "three"],
+        )
+
+        limited = compare_engines(
+            fixtures, python_results, native_results, mismatch_limit=1
+        )
+        self.assertEqual(len(limited["mismatches"]), 1)
+        self.assertEqual(limited["mismatches"][0]["id"], "one")
+        self.assertEqual(limited["mismatches_truncated"], 2)
+
+        hidden = compare_engines(
+            fixtures, python_results, native_results, mismatch_limit=0
+        )
+        self.assertEqual(hidden["mismatches"], [])
+        self.assertEqual(hidden["mismatches_truncated"], 3)
+
+        empty = compare_engines([], [], [])
+        self.assertEqual(empty["count"], 0)
+        self.assertEqual(empty["exact_rate"], 0.0)
+        self.assertEqual(empty["mismatches"], [])
+
+        for limit in (True, 1.5, "1"):
+            with self.subTest(limit=limit):
+                with self.assertRaisesRegex(ValueError, "mismatch_limit"):
+                    compare_engines(fixtures, python_results, native_results, mismatch_limit=limit)
 
     def test_summary_reports_parity_and_baseline(self):
         report = {

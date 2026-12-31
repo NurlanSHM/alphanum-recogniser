@@ -56,6 +56,37 @@ class DecodeTests(unittest.TestCase):
 
         self.assertEqual(candidates, [("O", 0.7), ("0", 0.4), ("!", 0.2)])
 
+    def test_normalize_accepts_mapping_rows_and_drops_malformed_values(self):
+        raw = [
+            {"char": "A", "confidence": 0.4},
+            {"char": "B", "confidence": 1.7},
+            {"char": "C", "confidence": 0.9},
+            {"char": "C", "confidence": 0.2},
+            ["D", 0.3],
+            ("E", 0.8, "ignored-extra-element"),
+            ("F",),
+            ("AB", 0.95),
+            (" ", 0.99),
+            ("F", float("nan")),
+            ("G", float("inf")),
+            ("H", -0.1),
+            ("I", 0.0),
+            ("J", True),
+            ("K", "0.5"),
+            None,
+            42,
+        ]
+
+        self.assertEqual(
+            normalize_candidates(raw, top_k=10),
+            [("B", 1.0), ("C", 0.9), ("E", 0.8), ("A", 0.4), ("D", 0.3)],
+        )
+        self.assertEqual(normalize_candidates(raw, top_k=0), [("B", 1.0)])
+        self.assertEqual(normalize_candidates(raw, top_k=-4), [("B", 1.0)])
+        for payload in (None, "A", {"char": "A"}, 7):
+            with self.subTest(payload=payload):
+                self.assertEqual(normalize_candidates(payload), [])
+
     def test_ascii_swapcase_only_flips_ascii_letters(self):
         self.assertEqual(ascii_swapcase("W"), "w")
         self.assertEqual(ascii_swapcase("w"), "W")
@@ -251,6 +282,69 @@ class DecodeTests(unittest.TestCase):
         self.assertEqual(
             context.score_sequence(["t", "h", "e"], spaces_before=[False, False, True]),
             0.0,
+        )
+
+    def test_context_model_normalizes_explicit_trigrams_and_unknown_weight(self):
+        context = ContextModel(
+            frozenset({"hello"}),
+            trigrams={"ABC": 0.4},
+            unknown_trigram=-0.25,
+            uppercase_penalty=0.0,
+            initial_uppercase_penalty=0.0,
+            mid_sentence_initial_uppercase_penalty=0.0,
+            mixed_case_penalty=0.0,
+        )
+        self.assertEqual(context.trigrams, {"abc": 0.4})
+        self.assertEqual(context.score_sequence(list("abc")), 0.4)
+        self.assertEqual(context.score_sequence(list("abx")), -0.25)
+        self.assertEqual(context.score_sequence(list("ab")), 0.0)
+        self.assertEqual(context.score_sequence([]), 0.0)
+
+    def test_context_scoring_pads_spaces_and_handles_prefix_and_mixed_case(self):
+        context = ContextModel(
+            frozenset({"hello", "hi"}),
+            trigrams={"zzz": 0.0},
+            uppercase_penalty=0.0,
+            initial_uppercase_penalty=0.0,
+            mid_sentence_initial_uppercase_penalty=0.0,
+            class_penalty=0.5,
+            case_penalty=0.0,
+            mixed_case_penalty=2.0,
+            prefix_bonus=3.0,
+        )
+        self.assertEqual(
+            context.score_sequence(["1", "A"], spaces_before=[False]),
+            -0.5,
+        )
+        self.assertEqual(
+            context.score_sequence(["1", "A"], spaces_before=[False, True]),
+            0.0,
+        )
+        self.assertEqual(
+            context.score_sequence(list("he")) - context.score_sequence(list("hex")),
+            context.prefix_bonus,
+        )
+        self.assertEqual(
+            context.score_sequence(list("hel")) - context.score_sequence(list("hex")),
+            context.prefix_bonus * 2,
+        )
+        self.assertEqual(
+            context.score_sequence(list("hELLx")),
+            -context.mixed_case_penalty,
+        )
+        self.assertEqual(context.score_sequence(list("'hello'!")), context.word_bonus)
+
+        unscaled = ContextModel(
+            frozenset({"hello"}),
+            trigrams={"zzz": 0.0},
+            prefix_scaled=False,
+            uppercase_penalty=0.0,
+            initial_uppercase_penalty=0.0,
+            mid_sentence_initial_uppercase_penalty=0.0,
+        )
+        self.assertEqual(
+            unscaled.score_sequence(list("he")),
+            unscaled.score_sequence(list("hel")),
         )
 
     def test_class_prior_respects_token_boundaries(self):
@@ -490,6 +584,47 @@ class DecodeTests(unittest.TestCase):
         _, locked, _ = store.observe("c1", "H", 0.94)
 
         self.assertFalse(locked)
+
+    def test_lock_store_lifecycle_snapshot_copies_and_evidence_staleness(self):
+        store = LockStore(threshold=0.9, stable_frames=2)
+        self.assertIsNone(store.locked_char("missing"))
+        self.assertFalse(store.is_locked("missing"))
+        store.release("missing")
+
+        self.assertEqual(store.observe("alpha", "H", 0.95), ("H", False, False))
+        self.assertEqual(store.observe("alpha", "H", 0.89), ("H", False, False))
+        self.assertEqual(store.observe("alpha", "H", 0.9), ("H", True, False))
+
+        self.assertEqual(
+            store.observe("alpha", "H", 0.9, evidence_confidence=0.9),
+            ("H", True, False),
+        )
+        self.assertEqual(
+            store.observe("alpha", "H", 0.99, evidence_char="A"),
+            ("H", True, True),
+        )
+        self.assertEqual(
+            store.observe("alpha", "H", 0.99, evidence_confidence=0.89),
+            ("H", True, True),
+        )
+
+        snapshot = store.snapshot()
+        snapshot["alpha"]["hits"] = 999
+        snapshot["extra"] = {"char": "X"}
+        self.assertEqual(store.snapshot()["alpha"]["hits"], 3)
+        self.assertNotIn("extra", store.snapshot())
+
+        store.clear()
+        self.assertEqual(store.snapshot(), {})
+        self.assertEqual(store.observe("alpha", "H", 0.99), ("H", False, False))
+
+        store.force_lock("manual", "0")
+        self.assertEqual(
+            store.observe(
+                "manual", "A", 0.0, evidence_char="A", evidence_confidence=0.0
+            ),
+            ("0", True, False),
+        )
 
     def test_manual_lock_overrides_model_and_is_never_stale(self):
         store = LockStore(threshold=0.95, stable_frames=2)

@@ -130,6 +130,23 @@ class EngineTests(unittest.TestCase):
         self.assertIn("no model candidates", " ".join(result.warnings))
         self.assertEqual(result.text, "?")
 
+    def test_short_classifier_response_raises_and_empty_crop_batch_skips_model(self):
+        class ShortClassifier:
+            available = True
+            calls = 0
+
+            def predict(self, images):
+                self.calls += 1
+                return []
+
+        classifier = ShortClassifier()
+        engine = Engine(classifier)
+        self.assertEqual(engine._predict([]), [])
+        self.assertEqual(classifier.calls, 0)
+        document = make_document(make_stroke("a", 10, 10, 10, 90))
+        with self.assertRaisesRegex(RuntimeError, "classifier returned 0 results for 1 crops"):
+            engine.recognize(document)
+
     def test_manual_override_locks_and_releases(self):
         document = make_document(
             make_stroke("a", 10, 10, 10, 90), document_id="doc-1"
@@ -255,6 +272,18 @@ class EngineTests(unittest.TestCase):
             _lock_key_parts("a:b", "c:x"),
         )
 
+    def test_lock_key_parts_validates_document_and_character_identifiers(self):
+        for document_id, character_id in (
+            (None, "c:a"),
+            (1, "c:a"),
+            ("doc", ""),
+            ("doc", None),
+        ):
+            with self.subTest(document_id=document_id, character_id=character_id):
+                with self.assertRaises(ValueError):
+                    _lock_key_parts(document_id, character_id)
+        self.assertEqual(_lock_key_parts("", "a:b"), "x:a%3Ab")
+
     def test_options_validation(self):
         with self.assertRaises(ValueError):
             RecognitionOptions(top_k=0)
@@ -302,6 +331,35 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(options.space_ratio, DEFAULT_SPACE_RATIO)
         self.assertEqual(options.char_gap_ratio, DEFAULT_CHAR_GAP_RATIO)
         self.assertEqual(options.line_gap_ratio, DEFAULT_LINE_GAP_RATIO)
+
+    def test_options_accept_boundaries_and_from_dict_defaults_and_errors(self):
+        self.assertEqual(RecognitionOptions.from_dict(None), RecognitionOptions())
+        options = RecognitionOptions.from_dict(
+            {
+                "top_k": 20,
+                "lock_threshold": 1.0,
+                "stable_frames": 10,
+                "context": False,
+                "space_ratio": 2.0,
+                "char_gap_ratio": 0.0,
+                "line_gap_ratio": 1.0,
+            }
+        )
+        self.assertEqual(options.top_k, 20)
+        self.assertEqual(options.stable_frames, 10)
+        self.assertFalse(options.context)
+        self.assertEqual(options.space_ratio, 2.0)
+
+        with self.assertRaisesRegex(ValueError, "top_k must be between 1 and 20"):
+            RecognitionOptions(top_k=21)
+        with self.assertRaisesRegex(ValueError, "stable_frames must be between 1 and 10"):
+            RecognitionOptions(stable_frames=11)
+        for payload in ([], "options", {"top_k": 21}, {"context": 1}, {"top_k": "5"}):
+            with self.subTest(payload=payload):
+                with self.assertRaises(ValueError):
+                    RecognitionOptions.from_dict(payload)
+        with self.assertRaisesRegex(ValueError, "prediction_cache_size"):
+            Engine(FakeClassifier(), prediction_cache_size=-1)
 
     def test_crop_prediction_cache_reuses_unchanged_characters(self):
         classifier = FakeClassifier([[("H", 0.99)]], [[("i", 0.98)]])

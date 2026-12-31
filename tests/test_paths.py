@@ -79,6 +79,25 @@ class AppDataDirTests(unittest.TestCase):
             self.assertEqual(created, base / "Created")
             self.assertTrue(created.is_dir())
 
+    def test_absolute_env_path_requires_an_absolute_existing_shape(self):
+        self.assertIsNone(paths._absolute_env_path(None))
+        self.assertIsNone(paths._absolute_env_path(""))
+        self.assertIsNone(paths._absolute_env_path("relative/path"))
+        self.assertIsNone(paths._absolute_env_path("~/expanded"))
+        self.assertEqual(paths._absolute_env_path("/absolute/path"), Path("/absolute/path"))
+
+    def test_ensure_app_data_dir_is_idempotent_and_keeps_existing_contents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            app_dir = base / "Ink2Text"
+            app_dir.mkdir()
+            sentinel = app_dir / "keep.txt"
+            sentinel.write_text("keep", encoding="utf-8")
+            with mock.patch.object(paths, "_base_data_dir", return_value=base):
+                created = paths.ensure_app_data_dir()
+            self.assertEqual(created, app_dir)
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from ink2text.recognition.strokes import DocumentError, InkDocument
+from ink2text.recognition.strokes import BBox, DocumentError, InkDocument, Stroke
 
 from _helpers import make_document, make_stroke
 
@@ -24,11 +24,94 @@ class DocumentTests(unittest.TestCase):
         document = InkDocument.from_json({"canvas": {"width": 10, "height": 10}})
         self.assertEqual(document.strokes, [])
 
+    def test_bbox_normalises_edges_and_exposes_geometry_helpers(self):
+        box = BBox(30, 50, 10, 20)
+        self.assertEqual((box.x1, box.y1, box.x2, box.y2), (10, 20, 30, 50))
+        self.assertEqual((box.width, box.height), (20, 30))
+        self.assertEqual((box.center_x, box.center_y), (20, 35))
+        self.assertEqual(box.to_list(), [10, 20, 20, 30])
+
+        other = BBox(25, 5, 40, 25)
+        union = box.union(other)
+        self.assertEqual((union.x1, union.y1, union.x2, union.y2), (10, 5, 40, 50))
+        self.assertTrue(box.overlaps_x(other))
+        self.assertTrue(box.overlaps_y(other))
+        self.assertEqual(box.gap_x(BBox(35, 0, 40, 10)), 5)
+        self.assertLess(box.gap_x(other), 0)
+
+    def test_stroke_bounds_include_brush_width_and_empty_stroke_has_none(self):
+        stroke = Stroke("s", points=[], width=4)
+        self.assertIsNone(stroke.bounds)
+
+        parsed = InkDocument.from_json(
+            {
+                "canvas": {"width": 100, "height": 100},
+                "strokes": [{"id": "dot", "width": 2, "points": [[10, 20]]}],
+            }
+        )
+        self.assertEqual(parsed.strokes[0].bounds, BBox(9, 19, 11, 21))
+
     def test_rejects_non_finite_points(self):
         payload = make_document(make_stroke("s1", 10, 20, 30, 40)).to_json()
         payload["strokes"][0]["points"][0][0] = float("nan")
         with self.assertRaises(DocumentError):
             InkDocument.from_json(payload)
+
+    def test_optional_point_timestamps_round_trip_and_null_timestamp_is_omitted(self):
+        payload = {
+            "document_id": "timed",
+            "canvas": {"width": 200, "height": 100},
+            "brush": {"size": 3},
+            "strokes": [
+                {
+                    "id": "s1",
+                    "points": [[10, 20, 1.5], [30, 40, None]],
+                }
+            ],
+        }
+        document = InkDocument.from_json(payload)
+        self.assertEqual(document.document_id, "timed")
+        self.assertEqual(document.brush_size, 3)
+        self.assertEqual(document.strokes[0].width, 3)
+        self.assertEqual(document.strokes[0].points[0].t, 1.5)
+        self.assertIsNone(document.strokes[0].points[1].t)
+
+        exported = document.to_json()
+        self.assertEqual(exported["strokes"][0]["points"], [[10.0, 20.0, 1.5], [30.0, 40.0]])
+        self.assertEqual(InkDocument.from_json(exported).to_json(), exported)
+
+    def test_rejects_non_finite_timestamps_and_invalid_brush_and_canvas_values(self):
+        base = make_document(make_stroke("s1", 10, 20, 30, 40)).to_json()
+        for timestamp in (float("nan"), float("inf"), "1"):
+            payload = make_document(make_stroke("s1", 10, 20, 30, 40)).to_json()
+            payload["strokes"][0]["points"][0].append(timestamp)
+            with self.subTest(timestamp=timestamp):
+                with self.assertRaisesRegex(DocumentError, r"points\[0\]\.t"):
+                    InkDocument.from_json(payload)
+
+        for field, value in (
+            ("width", True),
+            ("width", 1_000_000),
+            ("height", "10"),
+        ):
+            payload = make_document(make_stroke("s1", 10, 20, 30, 40)).to_json()
+            payload["canvas"][field] = value
+            with self.subTest(canvas=field, value=value):
+                with self.assertRaises(DocumentError):
+                    InkDocument.from_json(payload)
+
+        for brush in ({"size": 0}, {"size": True}, {"size": 1_000_000}):
+            payload = make_document(make_stroke("s1", 10, 20, 30, 40)).to_json()
+            payload["brush"] = brush
+            with self.subTest(brush=brush):
+                with self.assertRaises(DocumentError):
+                    InkDocument.from_json(payload)
+
+        payload = make_document(make_stroke("s1", 10, 20, 30, 40)).to_json()
+        payload["strokes"][0]["width"] = 0
+        with self.assertRaises(DocumentError):
+            InkDocument.from_json(payload)
+        self.assertEqual(InkDocument.from_json(base).width, 400)
 
     def test_rejects_duplicate_ids(self):
         payload = make_document(

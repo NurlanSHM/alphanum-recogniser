@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import tempfile
@@ -80,6 +81,36 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 401)
         caught.exception.close()
 
+    def test_requires_exact_bearer_token_and_allows_open_local_server(self):
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self._request("/v1/health", token="wrong-token")
+        self.assertEqual(caught.exception.code, 401)
+        caught.exception.close()
+
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request(
+                "GET", "/v1/version", headers={"Authorization": "Basic test-token"}
+            )
+            response = connection.getresponse()
+            self.assertEqual(response.status, 401)
+            self.assertEqual(json.loads(response.read()), {"error": "unauthorized"})
+        finally:
+            connection.close()
+
+        server = create_server(self.engine)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/v1/health"
+            with urllib.request.urlopen(url, timeout=5) as response:
+                payload = json.load(response)
+            self.assertEqual(payload["status"], "ok")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
     def test_recognize(self):
         document = make_document(make_stroke("a", 10, 10, 10, 90)).to_json()
         body = json.dumps(document).encode("utf-8")
@@ -148,6 +179,47 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 400)
                 caught.exception.close()
 
+    def test_lock_routes_enforce_identifier_length_limits(self):
+        for path, body, message in (
+            (
+                "/v1/lock",
+                {"document_id": "d" * 201, "character_id": "c:a", "char": "0"},
+                "document_id must be at most 200 characters",
+            ),
+            (
+                "/v1/lock",
+                {"document_id": "doc", "character_id": "c" * 10_001, "char": "0"},
+                "character_id is too long",
+            ),
+            (
+                "/v1/unlock",
+                {"document_id": "d" * 201, "character_id": "c:a"},
+                "document_id must be at most 200 characters",
+            ),
+            (
+                "/v1/unlock",
+                {"document_id": "doc", "character_id": "c" * 10_001},
+                "character_id is too long",
+            ),
+        ):
+            with self.subTest(path=path, message=message):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    self._request(path, data=json.dumps(body).encode("utf-8"))
+                self.assertEqual(caught.exception.code, 400)
+                self.assertEqual(
+                    json.load(caught.exception), {"error": message}
+                )
+                caught.exception.close()
+
+        boundary = {"document_id": "d" * 200, "character_id": "c" * 10_000}
+        with self._request(
+            "/v1/unlock", data=json.dumps(boundary).encode("utf-8")
+        ) as response:
+            payload = json.load(response)
+        self.assertEqual(payload["document_id"], boundary["document_id"])
+        self.assertEqual(payload["character_id"], boundary["character_id"])
+        self.assertFalse(payload["locked"])
+
     def test_lock_requires_token(self):
         body = json.dumps(
             {"character_id": "c:a", "char": "0"}
@@ -162,6 +234,45 @@ class BridgeTests(unittest.TestCase):
             self._request("/v1/recognize", data=b"{not json")
         self.assertEqual(caught.exception.code, 400)
         caught.exception.close()
+
+    def _raw_post(self, headers, body=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.putrequest("POST", "/v1/recognize", skip_accept_encoding=True)
+            for name, value in headers.items():
+                connection.putheader(name, value)
+            connection.endheaders(body)
+            response = connection.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            connection.close()
+
+    def test_http_validates_content_length_framing_and_size_limit(self):
+        auth = {"Authorization": "Bearer test-token"}
+        status, payload = self._raw_post(auth)
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "Content-Length is required")
+
+        status, payload = self._raw_post({**auth, "Content-Length": "abc"})
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "Content-Length must be an integer")
+
+        for length in ("0", "-1"):
+            with self.subTest(length=length):
+                status, payload = self._raw_post(
+                    {**auth, "Content-Length": length}
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(payload["error"], "request body is empty")
+
+        status, payload = self._raw_post(
+            {
+                **auth,
+                "Content-Length": str(bridge.MAX_REQUEST_BYTES + 1),
+            }
+        )
+        self.assertEqual(status, 413)
+        self.assertEqual(payload["error"], "request body is too large")
 
     def test_corrections_routes_report_and_clear_learning(self):
         document = make_document(
@@ -245,6 +356,31 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(responses[2]["text"], "H")
         self.assertEqual(responses[3]["protocol"], PROTOCOL_VERSION)
         self.assertIn("error", responses[3])
+
+    def test_stdio_skips_blank_lines_and_continues_after_bad_requests(self):
+        requests = [
+            "",
+            "   \t",
+            "[]",
+            '"text"',
+            "{}",
+            json.dumps({"command": "not-a-command"}),
+            json.dumps({"command": "health"}),
+        ]
+        output = io.StringIO()
+
+        with mock.patch("sys.stdin", io.StringIO("\n".join(requests) + "\n")):
+            with redirect_stdout(output):
+                stdio_serve(self.engine)
+
+        responses = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(len(responses), 5)
+        for response in responses[:4]:
+            self.assertEqual(response["protocol"], PROTOCOL_VERSION)
+            self.assertIn("error", response)
+        self.assertEqual(responses[0]["error"], "request must be a JSON object")
+        self.assertEqual(responses[1]["error"], "request must be a JSON object")
+        self.assertEqual(responses[4]["status"], "ok")
 
     def test_stdio_lock_and_unlock(self):
         document = make_document(

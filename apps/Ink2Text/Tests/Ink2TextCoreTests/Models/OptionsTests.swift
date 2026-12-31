@@ -48,6 +48,73 @@ final class OptionTests: XCTestCase {
         }
     }
 
+    func testDecodeRejectsWrongTypesWithFieldSpecificMessages() {
+        let cases: [(String, String)] = [
+            (#"{"top_k":1.5}"#, "top_k must be an integer"),
+            (#"{"lock_threshold":"high"}"#, "lock_threshold must be a number"),
+            (#"{"stable_frames":true}"#, "stable_frames must be an integer"),
+            (#"{"context":1}"#, "context must be a boolean"),
+            (#"{"space_ratio":"wide"}"#, "space_ratio must be a number"),
+            (#"{"char_gap_ratio":[]}"#, "char_gap_ratio must be a number"),
+            (#"{"line_gap_ratio":false}"#, "line_gap_ratio must be a number"),
+        ]
+        for (json, message) in cases {
+            XCTAssertThrowsError(
+                try JSONDecoder().decode(InkRecognitionOptions.self, from: Data(json.utf8)),
+                "expected failure for \(json)"
+            ) { error in
+                XCTAssertEqual(error.localizedDescription, message)
+            }
+        }
+    }
+
+    func testEncodingValidatesOptionsAndRejectsNonFiniteValues() {
+        XCTAssertThrowsError(try JSONEncoder().encode(InkRecognitionOptions(topK: 0))) { error in
+            XCTAssertEqual(error.localizedDescription, "top_k must be between 1 and 20")
+        }
+        XCTAssertThrowsError(try JSONEncoder().encode(InkRecognitionOptions(lockThreshold: .nan)))
+        XCTAssertThrowsError(try JSONEncoder().encode(InkRecognitionOptions(spaceRatio: .infinity)))
+    }
+
+    func testBoundaryValuesAndStudioDefaultsAreValid() throws {
+        let maximum = InkRecognitionOptions(
+            topK: 20,
+            lockThreshold: 1.0,
+            stableFrames: 10,
+            context: false,
+            spaceRatio: 2.0,
+            charGapRatio: 2.0,
+            lineGapRatio: 2.0
+        )
+        XCTAssertNoThrow(try maximum.validate())
+        let data = try JSONEncoder().encode(maximum)
+        XCTAssertEqual(
+            try JSONDecoder().decode(InkRecognitionOptions.self, from: data),
+            maximum
+        )
+
+        let minimum = InkRecognitionOptions(
+            topK: 1,
+            lockThreshold: 0.0,
+            stableFrames: 1,
+            context: true,
+            spaceRatio: 0.0,
+            charGapRatio: 0.0,
+            lineGapRatio: 0.0
+        )
+        XCTAssertNoThrow(try minimum.validate())
+        XCTAssertThrowsError(try InkRecognitionOptions(lockThreshold: .nan).validate())
+        XCTAssertThrowsError(try InkRecognitionOptions(spaceRatio: .infinity).validate())
+
+        XCTAssertEqual(
+            InkRecognitionOptions.studio,
+            InkRecognitionOptions(topK: 5, context: true)
+        )
+        XCTAssertEqual(InkRecognitionOptions.defaultSpaceRatio, 0.60)
+        XCTAssertEqual(InkRecognitionOptions.defaultCharGapRatio, 0.06)
+        XCTAssertEqual(InkRecognitionOptions.defaultLineGapRatio, 0.45)
+    }
+
     func testSegmentationOptionsRoundTrip() throws {
         let options = InkRecognitionOptions(
             spaceRatio: 0.75,
