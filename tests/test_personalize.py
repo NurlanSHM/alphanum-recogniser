@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image, ImageDraw
 
@@ -341,6 +342,23 @@ class CorrectionMemoryTests(unittest.TestCase):
             self.assertIsNone(memory.load_error)
             self.assertEqual(len(memory), 0)
             self.assertTrue((Path(directory) / "store.json").is_file())
+
+    def test_save_failure_removes_temporary_file_and_preserves_previous_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "corrections.json"
+            memory = CorrectionMemory(path)
+            memory.record("doc:first", _feature(0), "0", created=1.0)
+            previous = path.read_text(encoding="utf-8")
+
+            with mock.patch(
+                "ink2text.recognition.personalize.os.replace",
+                side_effect=OSError("disk full"),
+            ):
+                memory.record("doc:second", _feature(1), "O", created=2.0)
+
+            self.assertIsNotNone(memory.load_error)
+            self.assertEqual(path.read_text(encoding="utf-8"), previous)
+            self.assertEqual([entry.name for entry in Path(directory).iterdir()], [path.name])
 
 
 if __name__ == "__main__":
