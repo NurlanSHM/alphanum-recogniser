@@ -42,6 +42,48 @@ final class BridgeContractTests: XCTestCase {
         XCTAssertEqual(try handshake.baseURL.absoluteString, "http://[::1]:9000")
     }
 
+    func testHandshakeWireCodingOmitsNilTokenFileAndRoundTrips() throws {
+        let handshake = BridgeHandshake(
+            host: "localhost",
+            port: 65_535,
+            token: "secret",
+            version: "0.41.0"
+        )
+        let data = try JSONEncoder().encode(handshake)
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        XCTAssertEqual(Set(object.keys), ["host", "port", "token", "version"])
+        XCTAssertEqual(try JSONDecoder().decode(BridgeHandshake.self, from: data), handshake)
+        XCTAssertEqual(try handshake.baseURL.absoluteString, "http://localhost:65535")
+
+        let withFile = BridgeHandshake(
+            host: "127.0.0.1",
+            port: 1,
+            token: "secret",
+            tokenFile: "/tmp/bridge-token",
+            version: "0.41.0"
+        )
+        let fileData = try JSONEncoder().encode(withFile)
+        let fileObject = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: fileData) as? [String: Any]
+        )
+        XCTAssertEqual(fileObject["token_file"] as? String, "/tmp/bridge-token")
+        XCTAssertEqual(
+            try JSONDecoder().decode(BridgeHandshake.self, from: fileData),
+            withFile
+        )
+        XCTAssertEqual(try withFile.baseURL.absoluteString, "http://127.0.0.1:1")
+        XCTAssertEqual(
+            BridgeError.httpStatus(500, "").localizedDescription,
+            "The local engine returned HTTP 500."
+        )
+        XCTAssertEqual(
+            BridgeError.httpStatus(400, "bad request").localizedDescription,
+            "bad request"
+        )
+    }
+
     func testMalformedHandshakeIsRejected() throws {
         let invalid = [
             BridgeHandshake(host: "example.com", port: 9000, token: "t", version: "0.41.0"),
