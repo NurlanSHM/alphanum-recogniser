@@ -687,6 +687,97 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(json.loads(stderr.getvalue()), {"error": "recognition failed"})
 
 
+class ServeLifecycleTests(unittest.TestCase):
+    class FakeServer:
+        server_address = ("127.0.0.1", 43210)
+
+        def __init__(self):
+            self.closed = False
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            self.closed = True
+
+    def test_serve_writes_handshake_token_and_closes_server(self):
+        engine = Engine(FakeClassifier())
+        server = self.FakeServer()
+        with tempfile.TemporaryDirectory() as directory:
+            token_path = Path(directory) / "nested" / "bridge-token"
+            stdout = io.StringIO()
+            with (
+                mock.patch.object(
+                    bridge, "create_server", return_value=server
+                ) as create,
+                mock.patch.object(
+                    bridge.secrets, "token_urlsafe", return_value="generated-token"
+                ),
+                redirect_stdout(stdout),
+            ):
+                bridge.serve(
+                    engine,
+                    host="127.0.0.1",
+                    port=0,
+                    token_file=token_path,
+                )
+
+            self.assertEqual(token_path.read_text(encoding="utf-8"), "generated-token")
+            self.assertEqual(token_path.stat().st_mode & 0o777, 0o600)
+
+        create.assert_called_once_with(
+            engine,
+            host="127.0.0.1",
+            port=0,
+            token="generated-token",
+            verbose=False,
+        )
+        handshake = json.loads(stdout.getvalue())
+        self.assertEqual(
+            handshake,
+            {
+                "host": "127.0.0.1",
+                "port": 43210,
+                "token": "generated-token",
+                "token_file": str(token_path),
+                "version": __version__,
+            },
+        )
+        self.assertTrue(server.closed)
+
+    def test_serve_uses_explicit_token_and_default_app_data_token_file(self):
+        engine = Engine(FakeClassifier())
+        server = self.FakeServer()
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory) / "app-data"
+            stdout = io.StringIO()
+            with (
+                mock.patch.object(
+                    bridge, "create_server", return_value=server
+                ) as create,
+                mock.patch.object(
+                    bridge, "ensure_app_data_dir", return_value=data_dir
+                ),
+                redirect_stdout(stdout),
+            ):
+                bridge.serve(engine, token="fixed-token")
+
+            token_path = data_dir / "bridge-token"
+            self.assertEqual(token_path.read_text(encoding="utf-8"), "fixed-token")
+
+        create.assert_called_once_with(
+            engine,
+            host="127.0.0.1",
+            port=0,
+            token="fixed-token",
+            verbose=False,
+        )
+        handshake = json.loads(stdout.getvalue())
+        self.assertEqual(handshake["token"], "fixed-token")
+        self.assertEqual(handshake["token_file"], str(token_path))
+        self.assertTrue(server.closed)
+
+
 class TokenFileTests(unittest.TestCase):
     def test_token_file_is_owner_only_and_tightens_existing_permissions(self):
         with tempfile.TemporaryDirectory() as directory:
