@@ -146,6 +146,68 @@ class DocumentTests(unittest.TestCase):
         del payload["strokes"][0]["id"]
         self.assertEqual(InkDocument.from_json(payload).strokes[0].id, "s0")
 
+    def test_accepts_exact_canvas_brush_and_stroke_width_limits(self):
+        payload = {
+            "document_id": "limits",
+            "canvas": {"width": 100_000, "height": 100_000},
+            "brush": {"size": 1_000},
+            "strokes": [
+                {"id": "s1", "width": 1_000, "points": [[0, 0], [100_000, 100_000]]}
+            ],
+        }
+        document = InkDocument.from_json(payload)
+        self.assertEqual((document.width, document.height), (100_000, 100_000))
+        self.assertEqual(document.brush_size, 1_000)
+        self.assertEqual(document.strokes[0].width, 1_000)
+
+        for field, limit in (("width", 100_000), ("height", 100_000)):
+            payload = make_document(make_stroke("s1", 10, 20, 30, 40)).to_json()
+            payload["canvas"][field] = limit + 0.5
+            with self.assertRaisesRegex(DocumentError, "canvas must be at most"):
+                InkDocument.from_json(payload)
+
+        payload = make_document(make_stroke("s1", 10, 20, 30, 40)).to_json()
+        payload["brush"]["size"] = 1_000.5
+        with self.assertRaisesRegex(DocumentError, "brush.size must be at most"):
+            InkDocument.from_json(payload)
+
+        payload = make_document(make_stroke("s1", 10, 20, 30, 40)).to_json()
+        payload["strokes"][0]["width"] = 1_000.5
+        with self.assertRaisesRegex(DocumentError, r"strokes\[0\]\.width must be at most"):
+            InkDocument.from_json(payload)
+
+    def test_rejects_structural_shape_errors_with_field_paths(self):
+        canvas = {"width": 10, "height": 10}
+        cases = [
+            ([], "request must be a JSON object"),
+            ({"document_id": 7, "canvas": canvas}, "document_id must be a string"),
+            ({"canvas": []}, "canvas must be an object"),
+            ({"canvas": canvas, "brush": []}, "brush must be an object"),
+            ({"canvas": canvas, "strokes": {}}, "strokes must be an array"),
+            ({"canvas": canvas, "strokes": ["bad"]}, r"strokes\[0\] must be an object"),
+            (
+                {"canvas": canvas, "strokes": [{"id": "", "points": [[0, 0]]}]},
+                r"strokes\[0\]\.id must not be empty",
+            ),
+            (
+                {"canvas": canvas, "strokes": [{"id": "s", "points": []}]},
+                r"strokes\[0\]\.points must be a non-empty array",
+            ),
+            (
+                {"canvas": canvas, "strokes": [{"id": "s", "points": [[1]]}]},
+                r"strokes\[0\]\.points\[0\] must be \[x, y\]",
+            ),
+        ]
+        for payload, message in cases:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(DocumentError, message):
+                    InkDocument.from_json(payload)
+
+        null_brush = InkDocument.from_json(
+            {"canvas": {"width": 10, "height": 10}, "brush": None}
+        )
+        self.assertEqual(null_brush.brush_size, 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
