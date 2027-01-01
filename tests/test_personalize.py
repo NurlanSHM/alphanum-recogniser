@@ -310,6 +310,29 @@ class CorrectionMemoryTests(unittest.TestCase):
 
         self.assertEqual(ranked[0], ("0", 0.995))
 
+    def test_rerank_deduplicates_candidates_and_clamps_top_k(self):
+        memory = CorrectionMemory()
+        memory.record("doc:c", _feature(7), "0")
+        candidates = [("O", 0.55), ("O", 0.70), ("Q", 0.20), ("o", 0.10)]
+
+        ranked = memory.rerank(candidates, _feature(7), top_k=0)
+
+        self.assertEqual(len(ranked), 1)
+        self.assertEqual(ranked[0][0], "0")
+        self.assertGreater(ranked[0][1], 0.90)
+        deduplicated = memory.rerank(candidates, _feature(7), top_k=3)
+        self.assertEqual(deduplicated[1], ("O", 0.70))
+
+        without_memory = memory.rerank(
+            [("O", 0.55), ("O", 0.70), ("Q", 0.20)],
+            _feature(0),
+            top_k=-3,
+        )
+        self.assertEqual(without_memory, [("O", 0.55)])
+        self.assertEqual(
+            memory.rerank([], _feature(7), top_k=5), [("0", 0.94)]
+        )
+
     def test_rerank_ignores_unmatched_features_and_empty_memory(self):
         empty = CorrectionMemory()
         candidates = [("O", 0.55), ("Q", 0.20)]
