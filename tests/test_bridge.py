@@ -121,6 +121,31 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(payload["text"], "H")
         self.assertEqual(payload["lines"][0]["characters"][0]["char"], "H")
 
+    def test_recognition_failure_returns_500_and_server_keeps_serving(self):
+        body = json.dumps(
+            make_document(make_stroke("a", 10, 10, 10, 90)).to_json()
+        ).encode("utf-8")
+        stderr = io.StringIO()
+
+        with (
+            mock.patch.object(
+                self.engine, "recognize", side_effect=RuntimeError("boom")
+            ),
+            redirect_stderr(stderr),
+            self.assertRaises(urllib.error.HTTPError) as caught,
+        ):
+            self._request("/v1/recognize", data=body)
+
+        self.assertEqual(caught.exception.code, 500)
+        self.assertEqual(
+            json.load(caught.exception), {"error": "recognition failed"}
+        )
+        caught.exception.close()
+        self.assertIn("RuntimeError: boom", stderr.getvalue())
+
+        with self._request("/v1/health") as response:
+            self.assertEqual(json.load(response)["status"], "ok")
+
     def test_lock_and_unlock_override_recognition(self):
         document = make_document(
             make_stroke("a", 10, 10, 10, 90), document_id="doc-1"
