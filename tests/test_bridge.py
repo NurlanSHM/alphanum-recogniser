@@ -235,6 +235,63 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 400)
         caught.exception.close()
 
+    def test_http_requires_object_bodies_and_matches_paths_without_query(self):
+        for raw in (b"[]", b'"text"', b"123", b"null"):
+            with self.subTest(raw=raw):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    self._request("/v1/recognize", data=raw)
+                self.assertEqual(caught.exception.code, 400)
+                self.assertEqual(
+                    json.load(caught.exception),
+                    {"error": "request must be a JSON object"},
+                )
+                caught.exception.close()
+
+        with self._request("/v1/health?probe=1") as response:
+            self.assertEqual(json.load(response)["status"], "ok")
+        with self._request("/v1/version?cache=0") as response:
+            self.assertEqual(json.load(response)["protocol"], PROTOCOL_VERSION)
+
+    def test_http_auth_is_exact_case_insensitive_and_precedes_routing(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request(
+                "GET",
+                "/v1/health",
+                headers={"authorization": "Bearer test-token"},
+            )
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.loads(response.read())["status"], "ok")
+            connection.close()
+
+            connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            connection.request(
+                "GET",
+                "/v1/health",
+                headers={"Authorization": "Bearer test-token "},
+            )
+            response = connection.getresponse()
+            self.assertEqual(response.status, 401)
+            self.assertEqual(json.loads(response.read()), {"error": "unauthorized"})
+        finally:
+            connection.close()
+
+        for path, method, data in (
+            ("/v1/health", "GET", None),
+            ("/v1/missing", "GET", None),
+            ("/v1/recognize", "POST", b"{}"),
+            ("/v1/corrections", "DELETE", None),
+        ):
+            with self.subTest(method=method, path=path):
+                request = urllib.request.Request(
+                    self.base + path, data=data, method=method
+                )
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(request, timeout=5)
+                self.assertEqual(caught.exception.code, 401)
+                caught.exception.close()
+
     def _raw_post(self, headers, body=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:
