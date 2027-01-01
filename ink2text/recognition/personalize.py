@@ -292,6 +292,7 @@ class CorrectionMemory:
             "version": MEMORY_VERSION,
             "prototypes": [prototype.to_json() for prototype in self._items.values()],
         }
+        temporary: Path | None = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.path.with_name(self.path.name + ".tmp")
@@ -302,4 +303,9 @@ class CorrectionMemory:
             os.replace(temporary, self.path)
             self.load_error = None
         except OSError as error:
+            if temporary is not None:
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
             self.load_error = str(error)

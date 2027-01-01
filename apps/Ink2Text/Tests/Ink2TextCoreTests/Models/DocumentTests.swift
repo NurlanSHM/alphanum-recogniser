@@ -201,6 +201,115 @@ final class DocumentTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(InkCanvasDocument.self, from: nullStrokes))
     }
 
+    func testValidationAcceptsExactLimitsAndRejectsPointLimits() {
+        let maximum = InkCanvasDocument(
+            documentID: String(repeating: "a", count: InkLimits.maxDocumentIDLength),
+            width: InkLimits.maxCanvas,
+            height: InkLimits.maxCanvas,
+            brushSize: InkLimits.maxBrush,
+            strokes: [
+                InkStroke(
+                    id: "max",
+                    width: InkLimits.maxBrush,
+                    points: [InkPoint(x: 1, y: 2, t: 3)]
+                )
+            ]
+        )
+        XCTAssertNoThrow(try maximum.validate())
+
+        let tooManyPoints = Array(
+            repeating: InkPoint(x: 0, y: 0),
+            count: InkLimits.maxPointsPerStroke + 1
+        )
+        let perStroke = InkCanvasDocument(
+            strokes: [InkStroke(id: "s", width: 1, points: tooManyPoints)]
+        )
+        XCTAssertThrowsError(try perStroke.validate()) { error in
+            XCTAssertEqual(
+                error.localizedDescription,
+                "strokes[0] has too many points (limit \(InkLimits.maxPointsPerStroke))"
+            )
+        }
+
+        let fullStroke = Array(
+            repeating: InkPoint(x: 0, y: 0),
+            count: InkLimits.maxPointsPerStroke
+        )
+        var exactStrokes = (0..<10).map {
+            InkStroke(id: "s\($0)", width: 1, points: fullStroke)
+        }
+        XCTAssertNoThrow(try InkCanvasDocument(strokes: exactStrokes).validate())
+
+        exactStrokes.append(InkStroke(id: "extra", width: 1, points: [InkPoint(x: 0, y: 0)]))
+        XCTAssertThrowsError(try InkCanvasDocument(strokes: exactStrokes).validate()) { error in
+            XCTAssertEqual(
+                error.localizedDescription,
+                "too many points in total (limit \(InkLimits.maxTotalPoints))"
+            )
+        }
+    }
+
+    func testValidationRejectsBadBoundsAndNonFiniteTimestamps() {
+        let cases: [(InkCanvasDocument, String)] = [
+            (
+                InkCanvasDocument(width: .nan, height: 100),
+                "canvas.width must be greater than zero and at most 100000"
+            ),
+            (
+                InkCanvasDocument(width: 100, height: .infinity),
+                "canvas.height must be greater than zero and at most 100000"
+            ),
+            (
+                InkCanvasDocument(brushSize: 1_000.5),
+                "brush.size must be greater than zero and at most 1000"
+            ),
+            (
+                InkCanvasDocument(
+                    strokes: [
+                        InkStroke(
+                            id: "s",
+                            width: 1_000.5,
+                            points: [InkPoint(x: 0, y: 0)]
+                        )
+                    ]
+                ),
+                "strokes[0].width must be greater than zero and at most 1000"
+            ),
+            (
+                InkCanvasDocument(
+                    strokes: [
+                        InkStroke(
+                            id: "s",
+                            width: 1,
+                            points: [InkPoint(x: 0, y: .nan)]
+                        )
+                    ]
+                ),
+                "strokes[0].points[0] must be finite"
+            ),
+            (
+                InkCanvasDocument(
+                    strokes: [
+                        InkStroke(
+                            id: "s",
+                            width: 1,
+                            points: [InkPoint(x: 0, y: 0, t: .infinity)]
+                        )
+                    ]
+                ),
+                "strokes[0].points[0].t must be finite"
+            ),
+        ]
+        for (document, message) in cases {
+            XCTAssertThrowsError(try document.validate()) { error in
+                XCTAssertEqual(error.localizedDescription, message)
+            }
+            XCTAssertThrowsError(try document.encodedJSON()) { error in
+                XCTAssertEqual(error.localizedDescription, message)
+            }
+        }
+    }
+
     func testStrokeBoundsIncludeBrushWidth() throws {
         let stroke = InkStroke(
             id: "a",

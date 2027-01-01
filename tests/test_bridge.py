@@ -121,6 +121,31 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(payload["text"], "H")
         self.assertEqual(payload["lines"][0]["characters"][0]["char"], "H")
 
+    def test_recognition_failure_returns_500_and_server_keeps_serving(self):
+        body = json.dumps(
+            make_document(make_stroke("a", 10, 10, 10, 90)).to_json()
+        ).encode("utf-8")
+        stderr = io.StringIO()
+
+        with (
+            mock.patch.object(
+                self.engine, "recognize", side_effect=RuntimeError("boom")
+            ),
+            redirect_stderr(stderr),
+            self.assertRaises(urllib.error.HTTPError) as caught,
+        ):
+            self._request("/v1/recognize", data=body)
+
+        self.assertEqual(caught.exception.code, 500)
+        self.assertEqual(
+            json.load(caught.exception), {"error": "recognition failed"}
+        )
+        caught.exception.close()
+        self.assertIn("RuntimeError: boom", stderr.getvalue())
+
+        with self._request("/v1/health") as response:
+            self.assertEqual(json.load(response)["status"], "ok")
+
     def test_lock_and_unlock_override_recognition(self):
         document = make_document(
             make_stroke("a", 10, 10, 10, 90), document_id="doc-1"
@@ -234,6 +259,63 @@ class BridgeTests(unittest.TestCase):
             self._request("/v1/recognize", data=b"{not json")
         self.assertEqual(caught.exception.code, 400)
         caught.exception.close()
+
+    def test_http_requires_object_bodies_and_matches_paths_without_query(self):
+        for raw in (b"[]", b'"text"', b"123", b"null"):
+            with self.subTest(raw=raw):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    self._request("/v1/recognize", data=raw)
+                self.assertEqual(caught.exception.code, 400)
+                self.assertEqual(
+                    json.load(caught.exception),
+                    {"error": "request must be a JSON object"},
+                )
+                caught.exception.close()
+
+        with self._request("/v1/health?probe=1") as response:
+            self.assertEqual(json.load(response)["status"], "ok")
+        with self._request("/v1/version?cache=0") as response:
+            self.assertEqual(json.load(response)["protocol"], PROTOCOL_VERSION)
+
+    def test_http_auth_is_exact_case_insensitive_and_precedes_routing(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request(
+                "GET",
+                "/v1/health",
+                headers={"authorization": "Bearer test-token"},
+            )
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.loads(response.read())["status"], "ok")
+            connection.close()
+
+            connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            connection.request(
+                "GET",
+                "/v1/health",
+                headers={"Authorization": "Bearer test-token "},
+            )
+            response = connection.getresponse()
+            self.assertEqual(response.status, 401)
+            self.assertEqual(json.loads(response.read()), {"error": "unauthorized"})
+        finally:
+            connection.close()
+
+        for path, method, data in (
+            ("/v1/health", "GET", None),
+            ("/v1/missing", "GET", None),
+            ("/v1/recognize", "POST", b"{}"),
+            ("/v1/corrections", "DELETE", None),
+        ):
+            with self.subTest(method=method, path=path):
+                request = urllib.request.Request(
+                    self.base + path, data=data, method=method
+                )
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(request, timeout=5)
+                self.assertEqual(caught.exception.code, 401)
+                caught.exception.close()
 
     def _raw_post(self, headers, body=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -468,6 +550,36 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(stderr.getvalue(), "")
         self.assertEqual(json.loads(stdout.getvalue())["text"], "H")
 
+    def test_recognize_command_line_reads_stdin_document(self):
+        document = make_document(make_stroke("a", 10, 10, 10, 90)).to_json()
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(bridge, "build_engine", return_value=self.engine),
+            mock.patch("sys.stdin", io.StringIO(json.dumps(document))),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            code = bridge.main(["--recognize", "-"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(json.loads(stdout.getvalue())["text"], "H")
+
+        bad_stdout = io.StringIO()
+        bad_stderr = io.StringIO()
+        with (
+            mock.patch.object(bridge, "build_engine", return_value=self.engine),
+            mock.patch("sys.stdin", io.StringIO("[]")),
+            redirect_stdout(bad_stdout),
+            redirect_stderr(bad_stderr),
+        ):
+            bad_code = bridge.main(["--recognize", "-"])
+
+        self.assertEqual(bad_code, 2)
+        self.assertEqual(bad_stdout.getvalue(), "")
+        self.assertIn("JSON object", json.loads(bad_stderr.getvalue())["error"])
+
     def test_recognize_command_line_reports_missing_file(self):
         with tempfile.TemporaryDirectory() as directory:
             missing = Path(directory) / "missing.json"
@@ -573,6 +685,97 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(stdout.getvalue(), "")
         self.assertEqual(json.loads(stderr.getvalue()), {"error": "recognition failed"})
+
+
+class ServeLifecycleTests(unittest.TestCase):
+    class FakeServer:
+        server_address = ("127.0.0.1", 43210)
+
+        def __init__(self):
+            self.closed = False
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            self.closed = True
+
+    def test_serve_writes_handshake_token_and_closes_server(self):
+        engine = Engine(FakeClassifier())
+        server = self.FakeServer()
+        with tempfile.TemporaryDirectory() as directory:
+            token_path = Path(directory) / "nested" / "bridge-token"
+            stdout = io.StringIO()
+            with (
+                mock.patch.object(
+                    bridge, "create_server", return_value=server
+                ) as create,
+                mock.patch.object(
+                    bridge.secrets, "token_urlsafe", return_value="generated-token"
+                ),
+                redirect_stdout(stdout),
+            ):
+                bridge.serve(
+                    engine,
+                    host="127.0.0.1",
+                    port=0,
+                    token_file=token_path,
+                )
+
+            self.assertEqual(token_path.read_text(encoding="utf-8"), "generated-token")
+            self.assertEqual(token_path.stat().st_mode & 0o777, 0o600)
+
+        create.assert_called_once_with(
+            engine,
+            host="127.0.0.1",
+            port=0,
+            token="generated-token",
+            verbose=False,
+        )
+        handshake = json.loads(stdout.getvalue())
+        self.assertEqual(
+            handshake,
+            {
+                "host": "127.0.0.1",
+                "port": 43210,
+                "token": "generated-token",
+                "token_file": str(token_path),
+                "version": __version__,
+            },
+        )
+        self.assertTrue(server.closed)
+
+    def test_serve_uses_explicit_token_and_default_app_data_token_file(self):
+        engine = Engine(FakeClassifier())
+        server = self.FakeServer()
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory) / "app-data"
+            stdout = io.StringIO()
+            with (
+                mock.patch.object(
+                    bridge, "create_server", return_value=server
+                ) as create,
+                mock.patch.object(
+                    bridge, "ensure_app_data_dir", return_value=data_dir
+                ),
+                redirect_stdout(stdout),
+            ):
+                bridge.serve(engine, token="fixed-token")
+
+            token_path = data_dir / "bridge-token"
+            self.assertEqual(token_path.read_text(encoding="utf-8"), "fixed-token")
+
+        create.assert_called_once_with(
+            engine,
+            host="127.0.0.1",
+            port=0,
+            token="fixed-token",
+            verbose=False,
+        )
+        handshake = json.loads(stdout.getvalue())
+        self.assertEqual(handshake["token"], "fixed-token")
+        self.assertEqual(handshake["token_file"], str(token_path))
+        self.assertTrue(server.closed)
 
 
 class TokenFileTests(unittest.TestCase):
