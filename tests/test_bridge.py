@@ -550,6 +550,36 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(stderr.getvalue(), "")
         self.assertEqual(json.loads(stdout.getvalue())["text"], "H")
 
+    def test_recognize_command_line_reads_stdin_document(self):
+        document = make_document(make_stroke("a", 10, 10, 10, 90)).to_json()
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(bridge, "build_engine", return_value=self.engine),
+            mock.patch("sys.stdin", io.StringIO(json.dumps(document))),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            code = bridge.main(["--recognize", "-"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(json.loads(stdout.getvalue())["text"], "H")
+
+        bad_stdout = io.StringIO()
+        bad_stderr = io.StringIO()
+        with (
+            mock.patch.object(bridge, "build_engine", return_value=self.engine),
+            mock.patch("sys.stdin", io.StringIO("[]")),
+            redirect_stdout(bad_stdout),
+            redirect_stderr(bad_stderr),
+        ):
+            bad_code = bridge.main(["--recognize", "-"])
+
+        self.assertEqual(bad_code, 2)
+        self.assertEqual(bad_stdout.getvalue(), "")
+        self.assertIn("JSON object", json.loads(bad_stderr.getvalue())["error"])
+
     def test_recognize_command_line_reports_missing_file(self):
         with tempfile.TemporaryDirectory() as directory:
             missing = Path(directory) / "missing.json"
