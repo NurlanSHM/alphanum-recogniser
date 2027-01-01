@@ -206,6 +206,80 @@ final class DocumentFileTests: XCTestCase {
         XCTAssertEqual(try InkDocumentFile.load(from: url), file)
     }
 
+    func testEncodeRejectsOverlongTextInvalidOptionsAndLocks() {
+        let longText = InkDocumentFile(
+            document: sampleDocument(),
+            textOverride: String(
+                repeating: "a",
+                count: InkDocumentFile.maxTextLength + 1
+            )
+        )
+        XCTAssertThrowsError(try longText.encoded()) { error in
+            XCTAssertTrue(
+                error.localizedDescription.contains("saved text is too long")
+            )
+        }
+
+        let badOptions = InkDocumentFile(
+            document: sampleDocument(),
+            options: InkRecognitionOptions(topK: 0)
+        )
+        XCTAssertThrowsError(try badOptions.encoded()) { error in
+            XCTAssertEqual(
+                error.localizedDescription,
+                "top_k must be between 1 and 20"
+            )
+        }
+
+        let badLocks = InkDocumentFile(
+            document: sampleDocument(),
+            manualLocks: ["": "A"]
+        )
+        XCTAssertThrowsError(try badLocks.encoded()) { error in
+            XCTAssertTrue(
+                error.localizedDescription.contains("manual_locks")
+            )
+        }
+    }
+
+    func testDecodeAndFilesystemFailuresIncludeUsefulContext() throws {
+        XCTAssertThrowsError(
+            try InkDocumentFile.decode(Data("not json".utf8))
+        ) { error in
+            XCTAssertTrue(
+                error.localizedDescription.contains("Could not read the drawing file")
+            )
+        }
+
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: try sampleFile().encoded()) as? [String: Any]
+        )
+        object.removeValue(forKey: "document")
+        let missingDocument = try JSONSerialization.data(withJSONObject: object)
+        XCTAssertThrowsError(try InkDocumentFile.decode(missingDocument)) { error in
+            XCTAssertTrue(
+                error.localizedDescription.contains("Could not read the drawing file")
+            )
+        }
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ink2text-file-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let missing = directory.appendingPathComponent("missing.ink2text")
+        XCTAssertThrowsError(try InkDocumentFile.load(from: missing)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("Could not read"))
+            XCTAssertTrue(error.localizedDescription.contains("missing.ink2text"))
+        }
+
+        let unwritable = directory
+            .appendingPathComponent("absent")
+            .appendingPathComponent("saving.ink2text")
+        XCTAssertThrowsError(try sampleFile().write(to: unwritable)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("Could not save"))
+            XCTAssertTrue(error.localizedDescription.contains("saving.ink2text"))
+        }
+    }
+
     private func sampleFile() -> InkDocumentFile {
         InkDocumentFile(
             document: sampleDocument(),
